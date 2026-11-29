@@ -12,6 +12,12 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [2.1.94] - 2026-11-29
+
+### Behoben
+
+- **Große Batterie an kleinem Wechselrichter: wieder ein Fahrplan.** Ein Fronius Gen24 mit 33,2 kWh, 5 kW Batterieleistung und 20 % Mindest-Ladestand bekam keinen einzigen Plan, das Panel zeigte „ValueError: Variable 'battery_high2_p_0' hat lb=0 > ub=-0.414486“. Ursache ist eine Annahme im Optimierer von Harald Geyer: Er rechnet die Batterieverluste in drei Stufen (bis 0,1 C frei, bis 0,2 C 4 %, darüber 8 %) und setzt stillschweigend voraus, dass jede Batterie mindestens 0,2 C schafft. Das Fenster zwischen Mindest- und Maximal-Ladestand war 26,5 kWh groß, 0,2 C wären also 5,3 kW gewesen. Bei 5 kW wurde die Obergrenze der obersten Stufe negativ, und das Modell ließ sich gar nicht erst aufbauen. Jetzt hat diese Stufe dann die Breite null. Für jede Batterie ab 0,2 C ist das Modell unverändert; die Leistungsgrenze selbst halten Laden und Entladen wie bisher.
+
 ## [2.1.93] - 2026-11-30
 
 ### Behoben
