@@ -12,6 +12,12 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [2.1.95] - 2026-11-29
+
+### Behoben
+
+- **Telemetrie: Ein Fahrplan, der sich nicht rechnen lässt, wird auch im Modus Aus gemeldet.** Bisher kam der Fehler nur im Modus Ein an. Der Plan wird aber in jedem Modus gerechnet und angezeigt, und eine Anlage, die nie einen bekommt, schaltet auch niemand auf Ein. Der Fronius mit 33 kWh an 5 kW, den 2.1.94 behebt, rechnete deshalb tagelang keinen einzigen Plan, ohne dass eine Meldung ankam. Die Meldung trägt jetzt den Modus mit. Failsafe, Not-Aus und „Treiber wird nicht gesteuert“ bleiben im Modus Aus still, dort sind sie der gewollte Zustand.
+
 ## [2.1.94] - 2026-11-29
 
 ### Behoben
