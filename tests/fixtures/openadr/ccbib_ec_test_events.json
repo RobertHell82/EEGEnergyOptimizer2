@@ -1,0 +1,328 @@
+[
+  {
+    "id": "ec_demand_price",
+    "objectType": "EVENT",
+    "createdDateTime": "2026-10-17T08:09:02Z",
+    "modificationDateTime": "2026-10-17T08:09:02Z",
+    "programID": "ec_demand",
+    "eventName": "EEG Versorgungsquote",
+    "priority": 100,
+    "duration": "P2Y",
+    "intervals": [
+      {
+        "id": 0,
+        "intervalPeriod": {
+          "start": "2026-01-01T00:00:00+01:00",
+          "duration": "P1D"
+        },
+        "payloads": [
+          {
+            "type": "OLS",
+            "values": [
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.1,
+              0.1,
+              0.2,
+              0.2,
+              0.3,
+              0.3,
+              0.4,
+              0.4,
+              0.5,
+              0.6,
+              0.7,
+              0.7,
+              0.8,
+              0.8,
+              0.9,
+              0.9,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              0.9,
+              0.8,
+              0.7,
+              0.6,
+              0.5,
+              0.4,
+              0.3,
+              0.2,
+              0.1,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ]
+          }
+        ]
+      }
+    ],
+    "payloadDescriptors": [
+      {
+        "objectType": "EVENT_PAYLOAD_DESCRIPTOR",
+        "payloadType": "OLS",
+        "units": "PERCENT"
+      }
+    ]
+  },
+  {
+    "id": "ec_demand_price",
+    "objectType": "EVENT",
+    "createdDateTime": "2026-10-17T08:09:02Z",
+    "modificationDateTime": "2026-10-17T08:09:02Z",
+    "programID": "ec_demand",
+    "eventName": "EEG Bezugstarif",
+    "priority": 100,
+    "intervals": [
+      {
+        "id": 0,
+        "intervalPeriod": {
+          "start": "2026-01-01T00:00:00+01:00",
+          "duration": "P2Y"
+        },
+        "payloads": [
+          {
+            "type": "PRICE",
+            "values": [
+              0.15
+            ]
+          }
+        ]
+      }
+    ],
+    "payloadDescriptors": [
+      {
+        "objectType": "EVENT_PAYLOAD_DESCRIPTOR",
+        "payloadType": "PRICE",
+        "units": "KWH",
+        "currency": "EUR"
+      }
+    ]
+  },
+  {
+    "id": "ec_feedin_ols",
+    "objectType": "EVENT",
+    "createdDateTime": "2026-10-17T08:09:02Z",
+    "modificationDateTime": "2026-10-17T08:09:02Z",
+    "programID": "ec_feedin",
+    "eventName": "EEG Abnahmequote",
+    "priority": 100,
+    "duration": "P2Y",
+    "intervals": [
+      {
+        "id": 0,
+        "intervalPeriod": {
+          "start": "2026-01-01T00:00:00+01:00",
+          "duration": "P1D"
+        },
+        "payloads": [
+          {
+            "type": "OLS",
+            "values": [
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              0.9,
+              0.8,
+              0.7,
+              0.7,
+              0.6,
+              0.6,
+              0.5,
+              0.5,
+              0.5,
+              0.5,
+              0.5,
+              0.6,
+              0.6,
+              0.7,
+              0.8,
+              0.9,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          }
+        ]
+      }
+    ],
+    "payloadDescriptors": [
+      {
+        "objectType": "EVENT_PAYLOAD_DESCRIPTOR",
+        "payloadType": "OLS",
+        "units": "PERCENT"
+      }
+    ]
+  },
+  {
+    "id": "ec_feedin_price",
+    "objectType": "EVENT",
+    "createdDateTime": "2026-10-17T08:09:02Z",
+    "modificationDateTime": "2026-10-17T08:09:02Z",
+    "programID": "ec_feedin",
+    "eventName": "EEG Einspeisetarif",
+    "priority": 100,
+    "intervals": [
+      {
+        "id": 0,
+        "intervalPeriod": {
+          "start": "2026-01-01T00:00:00+01:00",
+          "duration": "P2Y"
+        },
+        "payloads": [
+          {
+            "type": "EXPORT_PRICE",
+            "values": [
+              0.13
+            ]
+          }
+        ]
+      }
+    ],
+    "payloadDescriptors": [
+      {
+        "objectType": "EVENT_PAYLOAD_DESCRIPTOR",
+        "payloadType": "EXPORT_PRICE",
+        "units": "KWH",
+        "currency": "EUR"
+      }
+    ]
+  }
+]

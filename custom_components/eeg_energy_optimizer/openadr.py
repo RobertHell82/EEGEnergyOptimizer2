@@ -48,6 +48,8 @@ veränderlicher bleibt mit Warnung draußen, es gelten die eingetragenen.
 
 from __future__ import annotations
 
+import calendar
+import json
 import logging
 import math
 import re
@@ -155,6 +157,37 @@ def dauer_s(roh: Any) -> float | None:
     return sekunden if sekunden > 0 else None
 
 
+_KALENDER = re.compile(r"^P(?:(?P<y>\d+)Y)?(?:(?P<mo>\d+)M)?(?P<rest>(?:\d.*)?(?:T.*)?)$")
+
+
+def plus_dauer(start: datetime, roh: Any) -> datetime | None:
+    """``start`` + ISO-Dauer, Jahre und Monate nach dem Kalender.
+
+    Für das Ende eines Events (``duration: P2Y``): dort ist ein Jahr ein
+    Kalenderjahr, keine feste Sekundenzahl. Der Rest (``P1D``, ``PT1H``) geht
+    wie bei ``dauer_s``. None, wenn unlesbar.
+    """
+    if not isinstance(roh, str):
+        return None
+    text = roh.strip().upper()
+    m = _KALENDER.match(text)
+    if not m or text in ("P", "PT"):
+        return None
+    jahre = int(m.group("y") or 0)
+    monate = int(m.group("mo") or 0)
+    rest = m.group("rest") or ""
+    sekunden = dauer_s("P" + rest) if rest else 0.0
+    if rest and sekunden is None:
+        return None
+    if not jahre and not monate and not sekunden:
+        return None
+    monat_gesamt = start.month - 1 + monate
+    jahr = start.year + jahre + monat_gesamt // 12
+    monat = monat_gesamt % 12 + 1
+    tag = min(start.day, calendar.monthrange(jahr, monat)[1])
+    return start.replace(year=jahr, month=monat, day=tag) + timedelta(seconds=sekunden or 0.0)
+
+
 def _zeit(roh: Any) -> datetime | None:
     if not isinstance(roh, str) or not roh:
         return None
@@ -211,8 +244,24 @@ def reihe_aus_events(
     Ein Dauerwert (Profil: „auch ein einzelner Dauerwert ist zulässig“) hat
     ``P9999Y`` oder gar keine Dauer; er gilt von ``max(Start, jetzt − 1 Tag)``
     bis ``jetzt + 7 Tage``.
+
+    **Mehrere Werte je Intervall** (``values: [v0, v1, …]``, die kompakte
+    Schreibweise einer Zeitreihe): die Dauer des Intervalls wird gleichmäßig
+    auf die Werte aufgeteilt — ``P1D`` mit 96 Werten sind 96 Viertelstunden.
+
+    **Schleife** (``duration`` am Event, länger als die Intervalle): die
+    Intervallfolge wiederholt sich lückenlos bis zum Ende des Events — ein
+    Tagesprofil mit ``P1D`` unter einem Event mit ``P2Y`` gilt jeden Tag zwei
+    Jahre lang. Wiederholt wird mit fester Länge (``P1D`` = 24 h ab dem
+    Startzeitpunkt mit seinem Offset), ausgerollt nur über das Fenster
+    ``jetzt − 1 Tag`` … ``jetzt + 7 Tage``. Ohne ``duration`` am Event — oder
+    mit einer, die nicht über die Intervalle hinausreicht — keine Schleife;
+    eine kürzere schneidet ab.
     """
     jetzt_s = (jetzt or _utcnow()).timestamp()
+    fenster_von = jetzt_s - OFFEN_ZURUECK_S
+    fenster_bis = jetzt_s + OFFEN_VORAUS_S
+
     def _rang(e: dict) -> tuple:
         geaendert = _zeit(e.get("modificationDateTime"))
         return (_prioritaet(e), -(geaendert.timestamp() if geaendert else 0.0))
@@ -222,8 +271,13 @@ def reihe_aus_events(
         kopf = event.get("intervalPeriod") if isinstance(event.get("intervalPeriod"), dict) else {}
         kopf_start = _zeit(kopf.get("start"))
         kopf_dauer = dauer_s(kopf.get("duration"))
-        summe: dict[int, float] = {}
-        gewicht: dict[int, float] = {}
+        # Abschnitte (anfang_s, ende_s, wert) der Intervallfolge; offene
+        # (Dauerwerte) getrennt, sie laufen ohnehin bis ans Fensterende.
+        abschnitte: list[tuple[float, float, float]] = []
+        offene: list[tuple[float, float]] = []
+        folge_von: float | None = None
+        folge_bis: float | None = None
+        erster_start: datetime | None = None
         naechster: datetime | None = kopf_start
         for intervall in event.get("intervals") or []:
             if not isinstance(intervall, dict):
@@ -238,21 +292,55 @@ def reihe_aus_events(
                 naechster = None
                 continue
             naechster = None if offen else start + timedelta(seconds=dauer)
-            wert = None
+            werte: list[float | None] = []
             for payload in intervall.get("payloads") or []:
                 if isinstance(payload, dict) and str(payload.get("type") or "").upper() == typ:
-                    werte = payload.get("values")
-                    if isinstance(werte, list) and werte:
-                        wert = _zahl(werte[0])
+                    roh = payload.get("values")
+                    if isinstance(roh, list):
+                        werte = [_zahl(w) for w in roh]
                     break
-            if wert is None:
-                continue
             anfang = start.timestamp()
             if offen:
-                anfang = max(anfang, jetzt_s - OFFEN_ZURUECK_S)
-                ende = jetzt_s + OFFEN_VORAUS_S
-            else:
-                ende = anfang + dauer
+                if werte and werte[0] is not None:
+                    offene.append((max(anfang, fenster_von), werte[0]))
+                continue
+            if folge_von is None or anfang < folge_von:
+                erster_start = start
+            folge_von = anfang if folge_von is None else min(folge_von, anfang)
+            folge_bis = anfang + dauer if folge_bis is None else max(folge_bis, anfang + dauer)
+            if not werte:
+                continue
+            schritt = dauer / len(werte)
+            for i, wert in enumerate(werte):
+                if wert is not None:
+                    abschnitte.append((anfang + i * schritt, anfang + (i + 1) * schritt, wert))
+
+        # Schleife bis zum Ende des Events. Das Ende zählt ab dem ersten Start
+        # in dessen eigenem Offset — P2Y ab 01.01. ist wieder ein 01.01.
+        event_ende: float | None = None
+        if abschnitte and erster_start is not None:
+            ende_dt = plus_dauer(erster_start, event.get("duration"))
+            event_ende = ende_dt.timestamp() if ende_dt else None
+        if event_ende is not None and folge_bis is not None and folge_von is not None:
+            periode_s = folge_bis - folge_von
+            if event_ende > folge_bis and periode_s > 0:
+                k_von = max(0, math.floor((fenster_von - folge_bis) / periode_s) + 1)
+                k_bis = math.ceil((min(event_ende, fenster_bis) - folge_von) / periode_s)
+                basis = abschnitte
+                abschnitte = [
+                    (max(a + k * periode_s, fenster_von), min(e + k * periode_s, fenster_bis), w)
+                    for k in range(k_von, max(k_von, k_bis))
+                    for a, e, w in basis
+                    if a + k * periode_s < fenster_bis and e + k * periode_s > fenster_von
+                ]
+            abschnitte = [
+                (a, min(e, event_ende), w) for a, e, w in abschnitte if a < event_ende
+            ]
+        abschnitte += [(a, fenster_bis, w) for a, w in offene]
+
+        summe: dict[int, float] = {}
+        gewicht: dict[int, float] = {}
+        for anfang, ende, wert in abschnitte:
             v = int(anfang // VIERTEL_S)
             while v * VIERTEL_S < ende:
                 ueberlapp = min(ende, (v + 1) * VIERTEL_S) - max(anfang, v * VIERTEL_S)
@@ -408,7 +496,10 @@ class OpenAdrProvider:
         """Seitenweise lesen (``skip``/``limit``), höchstens ``SEITEN_MAX``.
 
         Ein statischer VTN ignoriert ``skip`` und liefert jedes Mal dasselbe —
-        eine Seite ohne neue ``id`` beendet das Lesen.
+        eine Seite ohne neues Objekt beendet das Lesen. „Neu“ heißt inhaltlich
+        neu, nicht neue ``id``: zwei verschiedene Events mit derselben id
+        (Haralds Test-VTN, ``ec_demand_price`` für Quote und Tarif) gehen
+        beide durch, die Wiederholung einer ganzen Seite nicht.
         """
         alle: list[dict] = []
         gesehen: set[str] = set()
@@ -420,7 +511,7 @@ class OpenAdrProvider:
             for obj in antwort:
                 if not isinstance(obj, dict):
                     continue
-                schluessel = str(obj.get("id") or id(obj))
+                schluessel = json.dumps(obj, sort_keys=True, default=str)
                 if schluessel in gesehen:
                     continue
                 gesehen.add(schluessel)
@@ -463,6 +554,8 @@ class OpenAdrProvider:
                 events = []
             # Selbst filtern: ein statischer VTN liefert alle Events.
             events = [e for e in events if str(e.get("programID") or "") == pid]
+            # OLS ist ein Anteil 0..1 — auch unter ``units: PERCENT``, so
+            # definiert es OpenADR 3 (Harald, 30.11.2026). Kein Umrechnen.
             ols = ols_klemmen(reihe_aus_events(events, TYP_OLS, jetzt))
             # Einheit: zuerst am Event, sonst am Programm.
             einheit = None

@@ -1,0 +1,58 @@
+[
+  {
+    "id": "ec_feedin",
+    "objectType": "PROGRAM",
+    "createdDateTime": "2026-01-01T00:00:00Z",
+    "modificationDateTime": "2026-01-01T00:00:00Z",
+    "programName": "ec_feedin",
+    "payloadDescriptors": [
+      {
+        "objectType": "EVENT_PAYLOAD_DESCRIPTOR",
+        "payloadType": "PRICE",
+        "units": "KWH",
+        "currency": "EUR"
+      },
+      {
+        "objectType": "EVENT_PAYLOAD_DESCRIPTOR",
+        "payloadType": "OLS",
+        "units": "PERCENT"
+      }
+    ],
+    "attributes": [
+      {
+        "type": "BINDING_EVENTS",
+        "values": [
+          false
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ec_demand",
+    "objectType": "PROGRAM",
+    "createdDateTime": "2026-01-01T00:00:00Z",
+    "modificationDateTime": "2026-01-01T00:00:00Z",
+    "programName": "ec_demand",
+    "payloadDescriptors": [
+      {
+        "objectType": "EVENT_PAYLOAD_DESCRIPTOR",
+        "payloadType": "PRICE",
+        "units": "KWH",
+        "currency": "EUR"
+      },
+      {
+        "objectType": "EVENT_PAYLOAD_DESCRIPTOR",
+        "payloadType": "OLS",
+        "units": "PERCENT"
+      }
+    ],
+    "attributes": [
+      {
+        "type": "BINDING_EVENTS",
+        "values": [
+          false
+        ]
+      }
+    ]
+  }
+]

@@ -464,3 +464,166 @@ def test_bilanz_liest_nur_werte_derselben_art():
     alt = _inputs(eeg_tarife=[{"name": "EEG Wien", "anteil": 1.0, "tag": 0.12, "nacht": 0.12}])
     assert EnergieBilanz._inputs_fuer(None, ist, roh, alt).eeg_bedarf == {
         "EEG Wien": {int(t1.timestamp() // 900): 7.5}}
+
+
+# ---------------------------------------------------------------------------
+# Mehrere Werte je Intervall, Schleifen, doppelte ids — Haralds Test-VTN
+# (https://friends.ccbib.org/ec_test/OpenADR/3.1/, Stand 29.11.2026)
+# ---------------------------------------------------------------------------
+
+import json
+from pathlib import Path
+
+_FIX = Path(__file__).parent / "fixtures" / "openadr"
+WIEN = timezone(timedelta(hours=1))
+
+
+def _profil_event(werte, start, intervall_dauer="P1D", event_dauer=None, typ="OLS"):
+    e = {
+        "id": "x", "programID": "ec_feedin", "priority": 100,
+        "intervals": [{
+            "id": 0,
+            "intervalPeriod": {"start": start.isoformat(), "duration": intervall_dauer},
+            "payloads": [{"type": typ, "values": werte}],
+        }],
+    }
+    if event_dauer:
+        e["duration"] = event_dauer
+    return e
+
+
+def test_mehrere_werte_teilen_das_intervall_auf():
+    tag = datetime(2026, 11, 29, tzinfo=WIEN)
+    werte = [i / 100 for i in range(96)]
+    reihe = oa.reihe_aus_events([_profil_event(werte, tag)], "OLS", jetzt=tag)
+    v0 = int(tag.timestamp() // 900)
+    assert [reihe[v0 + i] for i in range(96)] == pytest.approx(werte)
+    assert len(reihe) == 96
+
+
+def test_stundenwerte_als_array_gelten_je_vier_viertelstunden():
+    tag = datetime(2026, 11, 29, tzinfo=WIEN)
+    reihe = oa.reihe_aus_events([_profil_event([0.1 * (i % 10) for i in range(24)], tag)],
+                                "OLS", jetzt=tag)
+    v0 = int(tag.timestamp() // 900)
+    assert [reihe[v0 + i] for i in range(8)] == pytest.approx([0.0] * 4 + [0.1] * 4)
+    assert len(reihe) == 96
+
+
+def test_schleife_wiederholt_das_tagesprofil_bis_heute():
+    """P1D-Profil vom 01.01. unter einem Event mit P2Y gilt auch heute."""
+    anfang = datetime(2026, 1, 1, tzinfo=WIEN)
+    werte = [0.0] * 48 + [1.0] * 48
+    jetzt = datetime(2026, 11, 29, 21, 0, tzinfo=timezone.utc)
+    reihe = oa.reihe_aus_events([_profil_event(werte, anfang, event_dauer="P2Y")], "OLS", jetzt)
+    heute = int(datetime(2026, 11, 30, tzinfo=WIEN).timestamp() // 900)
+    assert [reihe[heute + i] for i in (0, 47, 48, 95)] == [0.0, 0.0, 1.0, 1.0]
+    # Ausgerollt nur über das Fenster: gestern bis eine Woche voraus.
+    assert min(reihe) * 900 >= jetzt.timestamp() - 86400 - 900
+    assert max(reihe) * 900 < jetzt.timestamp() + 7 * 86400
+    # Die Vergangenheit vor dem Fenster rollen wir nicht aus.
+    assert int(anfang.timestamp() // 900) not in reihe
+
+
+def test_schleife_endet_mit_dem_event():
+    anfang = datetime(2026, 11, 27, tzinfo=WIEN)
+    jetzt = datetime(2026, 11, 28, 12, tzinfo=WIEN)
+    reihe = oa.reihe_aus_events(
+        [_profil_event([0.5] * 96, anfang, event_dauer="P3D")], "OLS", jetzt)
+    ende = int(datetime(2026, 11, 30, tzinfo=WIEN).timestamp() // 900)
+    assert ende - 1 in reihe and ende not in reihe
+
+
+def test_kuerzere_event_dauer_schneidet_ab():
+    anfang = datetime(2026, 11, 29, tzinfo=WIEN)
+    reihe = oa.reihe_aus_events(
+        [_profil_event([0.5] * 96, anfang, event_dauer="PT6H")], "OLS", anfang)
+    assert len(reihe) == 24
+
+
+def test_ohne_event_dauer_keine_schleife():
+    anfang = datetime(2026, 11, 20, tzinfo=WIEN)
+    reihe = oa.reihe_aus_events([_profil_event([0.5] * 96, anfang)], "OLS",
+                                datetime(2026, 11, 29, tzinfo=WIEN))
+    assert len(reihe) == 96 and min(reihe) == int(anfang.timestamp() // 900)
+
+
+def test_schleife_mit_mehreren_intervallen():
+    """Zwei 12-h-Intervalle (eigene Perioden) bilden zusammen den Tag."""
+    anfang = datetime(2026, 11, 1, tzinfo=WIEN)
+    e = {
+        "programID": "ec_feedin", "duration": "P1M",
+        "intervals": [
+            {"id": 0, "intervalPeriod": {"start": anfang.isoformat(), "duration": "PT12H"},
+             "payloads": [{"type": "OLS", "values": [0.2]}]},
+            {"id": 1, "intervalPeriod": {"start": (anfang + timedelta(hours=12)).isoformat(),
+                                         "duration": "PT12H"},
+             "payloads": [{"type": "OLS", "values": [0.8]}]},
+        ],
+    }
+    jetzt = datetime(2026, 11, 29, 8, tzinfo=WIEN)
+    reihe = oa.reihe_aus_events([e], "OLS", jetzt)
+    tag = int(datetime(2026, 11, 29, tzinfo=WIEN).timestamp() // 900)
+    assert reihe[tag] == 0.2 and reihe[tag + 48] == 0.8
+    # P1M ab 01.11. endet am 01.12.
+    dez = int(datetime(2026, 12, 1, tzinfo=WIEN).timestamp() // 900)
+    assert dez - 1 in reihe and dez not in reihe
+
+
+@pytest.mark.parametrize("start,roh,erwartet", [
+    (datetime(2026, 1, 1, tzinfo=WIEN), "P2Y", datetime(2028, 1, 1, tzinfo=WIEN)),
+    (datetime(2026, 1, 31, tzinfo=WIEN), "P1M", datetime(2026, 2, 28, tzinfo=WIEN)),
+    (datetime(2026, 11, 1, tzinfo=WIEN), "P1M2DT3H", datetime(2026, 12, 3, 3, tzinfo=WIEN)),
+    (datetime(2026, 11, 1, tzinfo=WIEN), "PT6H", datetime(2026, 11, 1, 6, tzinfo=WIEN)),
+    (datetime(2026, 11, 1, tzinfo=WIEN), "P", None),
+    (datetime(2026, 11, 1, tzinfo=WIEN), None, None),
+])
+def test_plus_dauer(start, roh, erwartet):
+    assert oa.plus_dauer(start, roh) == erwartet
+
+
+def test_ols_unter_percent_bleibt_ein_anteil():
+    """OpenADR 3: OLS ist 0..1, auch mit ``units: PERCENT`` — nichts umrechnen."""
+    e = _profil_event([0.5] * 96, datetime(2026, 11, 29, tzinfo=WIEN))
+    e["payloadDescriptors"] = [{"payloadType": "OLS", "units": "PERCENT"}]
+    reihe = oa.reihe_aus_events([e], "OLS", datetime(2026, 11, 29, tzinfo=WIEN))
+    assert set(reihe.values()) == {0.5}
+
+
+@pytest.mark.asyncio
+async def test_gleiche_id_verschiedener_inhalt_beide_gelesen(monkeypatch):
+    _jetzt(monkeypatch)
+    a = _static_event("ec_demand", "OLS", [0.7] * 200, eid="ec_demand_price")
+    b = _static_event("ec_demand", "PRICE", [0.15] * 200, eid="ec_demand_price")
+    f = _static_event("ec_feedin", "OLS", [0.3] * 200)
+    p, aufrufe = _provider([a, b, f])
+    await p.async_fetch()
+    assert p.ols("EEG Wien", "bezug")[V0] == 0.7
+    assert p.preis("EEG Wien", "bezug")[V0] == pytest.approx(0.15)
+    # Die wiederholte Seite des statischen VTN beendet das Lesen trotzdem.
+    assert len([u for u, _ in aufrufe if u.endswith("/events")]) == 2
+
+
+@pytest.mark.asyncio
+async def test_haralds_test_vtn(monkeypatch):
+    """Die echten Events von friends.ccbib.org/ec_test (29.11.2026)."""
+    events = json.loads((_FIX / "ccbib_ec_test_events.json").read_text(encoding="utf-8"))
+    programme = json.loads((_FIX / "ccbib_ec_test_programs.json").read_text(encoding="utf-8"))
+    jetzt = datetime(2026, 11, 29, 20, 0, tzinfo=timezone.utc)
+    _jetzt(monkeypatch, jetzt)
+    p, _ = _provider(events, programme)
+    await p.async_fetch()
+    assert p.letzter_fehler is None
+    morgen = datetime(2026, 11, 30, tzinfo=WIEN)
+    v = int(morgen.timestamp() // 900)
+    ein = p.ols("EEG Wien", "einspeisung")
+    bez = p.ols("EEG Wien", "bezug")
+    # Einspeise-Quote: nachts 1, Mittagsdelle bis 0,5 (Index 48 = 12:00).
+    assert [ein[v + i] for i in (0, 47, 48, 54, 64)] == pytest.approx([1.0, 1.0, 0.9, 0.5, 1.0])
+    # Versorgungsquote: nachts 0, mittags 1.
+    assert [bez[v + i] for i in (0, 32, 48, 72, 73)] == pytest.approx([0.0, 0.1, 1.0, 0.1, 0.0])
+    # Reicht eine Woche voraus.
+    assert max(ein) * 900 >= jetzt.timestamp() + 6 * 86400
+    assert p.preis("EEG Wien", "einspeisung")[v] == pytest.approx(0.13)
+    assert p.preis("EEG Wien", "bezug")[v] == pytest.approx(0.15)
+    assert not any("ct/kWh" in w for w in p.get_warnings("EEG Wien"))
