@@ -233,10 +233,10 @@ def test_schranke_ist_am_termin_scharf():
 
 
 @pytest.mark.parametrize("ladeziel", [0.0, 100.0])
-# Ab 0,2 C des Modellfensters (14,2 kWh → 2,84 kW): darunter ist Haralds
-# Obergrenze für battery_high2_p negativ und das Modell baut nicht — ein
-# eigener Befund, unabhängig von der Schranke.
-@pytest.mark.parametrize("leistung", [2.9, 4.0, 5.0])
+# Modellfenster 14,2 kWh: 0,1 C = 1,42 kW, 0,2 C = 2,84 kW. 1,2 und 2,0 kW
+# liegen darunter — bis 29.11.2026 baute das Modell dort gar nicht
+# (chamo/README.md § 7), die Schranke muss auch dann stimmen.
+@pytest.mark.parametrize("leistung", [1.2, 2.0, 2.9, 4.0, 5.0])
 @pytest.mark.parametrize("soc", [10.0, 30.0, 55.0, 85.0, 99.0])
 @pytest.mark.parametrize("pv_faktor", [0.2, 0.6, 1.0, 1.6])
 def test_raster_linz(pv_faktor, soc, leistung, ladeziel):

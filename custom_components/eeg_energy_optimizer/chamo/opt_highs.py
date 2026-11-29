@@ -198,7 +198,11 @@ def opt(c, start_time):
 	# we assume that (dis)charging below 0.1C is free and above we have
 	# (linear) losses with one step. These variables define the loss part:
 	battery_high1_p  = parameters.i.map(lambda i: Variable('battery_high1_p' + i, lb = 0, ub = c.battery_capacity / 10))
-	battery_high2_p  = parameters.i.map(lambda i: Variable('battery_high2_p' + i, lb = 0, ub = c.battery_power_limit - c.battery_capacity / 5))
+	# LOCAL CHANGE (see README.md 7): a battery slower than 0.2C never reaches
+	# the second step. Without the max() the upper bound went negative and the
+	# model could not even be built (lb=0 > ub<0). The power limit itself is
+	# carried by battery_p_pos / battery_p_neg above.
+	battery_high2_p  = parameters.i.map(lambda i: Variable('battery_high2_p' + i, lb = 0, ub = max(0.0, c.battery_power_limit - c.battery_capacity / 5)))
 
 	dc_p = parameters.dc_production + battery_p_pos - battery_p_neg - discard_p - c.battery_resistance * battery_high1_p - 2 * c.battery_resistance * battery_high2_p
 

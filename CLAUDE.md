@@ -128,7 +128,7 @@ schedule_executor.py: ScheduleExecutor (execution, 30 s)
 | `tagesbilanz.py` | Daily outcome for the telemetry (`/v1/outcome`): forecast vs. measurement of the finished day, with the plans of the evening before and two days before (built nightly 00:15 or via `tagesbilanz_jetzt`) |
 | `schedule_archive.py` | Rolling archive of computed plans (7 days, gzip, ~8 KB each) for after-the-fact debugging. Each entry: plan (`to_dict()`), filtered settings (allowlist incl. `heizstab_*`, blocklist host/port/token/…) and, since 2.1.24, `eingaben` — the `ScheduleInputs` fields the plan does not carry (p10 path `min_production_kw`, base tariff `feedin_price_series`, `eeg_tarife`/`eeg_bedarf`, heater budget/temperature), so a plan can be replayed exactly |
 | `schedule_archive_view.py` | HTTP view that packs archive + settings + measured history into a downloadable ZIP |
-| `chamo/` | Harald Geyer's LP optimizer (`opt_highs.py`, `timetableopt`) plus a HiGHS adapter. `config_dummy.py` (unchanged upstream) documents the config API `opt()` reads and is the base class of the test configs; `HAConfig` deliberately does not subclass it, `test_haconfig_bietet_das_api_von_config_dummy` pins the API instead. `opt_highs.py` carries six local additions, all marked `LOCAL CHANGE` and documented in `chamo/README.md`: the heater as a valued sink (`heater_p`, 2.1.1-dev2, § 1), the blackout reserve capped at what is reachable **without buying** (§ 2–2c; § 2c: each step uses the model's own tiered losses instead of a flat 8 %), a solver-status check after `optimize()` (§ 6), the Ladeziel hook (`c.ladeziel`, 2.1.35, § 3), the end state capped at what PV alone reaches (§ 4) and the grid-charging hook (`c.netzladen`, § 5) — everything else is upstream |
+| `chamo/` | Harald Geyer's LP optimizer (`opt_highs.py`, `timetableopt`) plus a HiGHS adapter. `config_dummy.py` (unchanged upstream) documents the config API `opt()` reads and is the base class of the test configs; `HAConfig` deliberately does not subclass it, `test_haconfig_bietet_das_api_von_config_dummy` pins the API instead. `opt_highs.py` carries seven local additions, all marked `LOCAL CHANGE` and documented in `chamo/README.md`: the heater as a valued sink (`heater_p`, 2.1.1-dev2, § 1), the blackout reserve capped at what is reachable **without buying** (§ 2–2c; § 2c: each step uses the model's own tiered losses instead of a flat 8 %), a solver-status check after `optimize()` (§ 6), the Ladeziel hook (`c.ladeziel`, 2.1.35, § 3), the end state capped at what PV alone reaches (§ 4), the grid-charging hook (`c.netzladen`, § 5) and the second loss step clamped at 0 for batteries slower than 0.2 C (§ 7) — everything else is upstream |
 | `sensor.py` | 26 sensors (+ up to 21 conditional): consumption profile, forecasts, power flows, plan values, grid discharge energy, Fahrplan-Status, money balance, quarter-hour import / month peak |
 | `bilanz.py` | Energy balance in money — records 96 quarter-hours per day (energy, SOC, **frozen** prices and community balances), evaluates them with `bewerte_geldfluesse`, and derives the optimiser advantage against a simulated standard operation over the measured series. The balance day runs 04:00–04:00 (night discharge stays in one day; old midnight-based records are migrated on load). Days where the battery behaved like the reference (power deviation ≤ max(1 kWh, 10 % of throughput)) report advantage 0 with `kein_eingriff`; the raw difference stays in `vorteil_roh`. Also backs the **Einspeisung** card (`einspeisung()`): per day `haus_kwh`, `batterie_export_kwh` (export in slots with PV below `BATTERIE_EXPORT_PV_SCHWELLE_KW`, `ohne_pv()` — *not* only controlled discharge, unlike `statistics.py`) and the same amounts of the reference run as `ref_*` (None without a reference). Month/year come from the 400-day archive, not `_monate`; `gesamt` adds the `_monate` sums for months *before* the oldest archived day (never overlapping, their `ref_*` dropped) and returns a gap-free series per year (months are what `jahr` shows); ratios are formed from sums at query time, and the comparison uses only days with `ref_*` on both sides. The per-slot community share comes from `schedule.eeg_aufnahme_je_slot`, which shares `_eeg_zuteilung` with `bewerte_geldfluesse` — one settlement rule |
 | `override.py` | Time-boxed user override — **Pause** (behave like mode Aus) with two end conditions: expiry time (`stunden`, 0.25–48 h) and/or target SOC (`bis_soc_pct`, 50–100 %; ends when the measured SOC reaches it, 48 h cap as safety net). Persisted via `Store` so a restart mid-pause does not resume control. Evaluated in the guard cycle in `__init__.py` (`async_tick(now, soc_pct)`); exposed as HA services `pause` / `aufheben` (`services.yaml`) |
@@ -476,11 +476,13 @@ the event loop is long enough for HA to flag a blocking call.
   executor actually drives; it was planned from the profile instead, in 14 of
   15 runs.
 - **`HAConfig` is the almost-only lever**: every intervention of ours is
-  expressed as a parameter `opt()` already understands — except for the six
-  `LOCAL CHANGE` topics in `opt_highs.py` (`chamo/README.md`). Three fix
+  expressed as a parameter `opt()` already understands — except for the seven
+  `LOCAL CHANGE` topics in `opt_highs.py` (`chamo/README.md`). Four fix
   places where the model itself was wrong: the heater (§ 1), the blackout
-  reserve cap (§ 2–2c) and the fixed end state, capped at what PV alone
-  reaches (§ 4). Two are hooks for operator wishes no parameter can
+  reserve cap (§ 2–2c), the fixed end state, capped at what PV alone
+  reaches (§ 4), and the loss step above 0.2 C, whose upper bound went
+  negative for a battery slower than that (§ 7: no plan at all — Fronius,
+  33 kWh at 5 kW, 29.11.2026). Two are hooks for operator wishes no parameter can
   express — the **Ladeziel** (`schedule_ladeziel_pct`, 2.1.35, § 3:
   `c.ladeziel(parameters, surplus)` raises `bor` before the reachability
   cap) and grid charging (§ 5: `c.netzladen`, a per-slot lower bound of
@@ -1195,7 +1197,10 @@ absent for every other source.
   horizon with the battery below half had no solution (`chamo/README.md`
   § 4, `tests/test_endstand.py`), a sixth is the grid-charging hook
   (`c.netzladen`: per-slot lower bound of `dc_p`, the Ladeziel's own
-  reachability with grid; logic in `HAConfig.netzladen`, § 5). Another one needs a reason of
+  reachability with grid; logic in `HAConfig.netzladen`, § 5), a seventh
+  clamps the upper bound of `battery_high2_p` at 0 — Harald assumes every
+  battery reaches 0.2 C, and below that the model could not be built
+  (§ 7, `tests/test_batterie_unter_02c.py`). Another one needs a reason of
   the same weight: the model is provably wrong, or an operator wish no
   parameter can express — and no parameter can express the fix. `tests/test_chamo_highs_adapter.py` compares HiGHS against GLPK
   column by column and stays valid (it loads the same file twice).

@@ -16,7 +16,7 @@ dieses Repos unverändert und unter seiner Autorschaft vor — eingespielt per
 | Datei | Zustand |
 |-------|---------|
 | `config_dummy.py` | unverändert |
-| `opt_highs.py` | Haralds `opt-optlang.py`; zwei technische Änderungen und sechs Abweichungen in `opt()` (`LOCAL CHANGE`), siehe unten |
+| `opt_highs.py` | Haralds `opt-optlang.py`; zwei technische Änderungen und sieben Abweichungen in `opt()` (`LOCAL CHANGE`), siehe unten |
 | `opt_test.py` | unverändert |
 | `timetableopt` | unverändert |
 
@@ -30,10 +30,11 @@ Zwei Änderungen sind rein technisch und berühren die Rechnung nicht:
   Rückfall auf den flachen Import, damit Haralds Skript-Workflow
   (`python3 -i opt_test.py`) weiter funktioniert.
 
-Dazu kommen **sechs Abweichungen in `opt()`**, alle im Code mit `LOCAL CHANGE`
+Dazu kommen **sieben Abweichungen in `opt()`**, alle im Code mit `LOCAL CHANGE`
 markiert (`grep -n "LOCAL CHANGE" opt_highs.py`). Wer mit Haralds Stand
 abgleicht, muss genau diese Stellen gesondert behandeln — alles andere im
-Modell ist unangetastet. Fünf davon greifen in die Rechnung ein, die sechste
+Modell ist unangetastet. Fünf davon greifen in die Rechnung ein, die siebte
+(§ 7) nur dort, wo das Modell vorher gar nicht aufzubauen war, und die sechste
 ist eine Fehlermeldung: nach `model.optimize()` wird der Solver-Status
 geprüft, weil die Ergebnistabelle sonst an `None - None` scheitert und nicht
 sagt, woran es lag.
@@ -189,10 +190,9 @@ Verlusten (`_ladeleistung_aus_dc` / `_entladeleistung_fuer_dc` in
 `schedule.py`). Tests: `tests/test_erreichbarkeit_verluste.py`, geprüft gegen
 eine eigene Bisektion über die Verlustfunktion.
 
-Nebenbefund, nicht mit korrigiert: Liegt `battery_power_limit` unter 0,2 C
-des Modellfensters, ist die Obergrenze von `battery_high2_p` negativ, und das
-Modell baut nicht (Linz mit 2,5 kW statt 5: `lb=0 > ub=-0.34`). Das war
-schon vorher so und gilt für große Batterien an kleinen Wechselrichtern.
+Nebenbefund, damals nicht mit korrigiert: Liegt `battery_power_limit` unter
+0,2 C des Modellfensters, war die Obergrenze von `battery_high2_p` negativ —
+seit 29.11.2026 behoben, siehe § 7.
 
 ### 3. Ladeziel zum Ende der PV-Zeit (04.10.2026)
 
@@ -318,6 +318,39 @@ Keine Änderung an der Rechnung: Ist der Status nicht `optimal`, wirft `opt()`
 in den Variablen keine Werte, und die Ergebnistabelle scheiterte an
 `None - None`, ohne zu sagen, woran es lag.
 
+### 7. Batterien unter 0,2 C (29.11.2026)
+
+Ein Modellfehler bei Harald. Die Verluste sind dreistufig: bis 0,1 C frei,
+bis 0,2 C `battery_resistance`, darüber das Doppelte. Die oberste Stufe
+reicht von 0,2 C bis zur Batterieleistung — ihre Obergrenze ist
+`battery_power_limit − battery_capacity / 5`. Stillschweigend angenommen ist
+dabei, dass jede Batterie mindestens 0,2 C kann (in `config_dummy.py`: 7 kW
+an 12,5 kWh, 0,56 C). Für Heimspeicher stimmt das nicht: Eine große Batterie
+an einem kleinen Wechselrichter liegt darunter, die Obergrenze wird negativ,
+und das Modell lässt sich gar nicht erst aufbauen — kein Fahrplan, nicht ein
+schlechterer:
+
+    ValueError: Variable 'battery_high2_p_0' hat lb=0 > ub=-0.414486
+
+So am 29.11.2026 an einem Fronius Gen24 mit 33,2 kWh, 5 kW und
+Mindest-Ladestand 20 % (Modellfenster 26,5 kWh, 0,2 C = 5,3 kW); vorher
+schon in Linz mit 2,5 statt 5 kW (`ub=-0.34`). Unser Modellfenster
+(Mindest- bis Maximal-Ladestand) ist kleiner als die volle Kapazität und
+macht den Fall seltener, nicht häufiger — mit Haralds voller Kapazität wäre
+die Obergrenze dort −1,6 kW.
+
+Die Korrektur: `max(0, …)`. Über 0,2 C kommt eine solche Batterie nie, die
+Stufe hat dann die Breite null. Die Leistungsgrenze selbst tragen
+`battery_p_pos` / `battery_p_neg` (je `ub = battery_power_limit`), nicht
+diese Variable. Wo die Obergrenze nicht negativ ist, ist `max(0, x) = x` —
+das Modell ist für jede Batterie ab 0,2 C Zeile für Zeile das alte.
+
+Über `HAConfig` ginge es nur mit einer Falschangabe: die Leistung auf 0,2 C
+anheben (das LP plant dann mehr, als die Batterie kann) oder das Fenster
+verkleinern (es hält dann Kapazität zurück, die es gibt).
+
+Tests: `tests/test_batterie_unter_02c.py`.
+
 ## Was von uns ist
 
 * `highs_adapter.py` — optlang-kompatible Minimalschicht auf HiGHS. Nötig, weil
@@ -337,8 +370,8 @@ git apply --directory=custom_components/eeg_energy_optimizer -p2 upstream.patch
 ```
 
 Danach die Änderungen oben erneut anwenden. Die beiden technischen sind
-in Sekunden erledigt; bei den sechs inhaltlichen ist zu prüfen, ob Harald
-dieselbe Stelle angefasst hat. Die zehn `LOCAL CHANGE`-Marker verteilen sich
+in Sekunden erledigt; bei den sieben inhaltlichen ist zu prüfen, ob Harald
+dieselbe Stelle angefasst hat. Die elf `LOCAL CHANGE`-Marker verteilen sich
 so:
 
 1. **Heizstab** (Abschnitt 1) — die `discard_p`-Zerlegung in `heater_p` +
@@ -355,6 +388,8 @@ so:
    Erreichbarkeit `reachable_netz` für das Ladeziel und `dc_constr` mit der
    Untergrenze je Slot.
 6. **Solver-Status** (6) — die Prüfung nach `model.optimize()`.
+7. **Stufe über 0,2 C** (7) — `max(0, …)` in der Obergrenze von
+   `battery_high2_p`.
 
 Die Reserve-Korrektur wäre idealerweise upstream aufgehoben; ist sie das,
 entfällt sie hier ersatzlos.
