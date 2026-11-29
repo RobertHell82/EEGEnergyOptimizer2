@@ -628,19 +628,53 @@ def test_schedule_health_failsafe_erholung_loescht_schluessel():
     assert calls == []
 
 
-def test_schedule_health_schweigt_im_anzeige_modus():
-    """Im Modus Test ist keiner dieser Zustände ein Problem."""
+@pytest.mark.parametrize("modus", ["MODE_AUS", "MODE_TEST"])
+def test_schedule_health_im_anzeige_modus_nur_der_solver(modus):
+    """Im Modus Aus (und dem alten „Test“) sind nicht gesteuerter Treiber,
+    Failsafe und Not-Aus kein Problem — ein Plan, der sich nicht rechnen
+    lässt, aber schon: Ohne Plan geht die Anlage nie auf Ein (Fronius,
+    33 kWh an 5 kW, 29.11.2026 — keine einzige Meldung)."""
     from custom_components.eeg_energy_optimizer import _check_schedule_health
-    from custom_components.eeg_energy_optimizer.const import MODE_TEST
+    from custom_components.eeg_energy_optimizer import const
 
     calls, emit = _sammler()
     _check_schedule_health(
-        {"error": "ValueError: kaputt"},
+        {"error": "ValueError: Variable 'battery_high2_p_0' hat lb=0 > ub=-0.414486"},
         {"supported": False, "failsafe_released": True,
          "emergency_blocked_slot": "x"},
-        MODE_TEST, {}, {}, emit,
+        getattr(const, modus), {}, {}, emit,
+    )
+    assert [c["category"] for c in calls] == ["schedule_solver"]
+    assert calls[0]["message_hash"] == "ValueError"
+    assert calls[0]["context"] == {"grund": "ValueError", "modus": "aus"}
+
+
+def test_schedule_health_im_anzeige_modus_ohne_fehler_still():
+    """Ohne Solver-Fehler bleibt der Modus Aus ganz still und löscht den
+    Dedup-Schlüssel — ein späterer Fehler meldet sich sofort."""
+    from custom_components.eeg_energy_optimizer import _check_schedule_health
+
+    dedup = {("schedule_solver", "ValueError"): datetime.now(timezone.utc)}
+    calls, emit = _sammler()
+    _check_schedule_health(
+        {"error": None},
+        {"supported": False, "failsafe_released": True,
+         "emergency_blocked_slot": "x"},
+        MODE_AUS, {}, dedup, emit,
     )
     assert calls == []
+    assert ("schedule_solver", "ValueError") not in dedup
+
+
+def test_schedule_health_modus_ein_im_kontext():
+    from custom_components.eeg_energy_optimizer import _check_schedule_health
+
+    calls, emit = _sammler()
+    _check_schedule_health(
+        {"error": "ValueError: kaputt"}, {"supported": True},
+        MODE_EIN, {}, {}, emit,
+    )
+    assert calls[0]["context"]["modus"] == "ein"
 
 
 # ---------------------------------------------------------------------------

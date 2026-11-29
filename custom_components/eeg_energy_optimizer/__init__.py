@@ -482,14 +482,19 @@ def _check_schedule_health(schedule_state, status, mode, config, dedup, emit):
     ``_emit_failure_dedup``), ``dedup`` sein Gedächtnis — beides von außen,
     damit die Verzweigungen ohne Integrations-Setup prüfbar sind.
 
-    Vier Kennungen, gemeldet nur im Modus Ein: im Anzeige-Modus ist keine
-    davon ein Problem, sondern der gewollte Zustand.
+    Vier Kennungen. ``schedule_solver`` in jedem Modus, die drei anderen nur
+    im Modus Ein: im Anzeige-Modus ist keine davon ein Problem, sondern der
+    gewollte Zustand.
 
     - ``schedule_solver`` — der Fahrplan ließ sich nicht rechnen. Der Grund
       steht nur gekürzt im Kontext (bis zum ersten Doppelpunkt): das ist
       entweder unser eigener Klartext ("Verbrauchsprofil noch nicht geladen")
       oder der Name der Ausnahme. Der volle Text kann Pfade enthalten und
       bleibt deshalb lokal — dafür gibt es das Plan-Archiv auf der Anlage.
+      Auch im Modus Aus (Kontext ``modus``): Der Plan wird dort genauso
+      gerechnet und angezeigt, und eine Anlage, die nie einen bekommt, geht
+      auch nie auf Ein — bis 2.1.94 sah man sie deshalb gar nicht (Fronius
+      mit 33 kWh an 5 kW, 29.11.2026: kein einziger Plan, keine Meldung).
     - ``inverter_unsupported`` — kein Fehler des Geräts, aber im Modus Ein die
       Erklärung für "meine Anlage tut nichts".
     - ``schedule_stale`` — der Executor hat den Wechselrichter freigegeben,
@@ -502,9 +507,6 @@ def _check_schedule_health(schedule_state, status, mode, config, dedup, emit):
     Erholt sich ein Dauerzustand, wird sein Dedup-Schlüssel gelöscht: ein
     erneuter Ausfall meldet sich dann sofort und nicht erst nach sechs Stunden.
     """
-    if mode != MODE_EIN:
-        return
-
     error = (schedule_state or {}).get("error")
     if error:
         grund = str(error).split(":")[0][:80]
@@ -520,12 +522,15 @@ def _check_schedule_health(schedule_state, status, mode, config, dedup, emit):
             category="schedule_solver",
             severity="error",
             message_hash=grund,
-            context={"grund": grund},
+            context={"grund": grund, "modus": "ein" if mode == MODE_EIN else "aus"},
             dedup_window_s=FAILURE_PERSISTENT_DEDUP_WINDOW_S,
         )
     else:
         for key in [k for k in dedup if k[0] == "schedule_solver"]:
             dedup.pop(key, None)
+
+    if mode != MODE_EIN:
+        return
 
     if status.get("supported") is False:
         emit(
@@ -2777,6 +2782,17 @@ async def _async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     _collect_snapshot(schedule_state, status, mode, _read_soc())
                 except Exception:  # pragma: no cover
                     _LOGGER.exception("Telemetry: snapshot collect failed")
+            elif telemetry_active and not first_cycle[0]:
+                # Modus Aus / Pause: nur der Solver-Fehler — der Plan wird
+                # auch hier gerechnet, und ohne Plan geht die Anlage nie auf
+                # Ein. _check_schedule_health meldet in Aus nichts anderes.
+                try:
+                    _check_schedule_health(
+                        schedule_state, status, mode, config,
+                        data["telemetry_failure_dedup"], _emit_failure_dedup,
+                    )
+                except Exception:  # pragma: no cover
+                    _LOGGER.exception("Telemetry: schedule watchdog failed")
             # Außerhalb des Blocks: Aus und Pause kommen dort nie an.
             _abendladung_merker_ruhe(data, mode)
 
