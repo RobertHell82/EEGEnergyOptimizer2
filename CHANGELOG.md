@@ -12,6 +12,13 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [2.1.93] - 2026-11-30
+
+### Behoben
+
+- **OpenADR: Tagesprofile als Werteliste und Schleifen werden gelesen.** Ein Intervall darf mehrere Werte tragen (`values: [...]`); seine Dauer verteilt sich gleichmäßig auf sie — `P1D` mit 96 Werten sind 96 Viertelstunden. Bisher galt nur der erste Wert für das ganze Intervall. Ist die `duration` am Event länger als die Intervalle, wiederholt sich die Folge bis zum Event-Ende; ein Tagesprofil unter einem Event mit `P2Y` gilt also jeden Tag. Bisher galt es nur am Starttag, danach fehlte die Einspeise-OLS. Beides verwendet der Test-VTN von Harald Geyer, und Netzbetreiber wollen es auch nutzen.
+- **OpenADR: Zwei Events mit derselben id gehen nicht mehr verloren.** Doppelte Events werden am Inhalt erkannt, nicht an der id; vorher fiel das zweite weg.
+
 ## [2.1.92] - 2026-11-27
 
 ### Behoben
