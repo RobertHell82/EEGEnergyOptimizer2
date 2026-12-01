@@ -16,7 +16,7 @@ dieses Repos unverändert und unter seiner Autorschaft vor — eingespielt per
 | Datei | Zustand |
 |-------|---------|
 | `config_dummy.py` | unverändert |
-| `opt_highs.py` | Haralds `opt-optlang.py`; zwei technische Änderungen und sieben Abweichungen in `opt()` (`LOCAL CHANGE`), siehe unten |
+| `opt_highs.py` | Haralds `opt-optlang.py`; zwei technische Änderungen und sechs Abweichungen in `opt()` (`LOCAL CHANGE`), siehe unten; eine siebte (§ 7) hat Harald inzwischen übernommen |
 | `opt_test.py` | unverändert |
 | `timetableopt` | unverändert |
 
@@ -30,11 +30,10 @@ Zwei Änderungen sind rein technisch und berühren die Rechnung nicht:
   Rückfall auf den flachen Import, damit Haralds Skript-Workflow
   (`python3 -i opt_test.py`) weiter funktioniert.
 
-Dazu kommen **sieben Abweichungen in `opt()`**, alle im Code mit `LOCAL CHANGE`
+Dazu kommen **sechs Abweichungen in `opt()`**, alle im Code mit `LOCAL CHANGE`
 markiert (`grep -n "LOCAL CHANGE" opt_highs.py`). Wer mit Haralds Stand
 abgleicht, muss genau diese Stellen gesondert behandeln — alles andere im
-Modell ist unangetastet. Fünf davon greifen in die Rechnung ein, die siebte
-(§ 7) nur dort, wo das Modell vorher gar nicht aufzubauen war, und die sechste
+Modell ist unangetastet. Fünf davon greifen in die Rechnung ein, die sechste
 ist eine Fehlermeldung: nach `model.optimize()` wird der Solver-Status
 geprüft, weil die Ergebnistabelle sonst an `None - None` scheitert und nicht
 sagt, woran es lag.
@@ -318,7 +317,13 @@ Keine Änderung an der Rechnung: Ist der Status nicht `optimal`, wirft `opt()`
 in den Variablen keine Werte, und die Ergebnistabelle scheiterte an
 `None - None`, ohne zu sagen, woran es lag.
 
-### 7. Batterien unter 0,2 C (29.11.2026)
+### 7. Batterien unter 0,2 C (29.11.2026) — von Harald übernommen
+
+Keine Abweichung mehr: Harald hat die Korrektur am 01.12.2026 wortgleich in
+beide Solver-Fassungen übernommen, mit eigenem Kommentar zur Verlustrechnung.
+Die Zeile in `opt_highs.py` steht seitdem in seinem Wortlaut und trägt keine
+`LOCAL CHANGE`-Markierung mehr. Die Gegenprobe in
+`tests/test_modell_nachweis.py` bleibt als Regressionstest. Zur Herkunft:
 
 Ein Modellfehler bei Harald. Die Verluste sind dreistufig: bis 0,1 C frei,
 bis 0,2 C `battery_resistance`, darüber das Doppelte. Die oberste Stufe
@@ -393,3 +398,56 @@ so:
 
 Die Reserve-Korrektur wäre idealerweise upstream aufgehoben; ist sie das,
 entfällt sie hier ersatzlos.
+
+### Nachweis vor und nach einem Abgleich
+
+`tests/test_modell_nachweis.py` hält für jede Abweichung fest, **was** sie
+sicherstellt, unabhängig davon, **wie** der Code es tut:
+
+* **Regeln** über echte Pläne aus dem Replay-Korpus × Wetter × Ladestand ×
+  Ladeleistung: immer ein Fahrplan, kein Zukaufzwang durch Reserve, Ladeziel
+  oder Endstand, keine Einspeisung vor einem verfehlten Ladeziel, Heizstab nur
+  aus PV-Überschuss. Sie müssen nach jedem Abgleich grün bleiben, egal wie
+  Harald eine Stelle löst.
+* **Gegenproben**: Je Abschnitt ein echtes Szenario, in dem der Rückbau der
+  Änderung (`tests/modell_nachweis.py`, `RUECKBAU`) die Regel verletzt. Ist
+  eine Rückbau-Stelle nach dem Abgleich verschwunden, wird die Gegenprobe
+  übersprungen. Dann ist zu prüfen, ob Haralds neuer Stand die Regel von sich
+  aus einhält (dann entfällt unsere Abweichung) oder ob sie neu zu fassen ist.
+
+Die Vollmessung über alle Pläne druckt `python scripts/modell_nachweis.py`.
+Stand 01.12.2026: Unser Code verletzt keine Regel in keinem Szenario. Die
+Rückbauten verletzen sie so oft:
+
+| Abschnitt | Regel | Verletzt |
+|---|---|---|
+| § 1 | Heizstab nur aus PV-Überschuss | 11 von 552 |
+| § 2 | kein Zukaufzwang | 79 von 192 (jeder 15. Plan) |
+| § 2 | immer ein Fahrplan | 9 von 288 |
+| § 2a | immer ein Fahrplan | 4 von 288 |
+| § 2b | kein Zukaufzwang | 18 von 192 |
+| § 2c | keine Einspeisung vor verfehltem Ladeziel | 7 von 72 |
+| § 4 | immer ein Fahrplan | 30 von 288 |
+| § 7 (jetzt upstream) | immer ein Fahrplan | 84 von 288 |
+
+Eine bekannte Grenze von § 2: Die Schranke verhindert, dass die Reserve zum
+Kauf **zwingt**. Sie verhindert nicht, dass das LP freiwillig kauft, weil das
+billiger ist, als die Reserve verlustbehaftet über 0,1 C zu füllen
+(Sigenergy 40 kWh, 01.11.2026: 3,2 kWh Nachtbezug bei 20 ct gegen
+18,4 ct Einspeisung). Das ist eine Preisentscheidung, kein Zwang. Die Regel
+rechnet deshalb mit verbotenem Netzbezug.
+
+Haralds Stand (01.12.2026): `opt.py` heißt `opt_optlang.py`, dazu kam ein
+`opt_highs.py` direkt auf `highspy`. In beiden hat er § 7 übernommen und die
+Reserve-Schranke um die Ladeleistung ergänzt
+(`dc_production.clip(upper=battery_power_limit)`, sinngemäß unser § 2a).
+Nachgerechnet über 17 Korpus-Pläne: Seine Schranke liefert immer einen
+Fahrplan (0 von 612 Szenarien ohne, vorher 13), erzwingt aber weiter Zukauf
+(146 von 408 Szenarien, zusammen 738 kWh, bis 27 kWh je Plan) — sie zieht den
+Hausverbrauch nicht ab und kann nicht sinken. Unsere Schranke (§ 2–2c) bleibt
+deshalb; sie ersetzt seine Zeile vollständig. Ebenfalls nicht übernommen: das
+Anheben von `battery_ub` auf `capacity − max_blackout_reserve` in der
+Ausgabe — bei uns steht `max_blackout_reserve` auf 0, die Spalte zeigte dann
+überall volle Kapazität statt der Reserve, die das LP tatsächlich hält.
+Abschnitte 1–6 sind bei ihm offen; seine HiGHS-Fassung prüft den
+Solver-Status nicht (§ 6).

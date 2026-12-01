@@ -198,11 +198,9 @@ def opt(c, start_time):
 	# we assume that (dis)charging below 0.1C is free and above we have
 	# (linear) losses with one step. These variables define the loss part:
 	battery_high1_p  = parameters.i.map(lambda i: Variable('battery_high1_p' + i, lb = 0, ub = c.battery_capacity / 10))
-	# LOCAL CHANGE (see README.md 7): a battery slower than 0.2C never reaches
-	# the second step. Without the max() the upper bound went negative and the
-	# model could not even be built (lb=0 > ub<0). The power limit itself is
-	# carried by battery_p_pos / battery_p_neg above.
-	battery_high2_p  = parameters.i.map(lambda i: Variable('battery_high2_p' + i, lb = 0, ub = max(0.0, c.battery_power_limit - c.battery_capacity / 5)))
+	# The upper bound is important to prevent unphysical results.
+	# See comment at the constraint below.
+	battery_high2_p  = parameters.i.map(lambda i: Variable('battery_high2_p' + i, lb = 0, ub = max(0, c.battery_power_limit - c.battery_capacity / 5)))
 
 	dc_p = parameters.dc_production + battery_p_pos - battery_p_neg - discard_p - c.battery_resistance * battery_high1_p - 2 * c.battery_resistance * battery_high2_p
 
@@ -261,6 +259,10 @@ def opt(c, start_time):
 	if log_performance: print('After variables:', start_time.now())
 
 	battery_p_max_constr = (battery_p_max - battery_p_neg - battery_p_pos).map(lambda ex: Constraint(ex, lb = 0))
+	# This constraint for battery losses is not completely correct:
+	# When consumption prices are (deeply) negative, the solver might increase
+	# battery_p_pos and battery_p_neg and artificially maximize battery losses.
+	# However, it shouldn't be too bad so long as battery_high2_p is bounded reasonably.
 	battery_high_p_constr = (battery_p_pos + battery_p_neg - battery_high1_p - battery_high2_p).map(lambda ex: Constraint(ex, lb = 0, ub = c.battery_capacity / 10))
 	grid_p_max_constr = (grid_p_max - grid_p_pos).map(lambda ex: Constraint(ex, lb = 0))
 
