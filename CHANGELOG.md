@@ -12,6 +12,16 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [2.1.96] - 2026-12-01
+
+### Geändert
+
+- **Harald Geyer hat unsere Korrektur für Batterien unter 0,2 C übernommen.** Die Klemmung aus 2.1.94 (große Batterie an kleinem Wechselrichter, sonst kein Fahrplan) steht jetzt wortgleich in seinem Optimierer. Bei uns trägt die Zeile seitdem seinen Wortlaut und ist keine eigene Abweichung mehr, es bleiben sechs. An der Rechnung ändert sich nichts. Seine zweite Änderung vom selben Tag, die Notstrom-Reserve auf die Ladeleistung zu begrenzen, haben wir nachgerechnet und nicht übernommen: Sie liefert über 612 Szenarien aus echten Plänen zwar immer einen Fahrplan, zwingt aber in 146 von 408 Szenarien zum Zukauf, zusammen 738 kWh und bis zu 27 kWh an einem Tag. Unsere Reserve-Schranke bleibt deshalb.
+
+### Hinzugefügt
+
+- **Nachweis für jede Änderung am Optimierer.** Neue Tests halten für jede Stelle, an der wir von Harald abweichen, fest, was sie sicherstellt: immer ein Fahrplan, kein erzwungener Zukauf, keine Einspeisung vor einem verfehlten Ladeziel, Heizstab nur aus PV-Überschuss. Geprüft wird über echte Pläne mit verschiedenem Wetter, Ladestand und Ladeleistung. Dazu kommt je Abweichung ein echter Fall, in dem ihr Rückbau die Regel bricht. So lässt sich bei jedem Abgleich mit Harald zeigen, welche unserer Änderungen er schon gelöst hat und welche wir weiter brauchen. Die Vollmessung über alle Pläne macht `scripts/modell_nachweis.py`.
+
 ## [2.1.95] - 2026-11-29
 
 ### Behoben
