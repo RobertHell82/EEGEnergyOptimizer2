@@ -724,6 +724,10 @@ class HAConfig:
     max_grid_cost = 0.011
     max_battery_cost = 0.01
     battery_resistance = BATTERIE_WIDERSTAND
+    # ``opt()`` liest es aus der Config und druckt sonst Zeitstempel je Schritt
+    log_performance = False
+    # Nur für Haralds ``timetableopt`` (Modulwahl) — wir rufen opt_highs direkt
+    opt = None
 
     def __init__(self, inputs: ScheduleInputs) -> None:
         self._inputs = inputs

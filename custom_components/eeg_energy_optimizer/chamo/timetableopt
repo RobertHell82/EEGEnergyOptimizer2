@@ -1,10 +1,13 @@
 #!/usr/bin/python3
 import config
-import opt-optlang as opt
 import pandas as pd
 from time import sleep
 
 c = config.Config()
+if c.opt == None:
+        import opt_optlang as opt
+else:
+        opt = c.opt
 
 # Get the next time, when we can update the time table:
 t = pd.Timestamp(0).now('UTC')

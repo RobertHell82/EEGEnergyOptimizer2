@@ -706,16 +706,17 @@ def test_solve_liefert_fahrplan_fuer_das_panel():
 
 
 def test_solver_ohne_loesung_meldet_den_status(monkeypatch):
-    """Ohne optimale Lösung stehen in den Variablen keine Werte (primal =
-    None). Bisher scheiterte die Tabelle an "None - None" — der Runner zeigte
-    also einen TypeError, der nichts erklärt. Jetzt nennt die Meldung den
-    Solver-Status, und der Runner trägt sie als Fehler des Fahrplans."""
+    """Ohne optimale Lösung nennt die Meldung den Solver-Status, und der
+    Runner trägt sie als Fehler des Fahrplans. Ohne die Prüfung (§ 6) gäbe
+    highspy still einen Plan aus lauter Nullen zurück; vor 2.1.97 scheiterte
+    die Tabelle an "None - None", ein TypeError, der nichts erklärt."""
     pytest.importorskip("pandas")
-    pytest.importorskip("highspy")
-    from custom_components.eeg_energy_optimizer.chamo import opt_highs
+    highspy = pytest.importorskip("highspy")
 
-    monkeypatch.setattr(opt_highs.Model, "optimize", lambda self: "infeasible")
-    with pytest.raises(RuntimeError, match="infeasible"):
+    monkeypatch.setattr(
+        highspy.Highs, "getModelStatus",
+        lambda self: highspy.HighsModelStatus.kInfeasible)
+    with pytest.raises(RuntimeError, match="Solver-Status: infeasible"):
         sched.solve(_inputs_for_solve(horizon_hours=4))
 
 
@@ -2055,7 +2056,9 @@ def test_reserve_verlangt_nie_mehr_als_ohne_netzbezug_erreichbar():
     kapazitaet = deckel - boden
     stand = kapazitaet - inputs.battery_free_kwh
 
-    for slot in slots:
+    # Der letzte Slot trägt Haralds Endziel (chamo/README.md § 4), bemessen
+    # „PV-erreichbar, Haus aus dem Netz“ — keine Reserve-Forderung.
+    for slot in slots[:-1]:
         bilanz = slot["PV"] - slot["consumption"] / sched.HAConfig.ac_efficiency
         schritt = _schritt_gestuft(bilanz, kapazitaet) * 0.25
         schritt = min(schritt, inputs.battery_power_limit_kw * 0.25)
@@ -2301,7 +2304,9 @@ def test_reserve_verlangt_nie_mehr_als_die_ladeleistung_schafft():
     stand = kapazitaet - inputs.battery_free_kwh
 
     # Stand am Ende des Slots — das begrenzt battery_ub (chamo/README.md § 2b).
-    for slot in slots:
+    # Der letzte Slot trägt Haralds Endziel (chamo/README.md § 4), bemessen
+    # „PV-erreichbar, Haus aus dem Netz“ — keine Reserve-Forderung.
+    for slot in slots[:-1]:
         bilanz = slot["PV"] - slot["consumption"] / sched.HAConfig.ac_efficiency
         schritt = _schritt_gestuft(bilanz, kapazitaet) * 0.25
         stand = min(kapazitaet, max(0.0, stand + min(schritt, max_schritt)))

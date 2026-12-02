@@ -70,19 +70,19 @@ class DummyForecast:
 
 
 class Config:
-	"""
-	Base class for config providers. You can use this class directly only if
-	you read consumption forecast and production forecast from files like you
-	would do when running a simulation.
-	"""
-
 	def __init__(self, time_res=900, consumption_file=None, production_file=None):
 		"""
-		time_res: Target resolution of the optimized time table in seconds.
 		"""
 		self.time_res = time_res
 		self.consumption_file = consumption_file
 		self.forecast = DummyForecast(production_file)
+
+	# Set this to a specific optimization module, to use something other
+	# then the default.
+	opt = None
+
+	# Print timestamps at various steps of optimization
+	log_performance = False
 
 	# Start calculating the time table this many seconds before the current
 	# period is over.

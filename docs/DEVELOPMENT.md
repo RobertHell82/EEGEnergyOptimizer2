@@ -79,8 +79,7 @@ steht in [NECESSARY_SENSORS_NEW_INVERTER.md](../NECESSARY_SENSORS_NEW_INVERTER.m
 
 - **Python:** `pytest` im Repo-Wurzelverzeichnis (`pyproject.toml`,
   `asyncio_mode = "auto"`). Home-Assistant-Importe sind abgefangen, die
-  Tests laufen ohne HA-Installation. `optlang` aus `requirements_test.txt`
-  braucht nur der GLPK-Vergleich in `tests/test_chamo_highs_adapter.py`.
+  Tests laufen ohne HA-Installation.
 - **Panel:** `tests/js/*.test.mjs` mit dem eingebauten Test-Runner von Node,
   einzeln `node --test tests/js/<datei>`. `tests/js/panel_harness.mjs` lädt
   die echte Panel-Datei in einen `vm`-Kontext mit DOM-Attrappen und einer

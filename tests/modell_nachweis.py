@@ -72,16 +72,18 @@ RUECKBAU: dict[str, list[tuple[str, str]]] = {
         "\tefficiency = 1 - 2 * c.battery_resistance\n"
         "\tsteps = (surplus.clip(lower=0) * efficiency + surplus.clip(upper=0) / efficiency) * p2e\n",
     )],
-    # § 4: Haralds fester Endstand „halb voll“.
+    # § 4 (seit 02.12.2026 bei Harald, 9c5fa9a: Endziel über bor): der alte,
+    # fest auf „halb voll“ gesetzte Endstand — auch die Untergrenze.
     "4": [(
-        "\t\tbattery_free.iloc[len(battery_free)-1] = c.battery_capacity"
-        " - min(c.battery_capacity / 2, level)\n",
-        "\t\tbattery_free.iloc[len(battery_free)-1] = c.battery_capacity / 2\n",
+        "\tbattery_free_lb.iloc[-1] = c.battery_capacity - battery_end_target\n",
+        "\tbattery_free_lb.iloc[-1] = c.battery_capacity - battery_end_target\n"
+        "\tbattery_free_ub.iloc[-1] = c.battery_capacity - battery_end_target\n",
     )],
     # § 6: ohne Prüfung des Solver-Status.
     "6": [(
-        "\tif status != 'optimal':\n"
-        "\t\traise RuntimeError(f\"Optimierung ohne Lösung — Solver-Status: {status}\")\n",
+        "\tif status != highspy.HighsModelStatus.kOptimal:\n"
+        "\t\traise RuntimeError(\"Optimierung ohne Lösung — Solver-Status: \"\n"
+        "\t\t\t+ model.modelStatusToString(status).lower())\n",
         "",
     )],
     # § 7 (seit 01.12.2026 auch bei Harald): Obergrenze der zweiten Verluststufe
@@ -92,8 +94,8 @@ RUECKBAU: dict[str, list[tuple[str, str]]] = {
     )],
     # § 1 (2.1.1-dev25): Heizstab ohne die Schranke „nur aus PV-Überschuss“.
     "1": [(
-        "ub = min(discard_p_ub[i], heater_ub_dc, ueberschuss_dc[i])))",
-        "ub = min(discard_p_ub[i], heater_ub_dc)))",
+        "ub = min(parameters.dc_production.loc[i], heater_ub_dc, ueberschuss_dc.loc[i])))",
+        "ub = min(parameters.dc_production.loc[i], heater_ub_dc)))",
     )],
 }
 
@@ -118,7 +120,7 @@ def opt_mit_rueckbau(abschnitt: str):
     """``opt()`` mit genau einem zurückgebauten Abschnitt."""
     modul = types.ModuleType(f"{opt_highs.__name__}_ohne_{abschnitt}")
     modul.__file__ = opt_highs.__file__
-    modul.__package__ = opt_highs.__package__  # für „from .highs_adapter import …“
+    modul.__package__ = opt_highs.__package__
     exec(compile(rueckbau_quelle(abschnitt), opt_highs.__file__, "exec"), modul.__dict__)
     return modul.opt
 

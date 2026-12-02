@@ -9,7 +9,7 @@ die morgen aus derselben Kilowattstunde würde.
 Der wichtigste Test ist ``test_ohne_heizstab_identisch``: Die Erweiterung
 darf bei den Anlagen ohne Heizstab — also fast allen — nichts verschieben.
 
-Die chamo-Module werden wie in ``test_chamo_highs_adapter.py`` flach über den
+Die chamo-Module werden wie in ``test_chamo_opt_highs.py`` flach über den
 Ordnerpfad geladen, damit die Tests nicht an den HA-Stubs hängen.
 """
 

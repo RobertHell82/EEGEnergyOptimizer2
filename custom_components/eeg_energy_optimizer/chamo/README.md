@@ -15,28 +15,49 @@ dieses Repos unverändert und unter seiner Autorschaft vor — eingespielt per
 
 | Datei | Zustand |
 |-------|---------|
-| `config_dummy.py` | unverändert |
-| `opt_highs.py` | Haralds `opt-optlang.py`; zwei technische Änderungen und sechs Abweichungen in `opt()` (`LOCAL CHANGE`), siehe unten; eine siebte (§ 7) hat Harald inzwischen übernommen |
-| `opt_test.py` | unverändert |
-| `timetableopt` | unverändert |
+| `config_dummy.py` | unverändert (Stand `rh_review`, 01.12.2026) |
+| `opt_highs.py` | Haralds `opt_highs.py` (highspy direkt, Stand `rh_review` 9c5fa9a) mit sechs Abweichungen in `opt()` (`LOCAL CHANGE`), siehe unten; eine siebte (§ 7) hat Harald inzwischen übernommen |
+| `opt_test.py` | unverändert (Stand `rh_review`) |
+| `timetableopt` | unverändert (Stand `rh_review`) |
 
 ## Was wir geändert haben
 
-Zwei Änderungen sind rein technisch und berühren die Rechnung nicht:
+**Sechs Abweichungen in `opt()`**, alle im Code mit `LOCAL CHANGE` markiert
+(`grep -n "LOCAL CHANGE" opt_highs.py`). Ein `diff` gegen Haralds
+`opt_highs.py` zeigt genau diese Blöcke und sonst nichts. Fünf davon greifen
+in die Rechnung ein, die sechste ist die Statusprüfung nach dem Lösen (§ 6).
+Zwei kleine Zusätze hängen an bestehenden Abschnitten: das abgeschaltete
+Solver-Protokoll (bei § 6) und die ungeclippte Spalte `battery_ub` (bei § 3).
 
-* **Dateiname** `opt-optlang.py` → `opt_highs.py`: Ein Bindestrich ist in
-  Python kein gültiger Modulname, `import` scheitert daran.
-* **Import** `from optlang import *` → die vier Namen aus `highs_adapter`, mit
-  Rückfall auf den flachen Import, damit Haralds Skript-Workflow
-  (`python3 -i opt_test.py`) weiter funktioniert.
+### Basis seit 2.1.97: Haralds HiGHS-Fassung
 
-Dazu kommen **sechs Abweichungen in `opt()`**, alle im Code mit `LOCAL CHANGE`
-markiert (`grep -n "LOCAL CHANGE" opt_highs.py`). Wer mit Haralds Stand
-abgleicht, muss genau diese Stellen gesondert behandeln — alles andere im
-Modell ist unangetastet. Fünf davon greifen in die Rechnung ein, die sechste
-ist eine Fehlermeldung: nach `model.optimize()` wird der Solver-Status
-geprüft, weil die Ergebnistabelle sonst an `None - None` scheitert und nicht
-sagt, woran es lag.
+Bis 2.1.96 war `opt_highs.py` Haralds **optlang**-Fassung (`opt-optlang.py`,
+später `opt_optlang.py`), die über einen eigenen Adapter (`highs_adapter.py`)
+auf HiGHS lief — optlang braucht `swiglpk`, das es für Alpine/musl (HA OS)
+nicht gibt ([`../../../CHAMO.md`](../../../CHAMO.md)). Harald schreibt seit
+05.09.2026 eine eigene Fassung direkt auf `highspy`, und dort entstehen seine
+Korrekturen zuerst (84e65ed „highs only“). Mit der alten Basis war jede davon
+erst aus seiner Schreibweise in unsere zu übersetzen und jeder Vorschlag an
+ihn zurück. Seit 2.1.97 ist seine `opt_highs.py` die Basis, der Adapter ist
+weg.
+
+Nachgewiesen vor dem Wechsel, alt (Adapter) gegen neu, über den ganzen
+Replay-Korpus (91 Pläne wie archiviert, jeder dritte in allen Varianten —
+277 Rechnungen): keine Rechnung ohne Fahrplan, keine Regelverletzung mehr
+oder weniger, **Zielwert, Netzbezug und Einspeisung gleich** in jeder
+Rechnung. In 45 Rechnungen verteilt das LP die Batterieleistung anders —
+gleich gute Lösungen, die der Solver über einen anderen Weg findet (die
+Variablen liegen in anderer Reihenfolge im Modell). `battery_ub` zeigt im
+letzten Slot jetzt die Endstand-Grenze (§ 4), vorher die Reserve.
+
+Rechenzeit von `opt()`: etwa das Zwei- bis Dreifache (48 → 144 ms auf dem
+Entwicklungsrechner, 192 Slots). Der Solver ist nicht langsamer, der
+Modellaufbau ist es — je Slot ein `addVariable` mit `.loc[Zeitstempel]`.
+Variablen gesammelt anzulegen (`addVariables` mit Arrays) holt etwa zwei
+Drittel davon auf, bitgleich; das ist ein Vorschlag an Harald, keine eigene
+Abweichung. Eine Fehlermeldung ist schlechter geworden: Eine Variable mit
+`lb > ub` (so § 7) meldet highspy nur noch als „Failed to add variable to
+the model.“, der Adapter nannte Variable und Schranken.
 
 ### 1. Heizstab als bewertete Senke
 
@@ -272,7 +293,24 @@ sind. So ändert sich nur, was vorher keine Lösung hatte.
 Gleichzeitig Voraussetzung für Netzladen (`no_grid_charging = False`):
 Sonst wird die Endbedingung zum Kaufbefehl.
 
-Tests: `tests/test_endstand.py`.
+**Seit 02.12.2026 bei Harald gelöst** (9c5fa9a, Antwort auf unseren MR !1):
+Das Endziel ist keine Gleichung mehr, sondern eine Forderung an `bor` im
+letzten Slot (`bor.iloc[-1] = battery_end_target`). Es läuft damit durch die
+vorhandene Lösbarkeitsgarantie, statt sie ein zweites Mal zu rechnen; nach
+oben begrenzt `battery_free_lb.iloc[-1]` auf das Endziel. Mit seiner eigenen
+Schranke („Inhalt + PV“, sinkt nie) ist das genau *min(halb, PV-erreichbar)*.
+
+Bei uns bleibt davon eine Zeile Abweichung: Unsere Schranke (§ 2) ersetzt
+seine und rechnet „Haus zuerst aus der Batterie“. Durch sie gekappt fiel das
+Endziel an trüben Tagen von halb auf fast leer — über 277 Rechnungen aus dem
+Replay-Korpus in 147 ein anderer Endstand (typisch 50 → 5–15 %), in 8 ein
+anderer laufender Slot, mehr Einspeisung am Horizontende. Der LOCAL-CHANGE-
+Block setzt das Endziel deshalb nach unserer Kappung auf *min(halb,
+PV-erreichbar)* wie bei Harald. Übernähme Harald unsere Schranke, bräuchte
+er dieselbe Zeile.
+
+Tests: `tests/test_endstand.py`; die Gegenprobe (`RUECKBAU["4"]`) setzt den
+alten festen Endstand wieder ein und muss unlösbar werden.
 
 ### 5. Netzladen in ausgewählten Slots (12.10.2026, Beta)
 
@@ -310,12 +348,23 @@ LP überschätzt nur, wie viel sich innerhalb eines erlaubten Slots lohnt.
 
 Tests: `tests/test_netzladen.py`.
 
-### 6. Solver-Status nach `optimize()`
+### 6. Solver-Status nach dem Lösen
 
-Keine Änderung an der Rechnung: Ist der Status nicht `optimal`, wirft `opt()`
-`RuntimeError` mit dem Status (`infeasible`, `unbounded`, …). Vorher standen
-in den Variablen keine Werte, und die Ergebnistabelle scheiterte an
-`None - None`, ohne zu sagen, woran es lag.
+Keine Änderung an der Rechnung: Ist der Modellstatus nach `model.maximize()`
+nicht `kOptimal`, wirft `opt()` `RuntimeError` mit dem Status (`infeasible`,
+`unbounded`, …, klein geschrieben — `__init__.py` liest das Wort nach
+„Solver-Status:“ für die Telemetrie).
+
+In Haralds highspy-Fassung ist das ein echter Fehler, nicht nur eine
+schlechte Meldung: Ohne die Prüfung liest `opt()` nach einem unlösbaren
+Modell die Spalten einfach aus und gibt **einen Fahrplan aus lauter Nullen**
+zurück — `battery` = 0 heißt „voll“, kein Netzfluss, keine Batterieleistung.
+Die Steuerung hätte das als gültigen Plan ausgeführt
+(`tests/test_chamo_opt_highs.py::test_ohne_statuspruefung_ein_stiller_nullplan`).
+In der optlang-Fassung scheiterte die Tabelle wenigstens an `None - None`.
+
+Im selben Block: `model.setOptionValue('output_flag', False)`. HiGHS druckt
+sonst sein ganzes Protokoll auf stdout, jede Minute.
 
 ### 7. Batterien unter 0,2 C (29.11.2026) — von Harald übernommen
 
@@ -358,43 +407,44 @@ Tests: `tests/test_batterie_unter_02c.py`.
 
 ## Was von uns ist
 
-* `highs_adapter.py` — optlang-kompatible Minimalschicht auf HiGHS. Nötig, weil
-  `optlang` über `swiglpk` auf HAOS (Alpine/musl) nicht installierbar ist.
-  Begründung und Messwerte in [`../../../CHAMO.md`](../../../CHAMO.md).
 * `__init__.py` — hält den Ordner als Python-Package zusammen, ohne pandas in
   den Event-Loop zu ziehen.
 
 ## Upstream nachziehen
 
-Neue Versionen von Haralds Dateien lassen sich als Patch holen und in diesen
-Ordner anwenden:
+Haralds Arbeitsstand liegt in seinem Repo
+`gitlab.com/HaraldG/fahrplanoptimierer` (privat, Branch `rh_review`; Zugang
+mit Token). `config_dummy.py`, `opt_test.py` und `timetableopt` werden
+unverändert kopiert.
 
-```
-curl -sSL https://gitlab.com/EngagePV/chamo/-/commit/<sha>.patch -o upstream.patch
-git apply --directory=custom_components/eeg_energy_optimizer -p2 upstream.patch
-```
+Seit 2.1.97 ist der Abgleich ein Vergleich zweier fast gleicher Dateien:
+`diff <Haralds opt_highs.py> opt_highs.py` zeigt nur die `LOCAL CHANGE`-Blöcke.
+Steht dort mehr, hat Harald etwas geändert, das wir noch nicht haben — oder
+eine unserer Stellen angefasst. Die Blöcke verteilen sich so:
 
-Danach die Änderungen oben erneut anwenden. Die beiden technischen sind
-in Sekunden erledigt; bei den sieben inhaltlichen ist zu prüfen, ob Harald
-dieselbe Stelle angefasst hat. Die elf `LOCAL CHANGE`-Marker verteilen sich
-so:
-
-1. **Heizstab** (Abschnitt 1) — die `discard_p`-Zerlegung in `heater_p` +
-   `spill_p`, die beiden Nebenbedingungen und der Zielterm.
+1. **Heizstab** (Abschnitt 1) — Spalte `heater` im Docstring, `heater_p` mit
+   seinen Schranken, die beiden Nebenbedingungen, der Zielterm und die
+   Ausgabespalte.
 2. **Reserve-Schranke** (2, 2a, 2b, 2c) — unter „Make sure, that the system
    remains solveable": `steps` mit den gestuften Verlusten (`charge_from` /
    `discharge_for`), die Klemmung auf `max_step` und der Füllstand am
-   Slot-Ende in `reachable`.
+   Slot-Ende in `reachable`. Ersetzt Haralds `min_available_energy`.
 3. **Ladeziel-Hook** (3) — `c.ladeziel(parameters, surplus)` hebt `bor` vor
-   der Kappung an.
-4. **Endstand** (4) — im `else` von `fullcharge_try`: halb voll, höchstens
-   was die PV allein erreicht.
+   der Kappung an; dazu `battery_ub` in der Ausgabe ungeclippt (Haralds
+   2d6d660 hebt sie auf `capacity − max_blackout_reserve` an — bei uns 0, die
+   Spalte zeigte dann nur noch volle Kapazität statt Ladeziel und
+   Netzforderungen).
+4. **Endstand** (4) — direkt nach der Reserve-Kappung: Haralds Endziel in
+   `bor.iloc[-1]` neu bemessen, höchstens was die PV allein erreicht.
 5. **Netzladen-Hook** (5) — `c.netzladen(parameters, surplus)`, die eigene
-   Erreichbarkeit `reachable_netz` für das Ladeziel und `dc_constr` mit der
-   Untergrenze je Slot.
-6. **Solver-Status** (6) — die Prüfung nach `model.optimize()`.
-7. **Stufe über 0,2 C** (7) — `max(0, …)` in der Obergrenze von
-   `battery_high2_p`.
+   Erreichbarkeit `reachable_netz` für das Ladeziel und unter
+   `no_grid_charging` die Untergrenze je Slot.
+6. **Solver-Status** (6) — `output_flag` aus und die Prüfung nach
+   `model.maximize()`.
+
+`HAConfig` (`schedule.py`) ist keine Unterklasse von `config_dummy.Config`;
+`test_haconfig_bietet_das_api_von_config_dummy` meldet, wenn Harald das
+Config-API erweitert (zuletzt `opt` und `log_performance`).
 
 Die Reserve-Korrektur wäre idealerweise upstream aufgehoben; ist sie das,
 entfällt sie hier ersatzlos.
@@ -437,8 +487,9 @@ billiger ist, als die Reserve verlustbehaftet über 0,1 C zu füllen
 18,4 ct Einspeisung). Das ist eine Preisentscheidung, kein Zwang. Die Regel
 rechnet deshalb mit verbotenem Netzbezug.
 
-Haralds Stand (01.12.2026): `opt.py` heißt `opt_optlang.py`, dazu kam ein
-`opt_highs.py` direkt auf `highspy`. In beiden hat er § 7 übernommen und die
+Haralds Stand (01.12.2026, seit 2.1.97 unsere Basis): `opt.py` heißt
+`opt_optlang.py`, daneben steht `opt_highs.py` direkt auf `highspy`. In
+beiden hat er § 7 übernommen und die
 Reserve-Schranke um die Ladeleistung ergänzt
 (`dc_production.clip(upper=battery_power_limit)`, sinngemäß unser § 2a).
 Nachgerechnet über 17 Korpus-Pläne: Seine Schranke liefert immer einen
@@ -447,7 +498,6 @@ Fahrplan (0 von 612 Szenarien ohne, vorher 13), erzwingt aber weiter Zukauf
 Hausverbrauch nicht ab und kann nicht sinken. Unsere Schranke (§ 2–2c) bleibt
 deshalb; sie ersetzt seine Zeile vollständig. Ebenfalls nicht übernommen: das
 Anheben von `battery_ub` auf `capacity − max_blackout_reserve` in der
-Ausgabe — bei uns steht `max_blackout_reserve` auf 0, die Spalte zeigte dann
-überall volle Kapazität statt der Reserve, die das LP tatsächlich hält.
-Abschnitte 1–6 sind bei ihm offen; seine HiGHS-Fassung prüft den
-Solver-Status nicht (§ 6).
+Ausgabe (§ 3). Abschnitte 1–6 sind bei ihm offen; seine HiGHS-Fassung prüft
+den Solver-Status nicht und liefert bei einem unlösbaren Modell still einen
+Nullplan (§ 6).

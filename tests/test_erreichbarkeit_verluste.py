@@ -223,7 +223,9 @@ def test_schranke_ist_am_termin_scharf():
     i = next(k for k, s in enumerate(slots) if s["t"] == termin)
     gefordert = kapazitaet - slots[i]["battery_ub"]
     assert gefordert == pytest.approx(reihe[i], abs=0.02)
-    for k, s in enumerate(slots):
+    # Der letzte Slot trägt Haralds Endziel (chamo/README.md § 4), bemessen
+    # „PV-erreichbar, Haus aus dem Netz“ — keine Reserve-Forderung.
+    for k, s in enumerate(slots[:-1]):
         assert kapazitaet - s["battery_ub"] <= reihe[k] + 0.01, s["t"]
 
 
@@ -250,7 +252,9 @@ def test_raster_linz(pv_faktor, soc, leistung, ladeziel):
     # Nie mehr verlangt als erreichbar (sonst wäre das LP unlösbar geworden).
     kapazitaet, start = _fenster(inputs)
     reihe = _erreichbar(slots, kapazitaet, start, leistung)
-    for k, s in enumerate(slots):
+    # Der letzte Slot trägt Haralds Endziel (chamo/README.md § 4), bemessen
+    # „PV-erreichbar, Haus aus dem Netz“ — keine Reserve-Forderung.
+    for k, s in enumerate(slots[:-1]):
         assert kapazitaet - s["battery_ub"] <= reihe[k] + 0.01, s["t"]
 
     # Kein Zukauf, den der Plan ohne Ladeziel nicht auch hätte.
@@ -286,5 +290,7 @@ def test_raster_gruenbach(pv_faktor):
     assert _bezug(slots) <= _bezug(ohne) + 0.05
     kapazitaet, start = _fenster(inputs)
     reihe = _erreichbar(slots, kapazitaet, start, inputs.battery_power_limit_kw)
-    for k, s in enumerate(slots):
+    # Der letzte Slot trägt Haralds Endziel (chamo/README.md § 4), bemessen
+    # „PV-erreichbar, Haus aus dem Netz“ — keine Reserve-Forderung.
+    for k, s in enumerate(slots[:-1]):
         assert kapazitaet - s["battery_ub"] <= reihe[k] + 0.01, s["t"]

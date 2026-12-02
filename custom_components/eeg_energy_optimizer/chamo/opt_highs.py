@@ -1,26 +1,16 @@
 import pandas as pd
-try:
-	from .highs_adapter import Constraint, Model, Objective, Variable
-except ImportError:  # Skriptbetrieb ohne Package-Kontext
-	from highs_adapter import Constraint, Model, Objective, Variable
+import highspy
 
-log_performance = False
-
-def extract_values(series):
-	def value(x):
-		try:
-			return x.primal
-		except AttributeError:
-			return x
-	return series.map(value)
-
-def opt(c, start_time):
+def opt(c, start_time, store_model=False):
 	"""
 	Build a model (using optlang) and solve it.
 
 	Parameters:
 	c : Instance of a subclass of config_dummy.Config
 	start_time : Timestamp when c.battery_free is valid. (i.e. nowish)
+	store_model : If True, then the model and parameters are attached to the
+		      time table DataFrame as atttributes. Useful for debugging,
+		      but might confuse newer versions of pandas. (Default: False)
 
 	Return value: optimized timetable as pandas DataFrame with columns:
 	'grid_p' : power to/from the grid in kW - positive values: export
@@ -40,18 +30,18 @@ def opt(c, start_time):
 	'consumption_price' : What we pay for buying from the grid. [Currency/kWh]
 	"""
 
-	if log_performance: print('Begin:', start_time.now())
+	if c.log_performance: print('Begin:', start_time.now())
 	p2e = c.time_res / 3600
 	parameters = pd.DataFrame({
 		'consumption' : c.consumption(start_time),
 		'dc_production' : c.forecast.production(start_time),
 		'min_production' : c.forecast.min_production(start_time),
-		'consumption_price' : c.consumption_price(start_time) * c.time_res / 3600,
-		'feedin_price' : c.feedin_price(start_time) * c.time_res / 3600,
+		'consumption_price' : c.consumption_price(start_time) * p2e,
+		'feedin_price' : c.feedin_price(start_time) * p2e,
 		'feedin_limit' : c.feedin_limit(start_time)}
 	).resample(pd.Timedelta(seconds=c.time_res)).interpolate(limit_direction='backward')
 	parameters.dropna(inplace=True)
-	parameters['i'] = '_' + pd.RangeIndex(stop=len(parameters)).astype(str)
+	index = parameters.index.to_series()
 
 	# Calculate dynamic blackout reserve
 	# This is also used to guarantee early filling of battery when the weather is unstable.
@@ -70,6 +60,12 @@ def opt(c, start_time):
 			if s > 1:  # kWh, maybe make this configureable?
 				bor.iloc[i] = c.battery_capacity
 				break
+
+	if c.fullcharge_try:
+		battery_end_target = c.battery_capacity
+	else:
+		# TODO: This is a good default but shouldn't be hard coded
+		battery_end_target = c.battery_capacity / 2
 
 	# Make sure, that the system remains solveable:
 	bat_content = c.battery_capacity - c.battery_free
@@ -133,6 +129,7 @@ def opt(c, start_time):
 	ziel = ladeziel(parameters, surplus) if ladeziel is not None else None
 	if ziel is not None and dc_lb is None:
 		bor = bor.clip(lower=ziel)
+	bor.iloc[-1] = battery_end_target
 	# LOCAL CHANGE (see README.md 2b): the level at the END of each slot,
 	# because bor bounds battery_free[i], which is the state after slot i.
 	# With the start level a demand equal to it allowed no discharge in that
@@ -143,6 +140,15 @@ def opt(c, start_time):
 		level = min(c.battery_capacity, max(0.0, level + min(step, max_step)))
 		reachable.append(level)
 	bor.clip(upper=pd.Series(reachable, index=parameters.index), inplace=True)
+	# LOCAL CHANGE (see README.md 4): the end target measured like Harald's own
+	# cap - hold what the battery has and add every surplus step - not by the
+	# cap above. That one lets the house drain the battery first ("never
+	# buy"), and on dark days the end target fell from half to almost empty:
+	# the plan then sold at the horizon end what the days after it need.
+	level = bat_content
+	for step in steps.values:
+		level = min(c.battery_capacity, level + min(max(step, 0.0), max_step))
+	bor.iloc[-1] = min(battery_end_target, level)
 	if ziel is not None and dc_lb is not None:
 		# LOCAL CHANGE (see README.md 5): the charge target may use the grid
 		# where the config allows it - its own reachability counts the house
@@ -159,48 +165,39 @@ def opt(c, start_time):
 		bor = bor.clip(lower=ziel)
 
 	battery_free_ub = c.battery_capacity - bor
-	battery_free_ub.index = parameters.i
-
 	battery_free_lb = (residual.clip(lower=0).cumsum() + c.battery_free).clip(upper=0)
-	battery_free_lb.index = parameters.i
+	# This migth make the system unsolveable if there are only few time steps
+	# and a low c.battery_power_limit and the battery is fairly full...
+	# But few time steps seem like a broken use case anyway, so we don't mind crashing.
+	battery_free_lb.iloc[-1] = c.battery_capacity - battery_end_target
 
 	# Manipulation for better numerical properties (ie use battery early)
 	price_mask = (parameters.feedin_price / 1e6).cumsum()
 	parameters.feedin_price += price_mask
 	parameters.consumption_price -= price_mask
 
-	if log_performance: print('After parameters:', start_time.now())
+	if c.log_performance: print('After parameters:', start_time.now())
 
-	battery_free = parameters.i.map(lambda i: Variable('battery_free' + i, lb = battery_free_lb[i], ub = battery_free_ub[i]))
-	if c.fullcharge_try:
-		battery_free[len(battery_free)-1] = 0
-	else:
-		# LOCAL CHANGE (see README.md 4): half full at the end, but never more
-		# than the battery can reach from PV alone - holding what it has and
-		# taking every surplus step. Starting below half with little PV the
-		# fixed half was out of reach: no solution without grid charging, a
-		# purchase made only for the end condition with it. Wherever half is
-		# reachable nothing changes.
-		level = bat_content
-		for step in steps.values:
-			level = min(c.battery_capacity, level + min(max(step, 0.0), max_step))
-		battery_free.iloc[len(battery_free)-1] = c.battery_capacity - min(c.battery_capacity / 2, level)
-	battery_p_pos = parameters.i.map(lambda i: Variable('battery_p_pos' + i, lb = 0, ub = c.battery_power_limit))
-	battery_p_neg = parameters.i.map(lambda i: Variable('battery_p_neg' + i, lb = 0, ub = c.battery_power_limit))
-	grid_p_pos = pd.Series(index=parameters.index, data=pd.RangeIndex(stop=len(parameters)).map(
-		lambda i: Variable('grid_p_pos_' + str(i), lb = 0,
-			ub = min(parameters.feedin_limit.iloc[i], c.ac_limit - parameters.consumption.iloc[i]))))
-	grid_p_neg = parameters.i.map(lambda i: Variable('grid_p_neg' + i, lb = 0))
-	discard_p_ub = pd.Series(index=parameters.i, data=parameters.dc_production.values)
-	discard_p = parameters.i.map(lambda i: Variable('discard_p' + i, lb = 0, ub = discard_p_ub[i]))
+	model = highspy.highs.Highs()
+	# LOCAL CHANGE (see README.md 6): no solver log - opt() runs every minute
+	# inside Home Assistant, and HiGHS prints its whole log to stdout.
+	model.setOptionValue('output_flag', False)
+
+	battery_free = index.map(lambda i: model.addVariable(lb = battery_free_lb[i], ub = battery_free_ub[i]))
+
+	battery_p_pos = index.map(lambda i: model.addVariable(lb = 0, ub = c.battery_power_limit))
+	battery_p_neg = index.map(lambda i: model.addVariable(lb = 0, ub = c.battery_power_limit))
+	grid_p_pos = index.map(lambda i: model.addVariable(lb = 0, ub = min(parameters.feedin_limit.loc[i], c.ac_limit - parameters.consumption.loc[i])))
+	grid_p_neg = index.map(lambda i: model.addVariable(lb = 0))
+	discard_p = index.map(lambda i: model.addVariable(lb = 0, ub = parameters.dc_production.loc[i]))
 
 	# Since we can't do proper internal resistance in a linear model,
 	# we assume that (dis)charging below 0.1C is free and above we have
 	# (linear) losses with one step. These variables define the loss part:
-	battery_high1_p  = parameters.i.map(lambda i: Variable('battery_high1_p' + i, lb = 0, ub = c.battery_capacity / 10))
+	battery_high1_p  = index.map(lambda i: model.addVariable(lb = 0, ub = c.battery_capacity / 10))
 	# The upper bound is important to prevent unphysical results.
 	# See comment at the constraint below.
-	battery_high2_p  = parameters.i.map(lambda i: Variable('battery_high2_p' + i, lb = 0, ub = max(0, c.battery_power_limit - c.battery_capacity / 5)))
+	battery_high2_p  = index.map(lambda i: model.addVariable(lb = 0, ub = max(0, c.battery_power_limit - c.battery_capacity / 5)))
 
 	dc_p = parameters.dc_production + battery_p_pos - battery_p_neg - discard_p - c.battery_resistance * battery_high1_p - 2 * c.battery_resistance * battery_high2_p
 
@@ -240,57 +237,43 @@ def opt(c, start_time):
 		# Wärmewert (−8,13 ct/kWh) — die Energie muss abends zurückgekauft
 		# werden. Das entscheidet ein Betreiber nicht je Tag neu, deshalb
 		# eine harte Schranke und keine Frage der Bewertung.
-		ueberschuss_dc = pd.Series(
-			index=parameters.i,
-			data=(
-				parameters.dc_production - parameters.consumption / c.ac_efficiency
-			).clip(lower=0.0).values,
-		)
-		heater_p = parameters.i.map(lambda i: Variable(
-			'heater_p' + i, lb = 0,
-			ub = min(discard_p_ub[i], heater_ub_dc, ueberschuss_dc[i])))
+		ueberschuss_dc = (
+			parameters.dc_production - parameters.consumption / c.ac_efficiency
+		).clip(lower=0.0)
+		heater_p = index.map(lambda i: model.addVariable(lb = 0,
+			ub = min(parameters.dc_production.loc[i], heater_ub_dc, ueberschuss_dc.loc[i])))
 	else:
-		heater_p = pd.Series(0.0, index=parameters.i.index)
+		heater_p = pd.Series(0.0, index=index.index)
 
-	battery_p_max_var = Variable('battery_p_max', lb = 0)
-	grid_p_max_var = Variable('grid_p_max', lb = 0)
+	battery_p_max_var = model.addVariable(lb = 0)
+	grid_p_max_var = model.addVariable(lb = 0)
 	battery_p_max = pd.Series(battery_p_max_var, index=battery_p_neg.index)
 	grid_p_max = pd.Series(grid_p_max_var, index=battery_p_neg.index)    
-	if log_performance: print('After variables:', start_time.now())
+	if c.log_performance: print('After variables:', start_time.now())
 
-	battery_p_max_constr = (battery_p_max - battery_p_neg - battery_p_pos).map(lambda ex: Constraint(ex, lb = 0))
+	model.addConstrs((battery_p_max - battery_p_neg - battery_p_pos).map(lambda ex: ex >= 0))
 	# This constraint for battery losses is not completely correct:
 	# When consumption prices are (deeply) negative, the solver might increase
 	# battery_p_pos and battery_p_neg and artificially maximize battery losses.
 	# However, it shouldn't be too bad so long as battery_high2_p is bounded reasonably.
-	battery_high_p_constr = (battery_p_pos + battery_p_neg - battery_high1_p - battery_high2_p).map(lambda ex: Constraint(ex, lb = 0, ub = c.battery_capacity / 10))
-	grid_p_max_constr = (grid_p_max - grid_p_pos).map(lambda ex: Constraint(ex, lb = 0))
+	model.addConstrs((battery_p_pos + battery_p_neg - battery_high1_p - battery_high2_p).map(lambda ex: 0 <= ex <= c.battery_capacity / 10))
+	model.addConstrs((grid_p_max - grid_p_pos).map(lambda ex: 0 <= ex))
 
-	ac_constr = (dc_p * c.ac_efficiency + grid_p_neg - parameters.consumption - grid_p_pos).map(lambda ex: Constraint(ex, lb = 0, ub = 0))
+	ac_constr = model.addConstrs((dc_p * c.ac_efficiency + grid_p_neg - parameters.consumption - grid_p_pos).map(lambda ex: ex == 0))
 
-	battery_constr = ((battery_p_pos - battery_p_neg) * c.time_res / 3600 - battery_free + battery_free.shift(fill_value=c.battery_free)).map(lambda ex: Constraint(ex, lb = 0, ub = 0))
+	battery_constr = model.addConstrs(((battery_p_pos - battery_p_neg) * p2e - battery_free + battery_free.shift(fill_value=c.battery_free)).map(lambda ex: ex == 0))
 
-	if log_performance: print('After constraints', start_time.now())
-
-	model = Model()
-	model.add(battery_p_max_constr)
-	model.add(grid_p_max_constr)
 	if c.no_grid_charging:
 		if dc_lb is None:
-			dc_constr = dc_p.map(lambda ex: Constraint(ex, lb = 0))
+			model.addConstrs(dc_p.map(lambda ex: 0 <= ex))
 		else:
 			# LOCAL CHANGE (see README.md 5): below zero where grid charging
 			# is allowed, bounded by the configured grid power.
-			dc_constr = pd.Series(
-				[Constraint(ex, lb = float(lb)) for ex, lb in zip(dc_p.values, dc_lb.values)],
-				index=dc_p.index)
-		model.add(dc_constr)
-	model.add(ac_constr)
-	model.add(battery_constr)
-	model.add(battery_high_p_constr)
+			model.addConstrs(float(lb) <= ex for ex, lb in zip(dc_p.values, dc_lb.values))
 	if heizstab_aktiv:
-		# Der Heizstab bekommt höchstens, was abgeregelt wird …
-		model.add((discard_p - heater_p).map(lambda ex: Constraint(ex, lb = 0)))
+		# LOCAL CHANGE (see README.md 1): Der Heizstab bekommt höchstens, was
+		# abgeregelt wird …
+		model.addConstrs((discard_p - heater_p).map(lambda ex: 0 <= ex))
 		# … und je Tag nicht mehr, als der Puffer noch aufnimmt. Bewusst JE
 		# TAG und nicht über den ganzen Horizont: Der Puffer ist kein Vorrat,
 		# der einmal gefüllt wird — über Nacht kühlt er aus und wird
@@ -307,43 +290,52 @@ def opt(c, start_time):
 		# neu gerechnet, sobald die nächste Messung vorliegt.
 		tage = pd.Series(heater_p.index.date, index=heater_p.index)
 		for tag, gruppe in heater_p.groupby(tage):
-			model.add(Constraint(
-				gruppe.sum() * c.ac_efficiency * p2e, ub = heizstab_budget_kwh,
-				name = f'heizstab_budget_{tag}'))
-	ziel = ((grid_p_pos * parameters.feedin_price).sum() -
+			model.addConstr(gruppe.sum() * (c.ac_efficiency * p2e) <= heizstab_budget_kwh)
+
+	if c.log_performance: print('After constraints', start_time.now())
+
+	objective = ((grid_p_pos * parameters.feedin_price).sum() -
 		(grid_p_neg * parameters.consumption_price).sum() -
 		battery_p_max_var * c.max_battery_cost - grid_p_max_var * c.max_grid_cost -
-		battery_p_pos.sum() * c.battery_cost * c.time_res / 3600 -
-		battery_high2_p.sum() * c.battery_cost * c.time_res / 3600)
+		battery_p_pos.sum() * (c.battery_cost * p2e) -
+		battery_high2_p.sum() * (c.battery_cost * p2e))
 	if heizstab_aktiv:
-		# Wärme zum vereinbarten Wert — dieselbe Einheit wie die Preisterme
-		# oben (feedin_price trägt p2e bereits in sich, siehe parameters).
-		ziel = ziel + heater_p.sum() * heizstab_waermewert * c.ac_efficiency * p2e
-	model.objective = Objective(ziel, direction='max')
-	status = model.optimize()
+		# LOCAL CHANGE (see README.md 1): Wärme zum vereinbarten Wert —
+		# dieselbe Einheit wie die Preisterme oben (feedin_price trägt p2e
+		# bereits in sich, siehe parameters).
+		objective = objective + heater_p.sum() * (heizstab_waermewert * c.ac_efficiency * p2e)
+	model.maximize(objective)
 	# LOCAL CHANGE (see README.md 6): Ohne optimale Lösung stehen in den
-	# Variablen keine Werte (primal = None), und die Tabelle unten scheiterte
-	# an "None - None" — eine Fehlermeldung, die nichts erklärt. Der Status
-	# sagt, woran es lag (infeasible, unbounded, …).
-	if status != 'optimal':
-		raise RuntimeError(f"Optimierung ohne Lösung — Solver-Status: {status}")
+	# Variablen keine brauchbaren Werte, und die Tabelle unten wäre Unsinn
+	# oder scheiterte an einer Meldung, die nichts erklärt. Der Status sagt,
+	# woran es lag (infeasible, unbounded, …).
+	status = model.getModelStatus()
+	if status != highspy.HighsModelStatus.kOptimal:
+		raise RuntimeError("Optimierung ohne Lösung — Solver-Status: "
+			+ model.modelStatusToString(status).lower())
 
-	if log_performance: print('After optimization:', start_time.now())
+	if c.log_performance: print('After optimization:', start_time.now())
 
-	timetable = pd.DataFrame({'grid_p' : extract_values(grid_p_pos) - extract_values(grid_p_neg),
+	timetable = pd.DataFrame({'grid_p' : model.vals(grid_p_pos) - model.vals(grid_p_neg),
 		'PV' : parameters.dc_production,
 		'consumption' : parameters.consumption,
-		'battery_p' : extract_values(battery_p_pos) - extract_values(battery_p_neg),
-#		'battery_high_p' : extract_values(battery_high_p),  # Only useful for debugging
-		'battery' : extract_values(battery_free),
+		'battery_p' : model.vals(battery_p_pos) - model.vals(battery_p_neg),
+		'battery' : model.vals(battery_free),
+		# LOCAL CHANGE (see README.md 3): the bound unclipped. Our reserve is
+		# 0 (max_blackout_reserve), the charge target and the grid demands
+		# live in bor - the clip would hide every one of them from the plan.
 		'battery_ub' : battery_free_ub.values,
-		'discard' : extract_values(discard_p),
-		'heater' : extract_values(heater_p) if heizstab_aktiv else 0.0,
-		'ac_price' : ac_constr.map(lambda x: -x.dual) * 3600 / c.time_res,
-		'bat_price' : battery_constr.map(lambda x: x.dual),
-		'dc_price' : discard_p.map(lambda x: -x.dual) * 3600 / c.time_res,
+		'discard' : model.vals(discard_p),
+		'heater' : model.vals(heater_p) if heizstab_aktiv else 0.0,
+		'ac_price' : model.constrDuals(ac_constr) * -3600 / c.time_res,
+		'bat_price' : model.constrDuals(battery_constr),
+		'dc_price' : model.variableDuals(discard_p) * -3600 / c.time_res,
 		'feedin_price' : parameters.feedin_price * 3600 / c.time_res,
 		'consumption_price' : parameters.consumption_price * 3600 / c.time_res,
 		'feedin_limit' : parameters.feedin_limit})
+
+	if store_model:
+		timetable.model = model
+		timetable.attrs["parameters"] = parameters #timetable.para = parameters
 
 	return timetable

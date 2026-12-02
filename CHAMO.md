@@ -7,6 +7,9 @@
 >   es trägt sechs inhaltliche Abweichungen (`LOCAL CHANGE`: Heizstab,
 >   Reserve-Schranke, Ladeziel-Hook, Endstand, Netzladen-Hook,
 >   Solver-Status).
+> - Seit 2.1.97 ist `opt_highs.py` Haralds eigene HiGHS-Fassung (highspy
+>   direkt); `highs_adapter.py` und der GLPK-Vergleichstest sind entfernt.
+>   „Warum HiGHS statt optlang“ unten gilt weiter, der Adapter nicht mehr.
 > - Es gibt keinen Modus „Test“ mehr, nur **Ein** und **Aus**.
 > - `schedule_enabled`, `schedule_time_res_min`, `schedule_interval_min` und
 >   `schedule_horizon_hours` gibt es nicht mehr; Raster (15 min) und Horizont
