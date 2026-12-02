@@ -12,6 +12,18 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [2.1.97] - 2026-12-02
+
+### Geändert
+
+- **Der Optimierer baut jetzt auf Harald Geyers aktueller Fassung auf.** Bisher lief bei uns seine ältere Fassung über eine eigene Zwischenschicht auf dem Solver HiGHS. Harald arbeitet inzwischen in einer eigenen HiGHS-Fassung, und seine Korrekturen entstehen dort zuerst. Jetzt ist genau diese Datei unsere Grundlage, die Zwischenschicht ist weg. Von seiner Datei unterscheidet sich unsere nur noch durch die sechs markierten eigenen Abweichungen. Künftige Änderungen von Harald lassen sich so direkt übernehmen, unsere Vorschläge an ihn passen ohne Umschreiben. An den Fahrplänen ändert sich nichts: Über alle 277 Rechnungen aus echten Plänen sind Ergebnis, Netzbezug und Einspeisung gleich. Wo zwei Verteilungen gleich gut sind, kann das LP jetzt die andere wählen. Ein Planlauf dauert etwas länger, rund 0,1 Sekunden auf einem PC.
+- Seine Hilfsdateien (`config_dummy.py`, `opt_test.py`, `timetableopt`) sind auf seinem aktuellen Stand.
+- **Harald hat das Problem mit dem Endstand auf seine Art gelöst.** Unser Vorschlag (halb voll am Horizontende nur, soweit die PV hinkommt; ohne das war ein dunkler Horizont mit Batterie unter halb unlösbar) ging als Merge Request an ihn. Er hat es eleganter gemacht: Das Endziel läuft jetzt durch dieselbe Lösbarkeitsgarantie wie die Notstrom-Reserve. Wir übernehmen seine Fassung. Bei uns bleibt dazu nur eine Zeile, weil unsere Reserve-Schranke anders rechnet als seine. Ohne diese Zeile wäre das Endziel an trüben Tagen von halb voll auf fast leer gefallen. Am Verhalten ändert sich nichts.
+
+### Behoben
+
+- **Ein unlösbares Modell kann keinen leeren Fahrplan mehr liefern.** In Haralds HiGHS-Fassung gibt ein Modell ohne Lösung still einen Fahrplan aus lauter Nullen zurück, der wie ein gültiger Plan aussieht. Unsere Statusprüfung fängt das ab: Der Lauf scheitert laut und wird wie bisher als „Solver-Status: infeasible“ gemeldet. Ein Test hält beides fest.
+
 ## [2.1.96] - 2026-12-01
 
 ### Geändert
