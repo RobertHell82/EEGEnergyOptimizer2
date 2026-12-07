@@ -106,6 +106,13 @@ _LOGGER = logging.getLogger(__name__)
 DECKEL_STEHT_MIN_KW = 0.5
 DECKEL_STEHT_MAX_ENTLADUNG_KW = 0.1
 
+# Halten für eine Netzforderung (``_plan_halten``): Der Deckel 0 greift ab
+# ``halten_pct + HALTEN_EINTRITT_PCT`` und fällt erst über
+# ``halten_pct + HALTEN_HYSTERESE_PCT`` — ganzzahlige Ladestände sollen ihn
+# nicht mit jeder Messung schalten.
+HALTEN_EINTRITT_PCT = 0.5
+HALTEN_HYSTERESE_PCT = 1.5
+
 # LP-Rauschen: |Werte| unterhalb dieser Schwelle gelten als 0.
 _EPS_KW = 0.001
 # Klartext der Freigabe bei voller Batterie. Der Executor fragt ihn ab
@@ -448,6 +455,9 @@ class ScheduleExecutor:
         # Fahrplan vorlag und es deshalb keinen Slot zum Anhängen gab.
         self._emergency_blocked_until: datetime | None = None
         self._current_slot_t: str | None = None
+        # Der Plan hält die Batterie für eine Netzforderung (``halten_pct``
+        # im Slot, ``_plan_halten``) — Hysterese des Entladedeckels 0.
+        self._halten_aktiv = False
 
         self._last_mode: str | None = None
         # Freigabe im Anzeige-Modus nachholen (Limit aus einer Vorsession).
@@ -932,6 +942,10 @@ class ScheduleExecutor:
         if deckel_aufheben or not ok:
             await self._entladedeckel_aufheben(bremse=False)
         self._kappung_aktiv = False
+        if deckel_aufheben or not ok:
+            # Der Deckel ist weg (oder soll es sein) — der Guard-Lauf mit
+            # ``deckel_folgt`` entscheidet im selben Lauf neu.
+            self._halten_aktiv = False
         self.spitzenkappung = None
         # Ohne Deckel gibt es nichts mehr zu melden. Failsafe, Not-Aus und
         # Modus Aus kehren vor ``_deckel_pruefen`` zurück — ohne das hier
@@ -1369,6 +1383,7 @@ class ScheduleExecutor:
             # Entladung schlimmstenfalls wirkungslos (Guard 3 meldet es) —
             # sie zu sperren, solange eine Entität klemmt, wäre schlimmer.
             self._kappung_aktiv = False
+            self._halten_aktiv = False
             self.spitzenkappung = None
             await self._entladedeckel_aufheben()
             if self._stillgelegt_abbruch():
@@ -1602,22 +1617,72 @@ class ScheduleExecutor:
             ) or None
         return cap
 
+    def _plan_halten(self, schedule_state: dict | None, now: datetime) -> str | None:
+        """Hält der Plan hier Ladung für eine Netzforderung? Klartext oder None.
+
+        Der Slot trägt ``halten_pct`` (``Forderungen.halten``): den Ladestand,
+        den Mindestladung oder Spitzenreserve aus dem Netz an seinem Ende
+        fordern. Liegt der gemessene Ladestand darauf (oder darunter), hält
+        der Entladedeckel 0 die Batterie — das Haus bezieht aus dem Netz, wie
+        der Plan es vorsieht. Die Freigabe allein ließ den Automatikmodus jede
+        Hauslast aus der Batterie decken, auch die eben aus dem Netz geladene
+        Energie (PRI_RENE_DELLER, 30.11.–06.12.2026). Darüber darf die
+        Batterie das Haus weiter versorgen, bis sie die Untergrenze erreicht.
+
+        Hysterese ``HALTEN_HYSTERESE_PCT``: Ganzzahlige Ladestände (SMA,
+        SolaX) sollen den Deckel nicht im Takt einer Messung schalten.
+        """
+        if not getattr(self._inverter, "supports_discharge_limit", False):
+            self._halten_aktiv = False
+            return None
+        slot = slot_for((schedule_state or {}).get("slots"), now)
+        try:
+            grenze = None if slot is None else slot.get("halten_pct")
+            grenze = None if grenze is None else float(grenze)
+        except (TypeError, ValueError):
+            grenze = None
+        soc = self._batterie_soc_pct()
+        if grenze is None or soc is None:
+            # Ohne Messung bleibt der Zustand, wie er ist — wie beim Deckel
+            # der Spitzenkappung; ohne Forderung gibt es nichts zu halten.
+            if grenze is None:
+                self._halten_aktiv = False
+            return self._halten_text(slot) if self._halten_aktiv else None
+        schwelle = grenze + (HALTEN_HYSTERESE_PCT if self._halten_aktiv else HALTEN_EINTRITT_PCT)
+        self._halten_aktiv = soc <= schwelle
+        return self._halten_text(slot) if self._halten_aktiv else None
+
+    @staticmethod
+    def _halten_text(slot: dict | None) -> str:
+        grund = (slot or {}).get("grund")
+        if isinstance(grund, str) and grund.startswith("Hält Ladung"):
+            return f"Entladung gesperrt — {grund[0].lower()}{grund[1:]}"
+        return f"Entladung gesperrt — hält {float((slot or {}).get('halten_pct') or 0):.0f} %"
+
     async def _spitzenkappung_schritt(
         self, schedule_state: dict | None, now: datetime
     ) -> None:
-        """Entladedeckel setzen, nachführen oder aufheben (siehe Moduldoku)."""
-        if not spitzenkappung_batterie_aktiv(self._config, self._inverter):
-            self._kappung_aktiv = False
-            self.spitzenkappung = None
-            await self._entladedeckel_aufheben()
-            return
+        """Entladedeckel setzen, nachführen oder aufheben (siehe Moduldoku).
+
+        Hält der Plan Ladung für eine Netzforderung (``_plan_halten``), steht
+        der Deckel auf 0 — mit oder ohne Spitzenkappung.
+        """
+        halten = self._plan_halten(schedule_state, now)
         info = (schedule_state or {}).get("spitzenreserve")
         basis = (schedule_state or {}).get("min_soc_basis_pct")
-        if not isinstance(info, dict) or not isinstance(basis, (int, float)):
-            # Ein Plan ohne Reserve (gerechnet, bevor die Funktion an war).
+        if (
+            not spitzenkappung_batterie_aktiv(self._config, self._inverter)
+            or not isinstance(info, dict)
+            or not isinstance(basis, (int, float))
+        ):
+            # Ohne Spitzenkappung, oder ein Plan ohne Reserve (gerechnet,
+            # bevor die Funktion an war).
             self._kappung_aktiv = False
             self.spitzenkappung = None
-            await self._entladedeckel_aufheben()
+            if halten:
+                await self._entladedeckel_setzen(0.0, halten)
+            else:
+                await self._entladedeckel_aufheben()
             return
         reserve = reserve_zu(info.get("kurve"), now)
         if reserve is None:
@@ -1660,6 +1725,12 @@ class ScheduleExecutor:
             "deckel_kw": self._written_entladedeckel_kw,
             "grund": grund,
         }
+        if halten:
+            # Der Plan hält für eine Netzforderung: 0 liegt unter jedem
+            # Deckel der Spitzenkappung, die Reserve bleibt also gewahrt.
+            await self._entladedeckel_setzen(0.0, halten)
+            self.spitzenkappung["deckel_kw"] = self._written_entladedeckel_kw
+            return
         if not aktiv:
             await self._entladedeckel_aufheben()
             self.spitzenkappung["deckel_kw"] = self._written_entladedeckel_kw
@@ -1668,6 +1739,15 @@ class ScheduleExecutor:
             # Messung fehlt: Der Deckel bleibt, wie er ist.
             self.last_status = f"{self.last_status} · Spitzenkappung: {grund}"
             return
+        await self._entladedeckel_setzen(deckel, f"Spitzenkappung: {grund}")
+        self.spitzenkappung["deckel_kw"] = self._written_entladedeckel_kw
+
+    async def _entladedeckel_setzen(self, deckel: float, text: str) -> None:
+        """Entladedeckel schreiben — mit Totband, Bremse und Statuszeile.
+
+        ``text`` wird an die Statuszeile gehängt (Spitzenkappung oder das
+        Halten des Plans für eine Netzforderung).
+        """
         geschrieben = self._written_entladedeckel_kw
         gleich = (
             geschrieben is not None
@@ -1676,13 +1756,13 @@ class ScheduleExecutor:
             and (deckel > 0) == (geschrieben > 0)
         )
         if gleich and not self._entladedeckel_offen:
-            self.last_status = f"{self.last_status} · Spitzenkappung: {grund}"
+            self.last_status = f"{self.last_status} · {text}"
             return
         if self._deckel_warten > 0:
             self._deckel_warten -= 1
             self.last_status = (
-                f"{self.last_status} · Spitzenkappung: Entladedeckel "
-                f"{deckel:.2f} kW nicht gesetzt — nächster Versuch in "
+                f"{self.last_status} · {text} — Entladedeckel "
+                f"{deckel:.2f} kW nicht gesetzt, nächster Versuch in "
                 f"{self._deckel_warten + 1} Läufen"
             )
             return
@@ -1695,8 +1775,7 @@ class ScheduleExecutor:
         if ok:
             self._written_entladedeckel_kw = deckel
             self._entladedeckel_offen = False
-            self.spitzenkappung["deckel_kw"] = deckel
-            self.last_status = f"{self.last_status} · Spitzenkappung: {grund}"
+            self.last_status = f"{self.last_status} · {text}"
             return
         # Teilweise geschrieben (Huawei mit zwei Geräten) oder verspätet
         # angekommen: Der Stand am Gerät ist unbekannt — Aus und Freigabe
@@ -1704,7 +1783,7 @@ class ScheduleExecutor:
         self._written_entladedeckel_kw = None
         self._entladedeckel_offen = True
         self.last_status = (
-            f"{self.last_status} · Spitzenkappung: Schreibfehler, "
+            f"{self.last_status} · {text} — Schreibfehler, "
             f"Entladedeckel {deckel:.2f} kW nicht gesetzt"
         )
         _LOGGER.warning("Executor: Entladedeckel %.2f kW nicht gesetzt", deckel)
@@ -1741,6 +1820,10 @@ class ScheduleExecutor:
         if batt is None:
             return 0.0
         laden = max(batt, 0.0)
+        if self._halten_aktiv:
+            # Der Plan hält für eine Netzforderung (Deckel 0) — die Batterie
+            # gibt für eine Spitze nichts her, wie am Mindest-Ladestand.
+            return laden
         soc = self._batterie_soc_pct()
         basis = self.spitzenkappung.get("basis_pct")
         if soc is None or basis is None or soc <= float(basis) + 0.5:

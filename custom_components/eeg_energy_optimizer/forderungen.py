@@ -875,6 +875,28 @@ class Forderungen:
             return list(netz)
         return [max(f, r) for f, r in zip(kette, netz)]
 
+    @cached_property
+    def halten(self) -> list[float]:
+        """Was die Batterie am Ende jedes Slots für eine Netzforderung halten
+        muss (kWh im Modellfenster) — 0, wo keine gilt.
+
+        Nur Mindestladung und Spitzenreserve aus dem Netz, gekappt wie in
+        ``opt()`` auf das mit den Netz-Slots Erreichbare. Der Executor hält die
+        Batterie dort mit dem Entladedeckel 0, statt sie in der Freigabe dem
+        Automatikmodus zu überlassen: Der deckte jede Hauslast aus der
+        Batterie und nahm die eben aus dem Netz geladene Energie wieder mit
+        (PRI_RENE_DELLER, 30.11.–06.12.2026: Netzladung und Freigabe im
+        Wechsel, 51 → 33 %, die Mindestladung von 80 % an fast jedem Abend
+        verfehlt). Das Ladeziel bleibt außen vor: Es kauft nie zu, und ein
+        Haus, das mehr braucht als prognostiziert, soll es aus der Batterie
+        bekommen.
+        """
+        netz = self.netz_forderung
+        if netz is None:
+            return [0.0] * self.n
+        erreichbar = self.erreichbar(self.netzladen)
+        return [max(0.0, min(f, e)) for f, e in zip(netz, erreichbar)]
+
     # -- Begründung je Slot ---------------------------------------------
 
     def gruende(

@@ -3741,6 +3741,12 @@ def _gruende_eintragen(
         ladeziel_pct=min(float(inputs.ladeziel_pct or 0.0), float(inputs.max_soc_pct)),
         abend_pct=min(float(inputs.netzladen_abend_pct or 0.0), float(inputs.max_soc_pct)),
     )
+    # Untergrenze einer Netzforderung je Slot (Ladestand am Slot-Ende) — der
+    # Executor hält die Batterie dort mit dem Entladedeckel 0
+    # (``Forderungen.halten``).
+    for slot, halten in zip(slots, rechnung.halten):
+        if halten > 0.05:
+            slot["halten_pct"] = round(pct(halten), 1)
     basis = inputs.min_soc_basis_pct
     reserve_pct = 0.0 if basis is None else float(inputs.min_soc_pct) - float(basis)
     for slot, grund, stand in zip(slots, gruende, inhalt):

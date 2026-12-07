@@ -70,6 +70,14 @@ schedule_executor.py: ScheduleExecutor (execution, 30 s)
                   exceeds the quarter-hour import budget (spitzenreserve.py);
                   lifted before every forced discharge / grid charge and by
                   every release; only for supports_discharge_limit drivers
+        Halten — a slot with `halten_pct` (Forderungen.halten: the SOC that
+                  Mindestladung / Spitzenreserve aus dem Netz demand at its
+                  end) gets discharge cap 0 once the measured SOC is on it
+                  (+0.5 in, +1.5 out), instead of a bare release: automatic
+                  mode covered every house load from the battery and gave
+                  back the grid charge (PRI_RENE_DELLER 30.11.–06.12.2026,
+                  80 % missed almost daily); wins over the Spitzenkappung
+                  cap, cap drivers only, not for the Ladeziel (never buys)
         Write brake — a failed write is not retried every run; the gap
                   doubles (1, 2, 4 … 10 runs) for the intent that failed
   → Netzladung (beta, every driver with `supports_grid_charge` — all seven, SolaX

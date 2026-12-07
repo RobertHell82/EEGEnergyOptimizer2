@@ -53,3 +53,5 @@ Ein Beispiel: 10-kWh-Batterie, Mindestladung 60 %, Ladeziel 100 %. Die Sonne geh
 
 Gekauft wird nur bis zur Mindestladung. Was darüber bis zum **Ladeziel** fehlt, kommt weiter nur von der Sonne oder aus Viertelstunden, in denen sich der Zukauf rechnet (Mindestvorteil). Die Grenze am Zähler und die der Spitzenkappung gelten auch hier.
 
+Was für die Mindestladung schon in der Batterie ist, bleibt dort. Braucht das Haus vor dem Abend viel Strom, kommt er aus dem Netz, nicht aus der Batterie. Die Statuskarte zeigt dann „Entladung gesperrt — hält Ladung für die Mindestladung“. Dafür muss sich die Entladung am Wechselrichter begrenzen lassen. Bei SolaX und Victron ist das nicht bei jeder Anlage so.
+
