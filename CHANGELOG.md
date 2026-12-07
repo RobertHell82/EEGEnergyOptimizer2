@@ -12,6 +12,12 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [2.1.98] - 2026-12-07
+
+### Behoben
+
+- **Die Mindestladung am Abend gibt die eben gekaufte Energie nicht mehr ans Haus zurück.** Zwischen zwei Viertelstunden mit Netzladung gab der Optimizer den Wechselrichter frei, etwa wenn die Hauslast die Netzgrenze schon ausfüllte und für die Batterie nichts übrig blieb. Im Automatikmodus versorgte die Batterie dann das Haus und verbrauchte, was sie gerade aus dem Netz geladen hatte. Eine Anlage mit 8 kWh und 3 kW Netzgrenze stand am 30.11. mittags bei 51 %, entlud danach in der Freigabe mit bis zu 5,2 kW und hatte am Abend 41 % statt 80 %. So lief es dort an fast jedem Tag seit Ende November. Jetzt kennt der Fahrplan für jede Viertelstunde den Ladestand, den Mindestladung oder Spitzenreserve aus dem Netz an ihrem Ende verlangen. Liegt die Batterie darauf, sperrt ein Entladedeckel 0 die Entladung, und das Haus bezieht aus dem Netz, wie der Plan es vorsieht. Darüber versorgt die Batterie das Haus weiter. Die Statuskarte zeigt dann „Entladung gesperrt — hält Ladung für die Mindestladung“. Das wirkt bei allen Wechselrichtern, deren Entladung sich begrenzen lässt, bei SolaX und Victron nicht bei jeder Anlage. Das Ladeziel ist davon nicht betroffen: Es kauft nie zu, und ein Haus, das mehr braucht als vorhergesagt, bekommt den Strom weiter aus der Batterie.
+
 ## [2.1.97] - 2026-12-02
 
 ### Geändert
