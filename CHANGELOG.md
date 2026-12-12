@@ -12,6 +12,8 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [2.1.103] - 2026-12-12
+
 ### Entfernt
 
 - **Wallbox: Einstellung „Steuerweg“.** Der Handtest steuert die Ambibox nur noch über sidOS als Speicher. Den Weg direkt an die Ladestation (bis 2.1.100 der einzige, danach als Einstellung „Ladestation direkt“) gibt es nicht mehr. Meldet eine Box keinen Speicher-Block, startet der Test nicht.
