@@ -158,7 +158,7 @@ Gemessen wird wie beim Netzbetreiber: Bezug je fester Viertelstunde (:00, :15, :
 - **Prognosevergleich** — nur mit eingeschaltetem Vergleich: Fremdprognose, eigene Berechnung und Messung nebeneinander (siehe Anleitung „Eigene PV-Prognose").
 - **Energieprognose (7 Tage)** — erwarteter Verbrauch und PV-Ertrag je Tag; mit Prognosevergleich ein zusätzlicher Balken für die mitlaufende Quelle.
 - **Verbrauchsprofil (Werktag / Wochenende)** — der gelernte Verbrauch, als Stundenverlauf oder Tag / Nacht.
-- **Aktivitätsprotokoll** — jeder Zustandswechsel der Steuerung mit Zeit und Klartext, filterbar nach Laden, Entladung und Normalbetrieb. „Alle Einträge" zeigt auch das stündliche Lebenszeichen, „Mehr laden" ältere Einträge.
+- **Aktivitätsprotokoll** — jeder Zustandswechsel der Steuerung mit Zeit und Klartext, filterbar nach Laden, Entladung und Normalbetrieb, mit Wallbox auch nach deren Einträgen. „Alle Einträge" zeigt auch das stündliche Lebenszeichen, „Mehr laden" ältere Einträge.
 
 ## Wenn etwas nicht stimmt
 

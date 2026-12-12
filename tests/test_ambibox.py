@@ -835,3 +835,232 @@ async def test_rohregister_zeigt_jeden_wert_dreifach_gedeutet():
     assert str(basis + mb.OFF_NUMBER_PHASES) not in roh["eingang"]
     u32, i32, _ = roh["holding"][str(mb.holding_base(1))]
     assert (u32, i32) == (0xFFFFEC78, -5000)
+
+
+# ---------------------------------------------------------------------------
+# Die Box gibt auf: Fehler / nicht steuerbar (Sommer, 11.12.2026)
+# ---------------------------------------------------------------------------
+
+# Was die Box im Fall Sommer meldete: Sitzung 9 „Fehler“, Control Mode 0,
+# kein Fehlerbit, keine Leistung.
+_FEHLER_BLOCK = {
+    mb.OFF_SESSION_STATE: ("I", 9),
+    mb.OFF_CONTROL_MODE: ("I", 0),
+    mb.OFF_BATTERY_STATE: ("I", 1),
+    mb.OFF_POWER_AC: ("i", 0),
+}
+
+
+async def _entladetest_laeuft(monkeypatch, jetzt):
+    from custom_components.eeg_energy_optimizer.ambibox import controller as mod
+
+    monkeypatch.setattr(mod.time, "time", lambda: jetzt[0])
+    controller = await _bereiter_controller(
+        _standardblock({mb.OFF_BATTERY_STATE: ("I", 3), mb.OFF_POWER_AC: ("i", 9500)})
+    )
+    eintraege, stoerungen = [], []
+    controller.set_beobachter(
+        protokoll=lambda z, g: eintraege.append((z, g)),
+        stoerung=lambda **kw: stoerungen.append(kw),
+    )
+    ok, _ = await controller.async_manuell_start("entladen", 10.0, 60)
+    assert ok
+    return controller, eintraege, stoerungen
+
+
+async def _box_meldet(controller, over):
+    controller._treiber.async_read_block = AsyncMock(return_value=_standardblock(over))
+    await controller.async_lesen()
+
+
+async def test_fehler_waehrend_des_tests_beendet_ihn(monkeypatch):
+    """Der Ausgangsfall: 53 s nach dem Start „Fehler“ — vorher lief die Box.
+    Der Test muss sofort enden, nicht nach einer Stunde Zeitablauf."""
+    jetzt = [1000.0]
+    controller, eintraege, stoerungen = await _entladetest_laeuft(monkeypatch, jetzt)
+
+    jetzt[0] += 10
+    await controller.async_keepalive()  # Box läuft noch — gesehen
+    assert controller.manuell_aktiv is True
+
+    jetzt[0] += 43
+    await _box_meldet(controller, _FEHLER_BLOCK)
+    controller._treiber.async_write_target_power.reset_mock()
+    await controller.async_keepalive()
+
+    assert controller.manuell_aktiv is False
+    # Kein Sollwert mehr an die Box, nur noch die Freigabe.
+    controller._treiber.async_write_target_power.assert_awaited_once_with(0)
+    assert "Fehler" in controller.status()["manuell_fehler"]
+    assert "nicht steuerbar" in controller.status()["manuell_fehler"]
+    assert [s["category"] for s in stoerungen] == ["ambibox_test"]
+    ctx = stoerungen[0]["context"]
+    assert ctx["grund"] == "box_fehler"
+    assert ctx["session_state"] == 9 and ctx["control_mode"] == 0
+    assert ctx["richtung"] == "entladen" and ctx["laufzeit_s"] == 53
+    assert stoerungen[0]["message_hash"] == "box_fehler"
+    assert ("Wallbox: Handtest beendet", controller.status()["manuell_fehler"]) in eintraege
+
+
+async def test_fehler_von_vorher_zaehlt_erst_nach_der_anlaufzeit(monkeypatch):
+    """Ein Lesewert direkt nach dem Start kann der Zustand von vorher sein —
+    ob ein Sollwert die Box aus „Fehler“ holt, soll der Test zeigen dürfen."""
+    from custom_components.eeg_energy_optimizer.ambibox import controller as mod
+
+    jetzt = [1000.0]
+    monkeypatch.setattr(mod.time, "time", lambda: jetzt[0])
+    controller = await _bereiter_controller(_standardblock({mb.OFF_SESSION_STATE: ("I", 9)}))
+    stoerungen = []
+    controller.set_beobachter(stoerung=lambda **kw: stoerungen.append(kw))
+    await controller.async_manuell_start("laden", 3.0, 15)
+
+    jetzt[0] += mod.AMBIBOX_RICHTUNG_ANLAUF_S - 1
+    await controller.async_keepalive()
+    assert controller.manuell_aktiv is True
+
+    jetzt[0] += 2
+    await controller.async_keepalive()
+    assert controller.manuell_aktiv is False
+    assert stoerungen[0]["context"]["grund"] == "box_fehler"
+
+
+async def test_box_erholt_sich_in_der_anlaufzeit(monkeypatch):
+    from custom_components.eeg_energy_optimizer.ambibox import controller as mod
+
+    jetzt = [1000.0]
+    monkeypatch.setattr(mod.time, "time", lambda: jetzt[0])
+    controller = await _bereiter_controller(_standardblock({mb.OFF_SESSION_STATE: ("I", 9)}))
+    await controller.async_manuell_start("laden", 3.0, 15)
+    jetzt[0] += 20
+    await _box_meldet(controller, {})
+    jetzt[0] += mod.AMBIBOX_RICHTUNG_ANLAUF_S
+    await controller.async_keepalive()
+    assert controller.manuell_aktiv is True
+
+
+async def test_nicht_steuerbar_waehrend_des_tests_beendet_ihn(monkeypatch):
+    jetzt = [1000.0]
+    controller, _, stoerungen = await _entladetest_laeuft(monkeypatch, jetzt)
+    await controller.async_keepalive()
+    jetzt[0] += 15
+    await _box_meldet(controller, {
+        mb.OFF_CONTROL_MODE: ("I", 0),
+        mb.OFF_BATTERY_STATE: ("I", 3),
+    })
+    await controller.async_keepalive()
+
+    assert controller.manuell_aktiv is False
+    assert "nicht steuerbar" in controller.status()["manuell_fehler"]
+    assert stoerungen[0]["context"]["grund"] == "nicht_steuerbar"
+
+
+async def test_gegenrichtung_meldet_an_die_telemetrie(monkeypatch):
+    from custom_components.eeg_energy_optimizer.ambibox import controller as mod
+
+    jetzt = [1000.0]
+    monkeypatch.setattr(mod.time, "time", lambda: jetzt[0])
+    controller = await _bereiter_controller(_standardblock({mb.OFF_BATTERY_STATE: ("I", 3)}))
+    stoerungen = []
+    controller.set_beobachter(stoerung=lambda **kw: stoerungen.append(kw))
+    await controller.async_manuell_start("laden", 3.0, 15)
+    jetzt[0] += mod.AMBIBOX_RICHTUNG_ANLAUF_S + 1
+    await controller.async_keepalive()
+    assert stoerungen[0]["message_hash"] == "gegenrichtung"
+
+
+async def test_zeitablauf_ist_keine_stoerung(monkeypatch):
+    jetzt = [1000.0]
+    controller, eintraege, stoerungen = await _entladetest_laeuft(monkeypatch, jetzt)
+    jetzt[0] += 3601
+    await controller.async_keepalive()
+    assert controller.manuell_aktiv is False
+    assert stoerungen == []
+    assert eintraege[-1] == ("Wallbox: Handtest beendet", "Zeit abgelaufen")
+
+
+async def test_ohne_beobachter_bricht_der_test_trotzdem_ab(monkeypatch):
+    """Telemetrie aus oder Protokoll nicht verdrahtet: der Abbruch selbst
+    darf daran nicht hängen."""
+    from custom_components.eeg_energy_optimizer.ambibox import controller as mod
+
+    jetzt = [1000.0]
+    monkeypatch.setattr(mod.time, "time", lambda: jetzt[0])
+    controller = await _bereiter_controller()
+    await controller.async_manuell_start("laden", 3.0, 15)
+    await controller.async_keepalive()
+    await _box_meldet(controller, _FEHLER_BLOCK)
+    await controller.async_keepalive()
+    assert controller.manuell_aktiv is False
+
+
+# ---------------------------------------------------------------------------
+# Statuswechsel ins Aktivitätsprotokoll
+# ---------------------------------------------------------------------------
+
+
+async def test_statuswechsel_landen_im_protokoll():
+    """Jeder Wechsel genau einmal — gleichbleibender Zustand schreibt nichts,
+    auch wenn Leistung und Ladestand sich ändern."""
+    treiber = _treiber(_standardblock())
+    controller = AmbiboxController(MagicMock(), {}, treiber)
+    eintraege = []
+    controller.set_beobachter(protokoll=lambda z, g: eintraege.append((z, g)))
+
+    await controller.async_lesen()
+    assert len(eintraege) == 1
+    assert eintraege[0][0] == "Wallbox: Lädt"
+    assert "(Start)" in eintraege[0][1]
+    assert "7,3 kW" in eintraege[0][1] and "Auto 62 %" in eintraege[0][1]
+
+    treiber.async_read_block = AsyncMock(return_value=_standardblock({
+        mb.OFF_POWER_AC: ("i", 6100), mb.OFF_SOC: ("f", 63.0),
+    }))
+    await controller.async_lesen()
+    assert len(eintraege) == 1
+
+    treiber.async_read_block = AsyncMock(return_value=_standardblock(_FEHLER_BLOCK))
+    await controller.async_lesen()
+    assert eintraege[-1][0] == "Wallbox: Fehler"
+    assert "Nicht steuerbar" in eintraege[-1][1]
+
+    treiber.async_read_block = AsyncMock(return_value=None)
+    treiber.read_failures = 1
+    treiber.last_error = "Timeout"
+    await controller.async_lesen()
+    assert eintraege[-1] == ("Wallbox: nicht erreichbar", "Timeout")
+    assert len(eintraege) == 3
+
+
+async def test_fehler_der_box_steht_mit_rohregistern_im_log(caplog):
+    """Genau die Rohwerte im Moment des Fehlers fehlten bei der Auswertung."""
+    import logging
+
+    treiber = _treiber(_standardblock())
+    controller = AmbiboxController(MagicMock(), {}, treiber)
+    await controller.async_lesen()
+    treiber.async_read_block = AsyncMock(return_value=_standardblock(_FEHLER_BLOCK))
+    with caplog.at_level(logging.INFO):
+        await controller.async_lesen()
+    warnungen = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnungen) == 1
+    text = warnungen[0].getMessage()
+    assert "session_state=9" in text and "control_mode=0" in text
+    assert "Rohregister" in text and "eingang" in text
+
+
+async def test_handtest_start_steht_im_protokoll():
+    controller = await _bereiter_controller()
+    eintraege = []
+    controller.set_beobachter(protokoll=lambda z, g: eintraege.append((z, g)))
+    await controller.async_manuell_start("laden", 3.0, 15)
+    assert eintraege[-1][0] == "Wallbox: Handtest Laden gestartet"
+    assert "3,0 kW für 15 min" in eintraege[-1][1]
+    assert "Sollwert -3000 W" in eintraege[-1][1]
+
+
+async def test_kaputtes_protokoll_kippt_den_lesetakt_nicht():
+    treiber = _treiber(_standardblock())
+    controller = AmbiboxController(MagicMock(), {}, treiber)
+    controller.set_beobachter(protokoll=MagicMock(side_effect=RuntimeError("kaputt")))
+    await controller.async_lesen()
+    assert controller.verfuegbar is True

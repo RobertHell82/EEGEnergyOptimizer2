@@ -64,6 +64,7 @@ SESSION_STATES = {
     9: "Fehler",
 }
 SESSION_STATE_CHARGE_LOOP = 5
+SESSION_STATE_FEHLER = 9
 
 BATTERY_STATES = {0: "Ruhezustand", 1: "Bereit", 2: "Lädt", 3: "Entlädt"}
 BATTERY_STATE_CHARGE = 2
@@ -89,6 +90,7 @@ CONTROL_MODES = {
     2: "Nur begrenzbar",
 }
 CONTROL_MODE_CONTROLLABLE = 1
+CONTROL_MODE_NICHT_STEUERBAR = 0
 
 CHARGE_PROTOCOLS = {
     0: "Sonstiges",
@@ -291,6 +293,15 @@ class AmbiboxController:
         self._manuell_seit: float | None = None
         self._manuell_fehler: str | None = None
         self._letzter_sollwert_w: int | None = None
+        # Hat die Box seit dem Start schon einmal ohne Fehler gemeldet? Erst
+        # dann ist ein Fehler eindeutig einer, der WÄHREND des Tests kam —
+        # davor kann es der Zustand von vorher sein (siehe ``_box_gibt_auf``).
+        self._manuell_box_ok = False
+        # Beobachter für Protokoll und Telemetrie, gesetzt von __init__.py.
+        # Ohne sie (Tests, Setup-Reihenfolge) läuft alles wie zuvor.
+        self._protokoll: Callable[[str, str], None] | None = None
+        self._stoerung: Callable[..., None] | None = None
+        self._letzte_signatur: tuple | None = None
 
     # -- Konfiguration ----------------------------------------------------
 
@@ -302,6 +313,20 @@ class AmbiboxController:
         ändern darf.
         """
         self._config = dict(config or {})
+
+    def set_beobachter(
+        self,
+        protokoll: Callable[[str, str], None] | None = None,
+        stoerung: Callable[..., None] | None = None,
+    ) -> None:
+        """Aktivitätsprotokoll und Telemetrie anhängen.
+
+        ``protokoll(zustand, grund)`` bekommt jede Statusänderung der Wallbox
+        und jeden Start/Abbruch des Handtests. ``stoerung`` ist
+        ``_emit_failure_dedup`` (nur Schlüsselwort-Argumente).
+        """
+        self._protokoll = protokoll
+        self._stoerung = stoerung
 
     @property
     def enabled(self) -> bool:
@@ -342,6 +367,7 @@ class AmbiboxController:
             # längst weggefahren ist.
             if self._gelesen:
                 self._gelesen = False
+                self._statuswechsel_protokollieren()
                 self._melden()
             return
         self._zustand = self._deuten(regs)
@@ -349,7 +375,97 @@ class AmbiboxController:
         lesen_holding = getattr(self._treiber, "async_read_holding", None)
         self._roh_holding = await lesen_holding() if lesen_holding else None
         self._gelesen = True
+        self._statuswechsel_protokollieren()
         self._melden()
+
+    # -- Protokoll ----------------------------------------------------------
+    #
+    # Sommer, 11.12.2026: Ein Handtest lief in einen Fehler der Box, und
+    # hinterher war nur aus dem Recorder-Verlauf der Auto-Sensoren mühsam zu
+    # rekonstruieren, wann die Box was gemeldet hatte. Deshalb steht jeder
+    # Statuswechsel im Aktivitätsprotokoll (für den Anwender sichtbar) und im
+    # HA-Log (mit Codes, für die Fehlersuche).
+
+    def _signatur(self) -> tuple:
+        """Was einen Protokolleintrag wert ist — nicht Leistung oder Ladestand,
+        die ändern sich mit jedem Lesevorgang."""
+        if not self._gelesen:
+            return ("nicht erreichbar",)
+        z = self._zustand
+        return (
+            z.verbunden, z.session_state, z.control_mode, z.richtung,
+            tuple(z.fehler), z.replug_required,
+        )
+
+    def _statustext(self) -> tuple[str, str]:
+        """(Zustand, Einzelheiten) für Protokoll und Log."""
+        if not self._gelesen:
+            return "Wallbox: nicht erreichbar", self.last_error or "keine Antwort"
+        z = self._zustand
+        teile: list[str] = []
+        if z.leistung_kw is not None and z.richtung != "aus":
+            teile.append(f"{_de(z.leistung_kw, 1)} kW")
+        if z.soc_pct is not None:
+            teile.append(f"Auto {_de(z.soc_pct, 0)} %")
+        if z.control_mode_text:
+            teile.append(z.control_mode_text)
+        if z.fehler:
+            teile.append("Fehler: " + ", ".join(z.fehler))
+        if z.replug_required:
+            teile.append("neu anstecken nötig")
+        if self.manuell_aktiv:
+            rest = self.manuell_restsekunden
+            teile.append(
+                f"Handtest {self._manuell_richtung} {_de(self._manuell_kw, 1)} kW"
+                + (f", noch {rest // 60} min" if rest is not None else "")
+            )
+        return f"Wallbox: {z.session_text}", " · ".join(teile) or "—"
+
+    def _log_codes(self) -> str:
+        """Die Rohcodes hinter dem Klartext — fürs HA-Log."""
+        z = self._zustand
+        return (
+            f"session_state={z.session_state} control_mode={z.control_mode} "
+            f"battery_state={z.battery_state} leistung_kw={z.leistung_kw} "
+            f"richtung={z.richtung} soc={z.soc_pct} protokoll={z.charge_protocol} "
+            f"fehler={z.fehler or None} replug={z.replug_required} "
+            f"sollwert_w={self._letzter_sollwert_w if self.manuell_aktiv else None}"
+        )
+
+    def _eintragen(self, zustand: str, grund: str) -> None:
+        if self._protokoll is None:
+            return
+        try:
+            self._protokoll(zustand, grund)
+        except Exception:  # noqa: BLE001 — das Protokoll darf den Takt nicht kippen
+            _LOGGER.exception("Ambibox: Protokolleintrag fehlgeschlagen")
+
+    def _statuswechsel_protokollieren(self) -> None:
+        signatur = self._signatur()
+        if signatur == self._letzte_signatur:
+            return
+        erster = self._letzte_signatur is None
+        self._letzte_signatur = signatur
+        zustand, grund = self._statustext()
+        if not self._gelesen:
+            _LOGGER.info("Ambibox: nicht erreichbar (%s)", grund)
+        else:
+            # Ein Fehler der Box ist eine Warnung wert — mit den Rohregistern,
+            # denn genau die fehlten, um ihn hinterher einzuordnen.
+            fehler = (
+                self._zustand.session_state == SESSION_STATE_FEHLER
+                or bool(self._zustand.fehler)
+            )
+            if fehler:
+                _LOGGER.warning(
+                    "Ambibox: %s — %s | %s | Rohregister: %s",
+                    zustand, grund, self._log_codes(), self.rohregister(),
+                )
+            else:
+                _LOGGER.info("Ambibox: %s — %s | %s", zustand, grund, self._log_codes())
+        # Der erste Lesevorgang nach dem Start ist kein Wechsel, aber der
+        # Ausgangspunkt — ohne ihn fehlt dem Protokoll der Anfang.
+        self._eintragen(zustand, grund if not erster else f"{grund} (Start)")
 
     def _deuten(self, regs: list[int]) -> AutoZustand:
         """Rohregister in den Fahrzeugzustand übersetzen."""
@@ -540,10 +656,16 @@ class AmbiboxController:
         self._manuell_bis = time.time() + minuten * 60
         self._manuell_seit = time.time()
         self._manuell_fehler = None
+        self._manuell_box_ok = False
         self._letzter_sollwert_w = watt
         _LOGGER.info(
-            "Ambibox: manueller Test %s mit %.2f kW (Sollwert %d W) für %d min",
-            richtung, self._manuell_kw, watt, minuten,
+            "Ambibox: manueller Test %s mit %.2f kW (Sollwert %d W) für %d min | vorher %s",
+            richtung, self._manuell_kw, watt, minuten, self._log_codes(),
+        )
+        self._eintragen(
+            f"Wallbox: Handtest {richtung.capitalize()} gestartet",
+            f"{_de(self._manuell_kw, 1)} kW für {minuten} min, Sollwert {watt} W"
+            f" · Box vorher: {self._zustand.session_text}",
         )
         self._melden()
         return True, f"{richtung.capitalize()} mit {self._manuell_kw:.1f} kW für {minuten} min gestartet."
@@ -567,7 +689,8 @@ class AmbiboxController:
             _LOGGER.debug("Ambibox: Stop Charge fehlgeschlagen", exc_info=True)
         self._letzter_sollwert_w = 0
         if war_aktiv:
-            _LOGGER.info("Ambibox: manueller Test beendet (%s)", grund)
+            _LOGGER.info("Ambibox: manueller Test beendet (%s) | %s", grund, self._log_codes())
+            self._eintragen("Wallbox: Handtest beendet", grund)
         self._melden()
         return ok
 
@@ -589,11 +712,16 @@ class AmbiboxController:
         if self._gelesen and not self._zustand.verbunden:
             await self.async_manuell_stopp("Fahrzeug nicht mehr angesteckt")
             return
+        aufgabe = self._box_gibt_auf()
+        if aufgabe is not None:
+            kennung, text = aufgabe
+            await self._abbrechen(kennung, text)
+            return
         if self._gegenrichtung():
-            self._manuell_fehler = (
-                "Die Wallbox arbeitet in Gegenrichtung — Vorzeichen-Einstellung prüfen."
+            await self._abbrechen(
+                "gegenrichtung",
+                "Die Wallbox arbeitet in Gegenrichtung — Vorzeichen-Einstellung prüfen.",
             )
-            await self.async_manuell_stopp("Die Wallbox arbeitet in Gegenrichtung")
             return
         watt = self._sollwert_watt(self._manuell_richtung or "laden", self._manuell_kw)
         if not await self._treiber.async_write_target_power(watt):
@@ -601,6 +729,80 @@ class AmbiboxController:
             self._melden()
         else:
             self._letzter_sollwert_w = watt
+
+    def _box_gibt_auf(self) -> tuple[str, str] | None:
+        """Meldet die Box „Fehler“ oder „Nicht steuerbar“? Dann ist der Test vorbei.
+
+        Sommer, 11.12.2026: 53 s nach dem Start eines Entladetests meldete die
+        Box Sitzungszustand 9 („Fehler“) und Control Mode 0, ohne Fehlerbit —
+        und blieb so bis zum Abstecken am Morgen. Der Test lief bis zum
+        Zeitablauf weiter und schrieb alle 10 s 10 kW an eine Box, die nichts
+        mehr tat; im Panel stand eine Stunde lang „Test läuft“.
+
+        Gezählt wird ein Fehler, sobald die Box seit dem Start einmal ohne
+        gemeldet hat (dann kam er während des Tests), sonst erst nach der
+        Anlaufzeit: Ein Lesewert direkt nach dem Start kann noch der Zustand
+        von vorher sein, und ob ein Sollwert eine Box aus „Fehler“ holt, ist
+        nicht bekannt — das soll der Test zeigen dürfen.
+        """
+        if not self._gelesen or self._manuell_seit is None:
+            return None
+        z = self._zustand
+        fehler = z.session_state == SESSION_STATE_FEHLER
+        nicht_steuerbar = z.control_mode == CONTROL_MODE_NICHT_STEUERBAR
+        if not (fehler or nicht_steuerbar):
+            self._manuell_box_ok = True
+            return None
+        if not self._manuell_box_ok and (
+            time.time() - self._manuell_seit < AMBIBOX_RICHTUNG_ANLAUF_S
+        ):
+            return None
+        if fehler:
+            text = "Die Wallbox meldet „Fehler“"
+            if z.fehler:
+                text += " (" + ", ".join(z.fehler) + ")"
+            text += " — Test beendet."
+            if nicht_steuerbar:
+                text += " Das Fahrzeug gilt dabei als nicht steuerbar."
+            return "box_fehler", text
+        return "nicht_steuerbar", (
+            "Die Wallbox meldet das Fahrzeug als nicht steuerbar — Test beendet."
+        )
+
+    async def _abbrechen(self, kennung: str, text: str) -> None:
+        """Test wegen eines Problems beenden: Panel, Protokoll, Log, Telemetrie."""
+        z = self._zustand
+        laufzeit_s = (
+            None if self._manuell_seit is None
+            else int(time.time() - self._manuell_seit)
+        )
+        richtung, kw = self._manuell_richtung, self._manuell_kw
+        _LOGGER.warning(
+            "Ambibox: Handtest abgebrochen — %s | nach %s s | %s | Rohregister: %s",
+            text, laufzeit_s, self._log_codes(), self.rohregister(),
+        )
+        self._manuell_fehler = text
+        await self.async_manuell_stopp(text)
+        if self._stoerung is not None:
+            try:
+                self._stoerung(
+                    category="ambibox_test",
+                    severity="warning",
+                    message_hash=kennung,
+                    context={
+                        "grund": kennung,
+                        "richtung": richtung,
+                        "kw": round(kw, 1),
+                        "laufzeit_s": laufzeit_s,
+                        "session_state": z.session_state,
+                        "control_mode": z.control_mode,
+                        "battery_state": z.battery_state,
+                        "protokoll": z.charge_protocol,
+                        "fehler": list(z.fehler),
+                    },
+                )
+            except Exception:  # noqa: BLE001 — Telemetrie darf nichts kippen
+                _LOGGER.debug("Ambibox: Telemetrie-Meldung fehlgeschlagen", exc_info=True)
 
     def _gegenrichtung(self) -> bool:
         """Meldet die Box nach der Anlaufzeit die entgegengesetzte Richtung?
@@ -757,6 +959,11 @@ def _rueckspeisen_moeglich(protokoll: int | None, max_discharge_kw: float | None
     if protokoll == CHARGE_PROTOCOL_DIN_70121:
         return False
     return max_discharge_kw is not None and max_discharge_kw > 0
+
+
+def _de(wert: float, stellen: int) -> str:
+    """Zahl mit deutschem Dezimalkomma fürs Protokoll."""
+    return f"{wert:.{stellen}f}".replace(".", ",")
 
 
 def _runden(wert: float | None, stellen: int) -> float | None:

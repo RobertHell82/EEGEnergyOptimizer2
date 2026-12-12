@@ -2950,6 +2950,13 @@ async def _async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             # da ist, statt bis zum Minutentakt zu warten.
             # ----------------------------------------------------------
             if ambibox is not None:
+                # Jeder Statuswechsel der Wallbox und jeder Start/Abbruch des
+                # Handtests ins Aktivitätsprotokoll; ein Abbruch, weil die Box
+                # aufgibt, zusätzlich in die Telemetrie (Kategorie ambibox_test).
+                ambibox.set_beobachter(
+                    protokoll=_activity_eintrag, stoerung=_emit_failure_dedup,
+                )
+
                 async def _ambibox_lesen(_now=None):
                     await ambibox.async_lesen()
 

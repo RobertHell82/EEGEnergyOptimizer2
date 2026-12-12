@@ -71,6 +71,7 @@ Vier Sicherungen, weil das Verhalten des Geräts nicht ganz bekannt ist:
 - **Höchstdauer:** Nach der eingestellten Zeit, spätestens nach 60 Minuten, stoppt der Test von selbst. Er endet auch, wenn das Auto abgesteckt wird.
 - **Ende mit der Integration:** Wird die Integration beendet oder neu geladen, stoppt der Test.
 - **Falsche Richtung:** Arbeitet die Wallbox nach einer Minute in die Gegenrichtung (sie entlädt, obwohl du **Laden** gedrückt hast, oder umgekehrt), bricht der Test ab: „Die Wallbox arbeitet in Gegenrichtung — Vorzeichen-Einstellung prüfen.“
+- **Wallbox gibt auf:** Meldet die Wallbox während des Tests „Fehler“ oder das Fahrzeug als „nicht steuerbar“, endet der Test sofort, und der Grund steht unter den Knöpfen. Meldet sie den Fehler schon beim Start, bekommt sie eine Minute Zeit. Beim bisher einzigen beobachteten Fall kam die Ambibox aus „Fehler“ erst wieder heraus, als das Auto neu angesteckt wurde.
 
 Beim Stoppen schreibt der Optimizer erst 0 W, dann den Befehl zum Beenden des Ladevorgangs.
 
@@ -93,3 +94,5 @@ Achte beim Test darauf:
 - Fällt die Leistung zwischen zwei Nachschreib-Zeitpunkten weg oder springt sie?
 - Ändert die Ambibox die Leistung von sich aus?
 - Hört das Auto nach **Stoppen** oder nach Ablauf der Zeit wirklich auf?
+
+Was die Wallbox wann gemeldet hat, steht im **Aktivitätsprotokoll** am Ende des Dashboards (Filter „Wallbox“). Dort steht jeder Statuswechsel mit Uhrzeit, Leistung, Ladestand des Autos und Steuerbarkeit, außerdem Start und Ende jedes Tests mit dem Grund.

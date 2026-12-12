@@ -436,3 +436,26 @@ test("„Mehr laden“ nach Live-Einträgen fragt ab der richtigen Stelle", asyn
   assert.equal(p._activityLog.length, 151);
   assert.equal(new Set(zustaende(p)).size, 151, "kein Eintrag doppelt");
 });
+
+// ── Wallbox-Einträge (2.1.100) ──────────────────────────────
+
+test("Wallbox-Einträge haben einen eigenen Filter und zählen nicht als Laden", () => {
+  const p = neuesPanel();
+  p._activityLog = [
+    eintrag({ zustand: "Wallbox: Lädt", status: "7,3 kW · Auto 62 %" }),
+    eintrag({ zustand: "Laden begrenzt auf 2,0 kW" }),
+    eintrag({ zustand: "Wallbox: Fehler", status: "Nicht steuerbar" }),
+  ];
+  p._activityShowAll = true;
+
+  p._activityFilter = "wallbox";
+  let html = p._renderActivityTimeline();
+  assert.match(html, /Wallbox: Lädt/);
+  assert.match(html, /Wallbox: Fehler/);
+  assert.doesNotMatch(html, /Laden begrenzt/);
+
+  p._activityFilter = "laden";
+  html = p._renderActivityTimeline();
+  assert.match(html, /Laden begrenzt/);
+  assert.doesNotMatch(html, /Wallbox/, "„Wallbox: Lädt“ ist das Auto, nicht die Hausbatterie");
+});

@@ -958,7 +958,22 @@ because the device's behaviour is unknown: the setpoint is rewritten every
 `AMBIBOX_KEEPALIVE_S` (unknown watchdog), it expires on its own after at most
 `AMBIBOX_MANUAL_MAX_MINUTES`, and unloading the integration stops it. Entry is
 refused without a plugged-in car, with `Control Mode = 0`, and for discharge
-without ISO 15118-20.
+without ISO 15118-20. A running test also ends when the box gives up
+(`_box_gibt_auf`): session state 9 „Fehler“ or `Control Mode = 0` — at once
+if the box reported fine since the start, otherwise only after
+`AMBIBOX_RICHTUNG_ANLAUF_S` (a read right after the start may be the state
+from before). Sommer, 11.12.2026: the box went to „Fehler“ 53 s into a 10-kW
+discharge test and the test kept writing for an hour. Every abort by the box
+(and by the opposite direction) goes to the telemetry as `ambibox_test`
+(`message_hash` = `box_fehler` / `nicht_steuerbar` / `gegenrichtung`,
+threshold 1 in the backend).
+
+**Protocol:** every status change of the box (`_signatur`: reachable, car
+plugged in, session state, control mode, direction, error flags, replug —
+not power or SoC) becomes an activity-log entry „Wallbox: …“ (filter
+„Wallbox“ in the panel, wired via `set_beobachter` in `__init__.py`), plus an
+INFO line with the raw codes in the HA log; a box error is a WARNING with
+`rohregister()`. Start and end of each manual test are logged too.
 
 Three questions remain open, none of which the vendor document answers — the
 manual test exists to settle them at the device:

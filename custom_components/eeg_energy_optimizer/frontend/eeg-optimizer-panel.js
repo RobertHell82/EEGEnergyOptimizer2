@@ -865,7 +865,7 @@ class EegOptimizerPanel extends HTMLElement {
     this._activityHasMore = false;
     this._activityLoadingMore = false;
     this._activityShowAll = false;
-    this._activityFilter = ""; // "" = alle, "laden", "entladung", "normal"
+    this._activityFilter = ""; // "" = alle, "laden", "entladung", "normal", "wallbox"
     this._activityLogOpen = this._loadPref("activity_log_open", "0", ["0", "1"]) === "1";
     this._loadConfigPending = false;
     this._profilOpen = false;
@@ -12026,6 +12026,8 @@ class EegOptimizerPanel extends HTMLElement {
     // und Legacy-Zustände der alten Heuristik (Storage bleibt erhalten) ab.
     const kategorie = (z) => {
       const s = String(z || "");
+      // Vor „Laden…“ prüfen: „Wallbox: Lädt“ ist das Auto, nicht die Hausbatterie.
+      if (s.startsWith("Wallbox")) return "wallbox";
       if (s.startsWith("Einspeisung") || s.startsWith("Entladung")
         || s === "Nacht-Entladung" || s === "Abend-Entladung") return "entladung";
       if (s.startsWith("Laden") || s === "Morgen-Einspeisung" || s === "Einspeisebegrenzung") return "laden";
@@ -12037,6 +12039,7 @@ class EegOptimizerPanel extends HTMLElement {
       if (k === "laden") return "\u2600\uFE0F";
       if (k === "entladung") return "\uD83C\uDF19";
       if (k === "normal") return "\u26A1";
+      if (k === "wallbox") return "\uD83D\uDE97";
       return "\u2139\uFE0F";
     };
     const zustandColor = (z) => {
@@ -12044,6 +12047,10 @@ class EegOptimizerPanel extends HTMLElement {
       if (k === "laden") return "var(--info-color, #2196F3)";
       if (k === "entladung") return "#FF9800";
       if (k === "normal") return "var(--success-color, #4CAF50)";
+      if (k === "wallbox") {
+        return /Fehler|abgebrochen|nicht steuerbar|nicht erreichbar|Gegenrichtung/i.test(z)
+          ? "var(--error-color, #f44336)" : "#7E57C2";
+      }
       return "var(--secondary-text-color, #888)";
     };
 
@@ -13366,6 +13373,7 @@ class EegOptimizerPanel extends HTMLElement {
               <option value="laden" ${this._activityFilter === "laden" ? "selected" : ""}>Laden begrenzt / blockiert</option>
               <option value="entladung" ${this._activityFilter === "entladung" ? "selected" : ""}>Entladung</option>
               <option value="normal" ${this._activityFilter === "normal" ? "selected" : ""}>Normalbetrieb</option>
+              ${this._config?.wallbox_type || this._activityFilter === "wallbox" ? `<option value="wallbox" ${this._activityFilter === "wallbox" ? "selected" : ""}>Wallbox</option>` : ""}
             </select>
             <label class="log-checkbox" data-action="toggle-activity-show-all">
               <input type="checkbox" ${this._activityShowAll ? "checked" : ""} style="pointer-events:none;margin:0;width:18px;height:18px"> Alle Eintr\u00e4ge
