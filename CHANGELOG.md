@@ -12,6 +12,8 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [2.1.104] - 2026-12-12
+
 ### Neu
 
 - **Auto als Batterie (Beta, Expertenmodus).** Idee von Harald Geyer und Hans Georg Sommer. Ist das Auto an der Ambibox angesteckt und steuerbar, steuert der Optimizer es nach drei einstellbaren Schwellen: unter dem Mindestladezustand Laden aus dem Netz (die Hausbatterie gibt dafür nichts her), bis zur Ladegrenze Laden mit PV-Überschuss, und über „Hausverbrauch decken ab“ zählt der Teil darüber im Fahrplan zur Hausbatterie und versorgt das Haus. Ins Netz speist das Auto noch nicht. In der Statuskarte lässt sich die Abfahrt angeben; der Plan rechnet dann vom Auto nur so viel mit, wie bis dahin gebraucht wird.
