@@ -961,7 +961,14 @@ Why: Sommer, 12.12.2026 — via 3000 the car charged, but sidOS showed mode
 and the box shows „Externe Steuerung“ with its own buttons locked. The way of
 a running test is frozen at start (`_manuell_weg`), so a settings change
 mid-test stops on the block that holds the setpoint; the ESS stop writes 0 W
-only, no EV `Stop Charge`. The vendor PDF (v1.3.0) is not in the repo. Someone standing at
+and starts a **Nachlauf** (`_nachlauf_schritt`, keepalive tick): 0 W rewritten
+until sidOS reports `ESS State` 0 with no power flowing, at most
+`AMBIBOX_NACHLAUF_S` (180 s); still ≥ 0.5 kW after 20 s on two ticks →
+EV-block 0 W + `Stop Charge` once, activity entry, telemetry `ambibox_test`
+`nachlauf`; a new test cancels it, shutdown during it stops hard. Why:
+Ansfelden 12.12.2026 — after the stop of an 8-kW test the box charged on at
+9.8 kW for ~1 min in state 3 „Laden nach Tarif“ (which is what the Ambibox UI
+shows while we lead). The vendor PDF (v1.3.0) is not in the repo. Someone standing at
 the car starts charging or discharging at a chosen power for a chosen time;
 the schedule never touches the wallbox. Three safeguards hang on that path,
 because the device's behaviour is unknown: the setpoint is rewritten every

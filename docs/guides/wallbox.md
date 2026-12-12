@@ -74,7 +74,7 @@ Vier Sicherungen, weil das Verhalten des Geräts nicht ganz bekannt ist:
 - **Falsche Richtung:** Arbeitet die Wallbox nach einer Minute in die Gegenrichtung (sie entlädt, obwohl du **Laden** gedrückt hast, oder umgekehrt), bricht der Test ab: „Die Wallbox arbeitet in Gegenrichtung — Vorzeichen-Einstellung prüfen.“
 - **Wallbox gibt auf:** Meldet die Wallbox während des Tests „Fehler“ oder das Fahrzeug als „nicht steuerbar“, endet der Test sofort, und der Grund steht unter den Knöpfen. Meldet sie den Fehler schon beim Start, bekommt sie eine Minute Zeit. Beim bisher einzigen beobachteten Fall kam die Ambibox aus „Fehler“ erst wieder heraus, als das Auto neu angesteckt wurde.
 
-Beim Stoppen schreibt der Optimizer erst 0 W, dann den Befehl zum Beenden des Ladevorgangs.
+Beim Stoppen schreibt der Optimizer 0 W. Beim Steuerweg „Ladestation direkt“ folgt gleich der Befehl zum Beenden des Ladevorgangs. Beim Steuerweg über sidOS schreibt er danach bis zu drei Minuten weiter 0 W, bis sidOS wieder „steuerbar“ meldet. Lädt oder entlädt die Box 20 Sekunden nach dem Stopp noch mit mehr als 0,5 kW, beendet der Optimizer den Ladevorgang hart an der Ladestation. Das steht dann als „Wallbox: weitergelaufen nach dem Stopp“ im Aktivitätsprotokoll. Bei einem Test am 12.12.2026 lud die Box nach dem Stopp noch eine Minute mit 9,8 kW weiter.
 
 Der Start wird verweigert, wenn kein Fahrzeug angesteckt ist, wenn die Wallbox es als nicht steuerbar meldet und — nur beim Entladen — wenn es weder über ISO 15118-20 lädt noch eine Entladeleistung meldet. Der Grund steht unter den Knöpfen.
 

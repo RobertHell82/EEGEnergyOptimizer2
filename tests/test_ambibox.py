@@ -7,6 +7,7 @@ nicht.
 """
 
 import struct
+import time
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -1208,3 +1209,106 @@ async def test_treiber_schreibt_ess_an_4000():
     assert kw["values"] == [0xF448, 0xFFFF]  # −3000, niedriges Wort zuerst
     assert await treiber.async_ess_wake_up()
     assert client.write_registers.await_args.kwargs["address"] == 4002
+
+
+# ---------------------------------------------------------------------------
+# Nachlauf nach dem Stopp am ESS-Block (Ansfelden, 12.12.2026: nach dem Stopp
+# noch eine Minute 9,8 kW, bis sidOS wieder „steuerbar“ meldete)
+# ---------------------------------------------------------------------------
+
+
+def _nachlauf_box(controller, *, kw, richtung="laden", ess_state=3):
+    z = controller._zustand
+    z.leistung_kw = kw
+    z.richtung = richtung if kw else "aus"
+    z.ess_state = ess_state
+
+
+async def _gestoppt_im_nachlauf(stoerung=None, eintraege=None):
+    controller = await _ess_controller()
+    controller.set_beobachter(
+        protokoll=(lambda t, g: eintraege.append((t, g))) if eintraege is not None else None,
+        stoerung=stoerung,
+    )
+    await controller.async_manuell_start("laden", 8.0, 15)
+    await controller.async_manuell_stopp()
+    controller._treiber.async_write_ess_target_power.reset_mock()
+    return controller
+
+
+async def test_nachlauf_schreibt_weiter_null_bis_sidos_freigibt():
+    controller = await _gestoppt_im_nachlauf()
+    _nachlauf_box(controller, kw=0.0, ess_state=3)
+    await controller.async_keepalive()
+    controller._treiber.async_write_ess_target_power.assert_awaited_with(0)
+
+    # Frist vorbei, nichts fließt, sidOS steuerbar → Nachlauf zu Ende
+    controller._nachlauf_seit -= 30
+    _nachlauf_box(controller, kw=0.0, ess_state=0)
+    controller._treiber.async_write_ess_target_power.reset_mock()
+    await controller.async_keepalive()
+    controller._treiber.async_write_ess_target_power.assert_not_awaited()
+    assert controller._nachlauf_bis is None
+    controller._treiber.async_stop_charge.assert_not_awaited()
+
+
+async def test_nachlauf_stoppt_hart_wenn_die_box_weiterlaedt():
+    stoerung = MagicMock()
+    eintraege = []
+    controller = await _gestoppt_im_nachlauf(stoerung, eintraege)
+    _nachlauf_box(controller, kw=9.8)
+
+    # In der Frist: das Herunterfahren nach dem Stopp zählt nicht
+    await controller.async_keepalive()
+    await controller.async_keepalive()
+    controller._treiber.async_stop_charge.assert_not_awaited()
+
+    controller._nachlauf_seit -= 30
+    await controller.async_keepalive()
+    controller._treiber.async_stop_charge.assert_not_awaited()  # erst eine Messung
+    await controller.async_keepalive()
+    controller._treiber.async_stop_charge.assert_awaited_once()
+    controller._treiber.async_write_target_power.assert_awaited_with(0)
+    assert stoerung.call_args.kwargs["message_hash"] == "nachlauf"
+    assert any("weitergelaufen" in t for t, _ in eintraege)
+
+    # Nur einmal hart stoppen, 0 W am ESS-Block aber weiter
+    await controller.async_keepalive()
+    controller._treiber.async_stop_charge.assert_awaited_once()
+    controller._treiber.async_write_ess_target_power.assert_awaited_with(0)
+
+
+async def test_nachlauf_endet_spaetestens_nach_der_hoechstdauer():
+    controller = await _gestoppt_im_nachlauf()
+    _nachlauf_box(controller, kw=0.0, ess_state=3)
+    controller._nachlauf_bis = time.time() - 1
+    await controller.async_keepalive()
+    assert controller._nachlauf_bis is None
+    controller._treiber.async_write_ess_target_power.assert_not_awaited()
+
+
+async def test_neuer_test_loest_den_nachlauf_ab():
+    controller = await _gestoppt_im_nachlauf()
+    await controller.async_manuell_start("entladen", 3.0, 15)
+    assert controller._nachlauf_bis is None
+    await controller.async_keepalive()
+    assert controller._treiber.async_write_ess_target_power.await_args_list[-1].args == (3000,)
+
+
+async def test_ohne_laufenden_test_kein_nachlauf():
+    controller = await _ess_controller()
+    await controller.async_manuell_stopp()
+    assert controller._nachlauf_bis is None
+
+
+async def test_beenden_im_nachlauf_stoppt_hart():
+    controller = await _gestoppt_im_nachlauf()
+    await controller.async_shutdown()
+    controller._treiber.async_stop_charge.assert_awaited_once()
+
+
+async def test_evcharger_weg_hat_keinen_nachlauf():
+    controller = await _bereiter_controller()
+    await controller.async_manuell_start("laden", 3.0, 15)
+    await controller.async_manuell_stopp()
+    assert controller._nachlauf_bis is None

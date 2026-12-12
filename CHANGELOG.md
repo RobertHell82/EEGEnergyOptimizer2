@@ -12,6 +12,10 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Behoben
+
+- **Wallbox: Der Stopp des Handtests wird überwacht.** Beim Test am 12.12.2026 lud die Ambibox nach dem Stopp noch etwa eine Minute mit 9,8 kW weiter, bis sidOS die Führung abgab. Jetzt schreibt der Optimizer nach dem Stopp bis zu drei Minuten weiter 0 W, bis sidOS wieder „steuerbar“ meldet. Fließt 20 Sekunden nach dem Stopp noch mehr als 0,5 kW, beendet er den Ladevorgang hart an der Ladestation, trägt das ins Aktivitätsprotokoll ein und meldet es an die Telemetrie.
+
 ## [2.1.102] - 2026-12-12
 
 ### Geändert

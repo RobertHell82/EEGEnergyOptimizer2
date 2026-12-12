@@ -88,6 +88,19 @@ AMBIBOX_MANUAL_FALLBACK_MAX_KW = 11.0
 # statt den Test in die falsche Richtung zu Ende laufen zu lassen.
 AMBIBOX_RICHTUNG_ANLAUF_S = 60.0
 
+# Nachlauf nach dem Stopp am ESS-Block. Ansfelden, 12.12.2026: Nach dem Ende
+# eines 8-kW-Ladetests schrieben wir einmal 0 W — die Box lud danach noch
+# rund eine Minute mit 9,8 kW weiter, bis sidOS von „Laden nach Tarif“ auf
+# „steuerbar“ fiel. Darum nach dem Stopp weiter 0 W nachschreiben, bis sidOS
+# die Führung abgegeben hat (höchstens ``AMBIBOX_NACHLAUF_S``). Fließt nach
+# ``AMBIBOX_NACHLAUF_FRIST_S`` noch mehr als ``AMBIBOX_NACHLAUF_SCHWELLE_KW``,
+# zweimal hintereinander gemessen, folgt der harte Stopp an der Ladestation
+# (Stop Charge, Holding 3006) — einmal, mit Eintrag und Telemetrie.
+AMBIBOX_NACHLAUF_S = 180.0
+AMBIBOX_NACHLAUF_FRIST_S = 20.0
+AMBIBOX_NACHLAUF_SCHWELLE_KW = 0.5
+AMBIBOX_NACHLAUF_TREFFER = 2
+
 # ESS State der sidOS-Speicherebene (Input 6000 + 12). Zeigt, wer die Box
 # gerade führt: ihre eigene Logik (Abfahrt, Mindest-SOC, Tarif …) oder ein
 # externer Regler.
@@ -334,6 +347,13 @@ class AmbiboxController:
         # dann ist ein Fehler eindeutig einer, der WÄHREND des Tests kam —
         # davor kann es der Zustand von vorher sein (siehe ``_box_gibt_auf``).
         self._manuell_box_ok = False
+        # Nachlauf nach einem Stopp am ESS-Block (siehe AMBIBOX_NACHLAUF_S):
+        # Beginn, Ende, Zähler der Messungen über der Schwelle, und ob der
+        # harte Stopp schon geschickt wurde.
+        self._nachlauf_seit: float | None = None
+        self._nachlauf_bis: float | None = None
+        self._nachlauf_treffer = 0
+        self._nachlauf_hart = False
         # Beobachter für Protokoll und Telemetrie, gesetzt von __init__.py.
         # Ohne sie (Tests, Setup-Reihenfolge) läuft alles wie zuvor.
         self._protokoll: Callable[[str, str], None] | None = None
@@ -742,6 +762,9 @@ class AmbiboxController:
             self._melden()
             return False, f"Sollwert nicht angekommen: {self._manuell_fehler}"
 
+        # Ein neuer Test löst den Nachlauf des vorigen ab: Ab jetzt gilt sein
+        # Sollwert, nicht mehr die 0 W.
+        self._nachlauf_seit = self._nachlauf_bis = None
         self._manuell_weg = weg
         self._manuell_richtung = richtung
         self._manuell_kw = abs(float(kw))
@@ -777,8 +800,16 @@ class AmbiboxController:
             # 0 W am ESS-Block. Kein Stop Charge an der Ladestation: Das wäre
             # wieder der Griff an sidOS vorbei, den der ESS-Weg vermeiden
             # soll. Wann die Box die externe Führung wieder abgibt, sagt das
-            # Dokument nicht — das zeigt der Protokolleintrag „sidOS: …“.
+            # Dokument nicht — darum der Nachlauf: 0 W weiter nachschreiben,
+            # bis sidOS wieder „steuerbar“ meldet, und hart stoppen, falls
+            # die Box trotzdem weiterlädt (``_nachlauf_schritt``).
             ok = await self._treiber.async_write_ess_target_power(0)
+            if war_aktiv:
+                jetzt = time.time()
+                self._nachlauf_seit = jetzt
+                self._nachlauf_bis = jetzt + AMBIBOX_NACHLAUF_S
+                self._nachlauf_treffer = 0
+                self._nachlauf_hart = False
         else:
             # Erst 0 W, dann Stop Charge: Welcher der beiden Wege die Box
             # tatsächlich freigibt, ist nicht dokumentiert — beide zu gehen
@@ -803,7 +834,11 @@ class AmbiboxController:
         Nachschreiben gibt die Box nach ~60 s mit „Fehler“ auf (Ansfelden,
         05.11.2026); den Takt setzt ``AMBIBOX_KEEPALIVE_S``.
         """
-        if not self.manuell_aktiv or self._treiber is None:
+        if self._treiber is None:
+            return
+        if not self.manuell_aktiv:
+            if self._nachlauf_bis is not None:
+                await self._nachlauf_schritt()
             return
         if self._manuell_bis is not None and time.time() >= self._manuell_bis:
             await self.async_manuell_stopp("Zeit abgelaufen")
@@ -830,6 +865,79 @@ class AmbiboxController:
             self._melden()
         else:
             self._letzter_sollwert_w = watt
+
+    async def _nachlauf_schritt(self) -> None:
+        """Nach dem Stopp am ESS-Block: 0 W halten, bis sidOS freigibt.
+
+        Endet, sobald sidOS wieder „steuerbar“ meldet und kein Strom mehr
+        fließt, spätestens nach ``AMBIBOX_NACHLAUF_S``. Lädt oder entlädt die
+        Box nach der Frist weiter, geht ein Stop Charge an die Ladestation —
+        der Griff an sidOS vorbei ist hier das kleinere Übel als ein Auto,
+        das ungewollt mit voller Leistung weiterlädt.
+        """
+        jetzt = time.time()
+        z = self._zustand
+        fliesst = (
+            z.leistung_kw is not None
+            and z.richtung != "aus"
+            and z.leistung_kw >= AMBIBOX_NACHLAUF_SCHWELLE_KW
+        )
+        frist_um = (
+            self._nachlauf_seit is not None
+            and jetzt - self._nachlauf_seit >= AMBIBOX_NACHLAUF_FRIST_S
+        )
+        if frist_um and not fliesst and z.ess_state == 0:
+            _LOGGER.info("Ambibox: Nachlauf beendet, sidOS wieder steuerbar | %s", self._log_codes())
+            self._nachlauf_seit = self._nachlauf_bis = None
+            return
+        if self._nachlauf_bis is not None and jetzt >= self._nachlauf_bis:
+            _LOGGER.info("Ambibox: Nachlauf nach %d s beendet | %s",
+                         int(AMBIBOX_NACHLAUF_S), self._log_codes())
+            self._nachlauf_seit = self._nachlauf_bis = None
+            return
+
+        try:
+            await self._treiber.async_write_ess_target_power(0)
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Ambibox: 0 W im Nachlauf fehlgeschlagen", exc_info=True)
+
+        self._nachlauf_treffer = self._nachlauf_treffer + 1 if (frist_um and fliesst) else 0
+        if self._nachlauf_hart or self._nachlauf_treffer < AMBIBOX_NACHLAUF_TREFFER:
+            return
+
+        self._nachlauf_hart = True
+        laufzeit_s = None if self._nachlauf_seit is None else int(jetzt - self._nachlauf_seit)
+        text = (
+            f"Die Wallbox {'lädt' if z.richtung == 'laden' else 'entlädt'} "
+            f"{laufzeit_s} s nach dem Stopp noch mit {_de(z.leistung_kw, 1)} kW "
+            f"(sidOS: {z.ess_state_text or z.ess_state}) — Ladestation hart gestoppt."
+        )
+        _LOGGER.warning("Ambibox: %s | %s | Rohregister: %s", text, self._log_codes(), self.rohregister())
+        try:
+            await self._treiber.async_write_target_power(0)
+            await self._treiber.async_stop_charge()
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Ambibox: harter Stopp im Nachlauf fehlgeschlagen", exc_info=True)
+        self._eintragen("Wallbox: weitergelaufen nach dem Stopp", text)
+        if self._stoerung is not None:
+            try:
+                self._stoerung(
+                    category="ambibox_test",
+                    severity="warning",
+                    message_hash="nachlauf",
+                    context={
+                        "grund": "nachlauf",
+                        "laufzeit_s": laufzeit_s,
+                        "richtung": z.richtung,
+                        "kw": z.leistung_kw,
+                        "session_state": z.session_state,
+                        "ess_state": z.ess_state,
+                        "steuerweg": AMBIBOX_STEUERWEG_ESS,
+                    },
+                )
+            except Exception:  # noqa: BLE001 — Telemetrie darf nichts kippen
+                _LOGGER.debug("Ambibox: Telemetrie-Meldung fehlgeschlagen", exc_info=True)
+        self._melden()
 
     def _box_gibt_auf(self) -> tuple[str, str] | None:
         """Meldet die Box „Fehler“ oder „Nicht steuerbar“? Dann ist der Test vorbei.
@@ -955,6 +1063,15 @@ class AmbiboxController:
                 await self.async_manuell_stopp("Integration wird beendet")
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Ambibox: manueller Test ließ sich nicht beenden")
+        # Läuft noch ein Nachlauf, kann ihn nach dem Entladen niemand mehr
+        # zu Ende führen — dann gleich der harte Stopp an der Ladestation.
+        if self._nachlauf_bis is not None and self._treiber is not None:
+            self._nachlauf_seit = self._nachlauf_bis = None
+            try:
+                await self._treiber.async_write_target_power(0)
+                await self._treiber.async_stop_charge()
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("Ambibox: harter Stopp beim Beenden fehlgeschlagen", exc_info=True)
         if self._treiber is not None:
             try:
                 await self._treiber.async_close()
