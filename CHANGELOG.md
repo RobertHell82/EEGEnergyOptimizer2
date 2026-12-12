@@ -12,6 +12,18 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [2.1.100] - 2026-12-12
+
+### Behoben
+
+- **Der Handtest der Ambibox endet, wenn die Wallbox aufgibt.** Meldet die Box während eines Lade- oder Entladetests „Fehler“ oder das Fahrzeug als „nicht steuerbar“, beendet der Optimizer den Test sofort und nennt den Grund im Panel. Bisher lief der Test bis zum Ablauf seiner Zeit weiter: Im Panel stand eine Stunde lang „Test läuft“, und alle 10 Sekunden ging ein Sollwert an eine Box, die nichts mehr tat. So geschah es am 11.12. knapp eine Minute nach dem Start eines Entladetests mit 10 kW. Meldet die Box den Fehler schon beim Start, bekommt sie eine Minute Zeit, sich zu fangen.
+
+### Neu
+
+- **Die Wallbox schreibt ins Aktivitätsprotokoll.** Jeder Statuswechsel der Ambibox steht dort mit Uhrzeit: Lädt, Entlädt, Pausiert, Fehler, Fahrzeug abgesteckt, nicht erreichbar. Dazu kommen Leistung, Ladestand des Autos, Steuerbarkeit und gemeldete Fehler. Start und Ende jedes Handtests stehen ebenfalls darin. Der Filter „Wallbox“ zeigt nur diese Einträge. Leistung und Ladestand allein erzeugen keinen Eintrag.
+- **Ein Fehler der Wallbox steht mit den Rohregistern im Home-Assistant-Log**, als Warnung zusammen mit den Zustandscodes der Box. Genau diese Werte fehlten bisher, um so einen Fehler hinterher einzuordnen.
+- **Telemetrie:** Ein Handtest, den die Box mit „Fehler“, „nicht steuerbar“ oder in Gegenrichtung beendet, wird gemeldet (Kategorie `ambibox_test`).
+
 ## [2.1.99] - 2026-12-12
 
 ### Geändert
