@@ -628,6 +628,11 @@ def _check_schedule_health(schedule_state, status, mode, config, dedup, emit):
         )
 
 
+# Eine neue Monatsspitze über der Grenze meldet ``peak_exceeded`` erneut erst,
+# wenn sie die zuletzt gemeldete um so viel übersteigt (siehe unten).
+PEAK_MELDUNG_ANSTIEG_KW = 0.2
+
+
 def _check_spitzenkappung_health(status, mode, config, spitze, kappung, merker, soc, emit):
     """Probleme der Spitzenkappung — gemeldet nur, wenn sie wirken soll.
 
@@ -653,17 +658,30 @@ def _check_spitzenkappung_health(status, mode, config, spitze, kappung, merker, 
     monat = getattr(spitze, "monat", None)
     kw = eintrag.get("kw")
     if monat is not None and isinstance(kw, (int, float)):
+        try:
+            grenze = float(config.get("spitzenkappung_grenze_kw") or 5.0)
+        except (TypeError, ValueError):
+            grenze = 5.0
         if not merker:
-            merker.update(monat=monat, kw=float(kw))
+            # Eine Spitze über der Grenze, die beim Start schon steht, gilt
+            # als gemeldet: Erst ein deutlicher Anstieg ist wieder neu.
+            merker.update(monat=monat, kw=float(kw),
+                          gemeldet_kw=float(kw) if float(kw) > grenze else None)
         else:
-            vorher = float(merker.get("kw") or 0.0) if merker.get("monat") == monat else 0.0
+            gleicher_monat = merker.get("monat") == monat
+            vorher = float(merker.get("kw") or 0.0) if gleicher_monat else 0.0
+            gemeldet = merker.get("gemeldet_kw") if gleicher_monat else None
             if float(kw) > vorher + 0.005:
-                merker.update(monat=monat, kw=float(kw))
-                try:
-                    grenze = float(config.get("spitzenkappung_grenze_kw") or 5.0)
-                except (TypeError, ValueError):
-                    grenze = 5.0
-                if float(kw) > grenze:
+                merker.update(monat=monat, kw=float(kw), gemeldet_kw=gemeldet)
+                # Das erste Überschreiten der Grenze im Monat immer, danach
+                # erst ab PEAK_MELDUNG_ANSTIEG_KW über der zuletzt gemeldeten
+                # Spitze: Über der Grenze kappt die Batterie auf die
+                # Monatsspitze, ein paar Watt mehr sagen nichts Neues
+                # (Kloibhofer 5,46 → 5,47 kW, EWA-HAG-0013 4,36 → 4,40 kW, 08.12.2026).
+                if float(kw) > grenze and (
+                    gemeldet is None or float(kw) >= float(gemeldet) + PEAK_MELDUNG_ANSTIEG_KW
+                ):
+                    merker["gemeldet_kw"] = float(kw)
                     batterie = status.get("spitzenkappung") or {}
                     emit(
                         category="peak_exceeded",

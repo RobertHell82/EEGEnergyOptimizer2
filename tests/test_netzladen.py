@@ -577,17 +577,21 @@ async def test_basis_treiber_kann_kein_netzladen():
 
 
 async def test_wirkungslose_netzladung_wird_gemeldet_nicht_gestoppt(mock_hass, mock_inverter):
-    """Befohlen 3 kW, die Batterie nimmt 0,1 kW: nach GUARD_WIRKUNG_RUNS
-    Läufen steht ``netzladung_wirkungslos`` im Status (für die Telemetrie),
-    der Befehl bleibt stehen. Kommt sie wieder an, ist die Meldung weg."""
+    """Befohlen 3 kW, die Batterie nimmt 0,1 kW: nach der Anlaufzeit und
+    GUARD_WIRKUNG_RUNS Läufen steht ``netzladung_wirkungslos`` im Status (für
+    die Telemetrie), der Befehl bleibt stehen. Kommt sie wieder an, ist die
+    Meldung weg."""
     from unittest.mock import patch
 
-    from custom_components.eeg_energy_optimizer.const import GUARD_WIRKUNG_RUNS
+    from custom_components.eeg_energy_optimizer.const import (
+        GUARD_WIRKUNG_RUNS,
+        NETZLADUNG_ANLAUF_RUNS,
+    )
 
     mock_inverter.supports_grid_charge = True
     ex = _make_executor(mock_hass, mock_inverter)
     with patch.object(ex, "_batterie_soc_pct", return_value=50.0):
-        for i in range(GUARD_WIRKUNG_RUNS + 1):
+        for i in range(NETZLADUNG_ANLAUF_RUNS + GUARD_WIRKUNG_RUNS + 1):
             with _messwerte(haus=0.6, pv=0.5, batt=0.1):
                 await ex.async_guard_cycle(_state(_netzslot(soc=80.0)), MODE_EIN,
                                            now=NOW + timedelta(seconds=30 * i))
@@ -598,8 +602,37 @@ async def test_wirkungslose_netzladung_wird_gemeldet_nicht_gestoppt(mock_hass, m
 
         with _messwerte(haus=0.6, pv=0.5, batt=2.9):
             await ex.async_guard_cycle(_state(_netzslot(soc=80.0)), MODE_EIN,
-                                       now=NOW + timedelta(seconds=30 * (GUARD_WIRKUNG_RUNS + 2)))
+                                       now=NOW + timedelta(seconds=30 * (
+                                           NETZLADUNG_ANLAUF_RUNS + GUARD_WIRKUNG_RUNS + 2)))
         assert ex.status()["netzladung_wirkungslos"] is False
+
+
+async def test_netzladung_hat_anlaufzeit(mock_hass, mock_inverter):
+    """Fronius (Krenn, Kloibhofer) und SMA (PRI_RENE_DELLER) meldeten
+    „Netzladung kommt nicht an" immer genau 3 min nach dem Befehl; später lud
+    die Batterie mit voller Leistung. Die ersten NETZLADUNG_ANLAUF_RUNS Läufe
+    nach einem Ladebefehl zählen nicht, danach greift die Prüfung wie gehabt."""
+    from unittest.mock import patch
+
+    from custom_components.eeg_energy_optimizer.const import (
+        GUARD_WIRKUNG_RUNS,
+        NETZLADUNG_ANLAUF_RUNS,
+    )
+
+    mock_inverter.supports_grid_charge = True
+    ex = _make_executor(mock_hass, mock_inverter)
+    with patch.object(ex, "_batterie_soc_pct", return_value=50.0):
+        # Der erste Lauf schreibt den Befehl, geprüft wird ab dem zweiten.
+        for i in range(NETZLADUNG_ANLAUF_RUNS + GUARD_WIRKUNG_RUNS):
+            with _messwerte(haus=0.6, pv=0.5, batt=-0.3):
+                await ex.async_guard_cycle(_state(_netzslot(soc=80.0)), MODE_EIN,
+                                           now=NOW + timedelta(seconds=30 * i))
+        assert ex.status()["netzladung_wirkungslos"] is False
+        with _messwerte(haus=0.6, pv=0.5, batt=-0.3):
+            await ex.async_guard_cycle(_state(_netzslot(soc=80.0)), MODE_EIN,
+                                       now=NOW + timedelta(seconds=30 * (
+                                           NETZLADUNG_ANLAUF_RUNS + GUARD_WIRKUNG_RUNS)))
+        assert ex.status()["netzladung_wirkungslos"] is True
 
 
 async def test_netzladung_am_ziel_ist_nicht_wirkungslos(mock_hass, mock_inverter):

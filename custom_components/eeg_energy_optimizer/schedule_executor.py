@@ -72,6 +72,7 @@ from .const import (
     HEIZSTAB_EINSCHWING_LAEUFE,
     MODE_AUS,
     MODE_EIN,
+    NETZLADUNG_ANLAUF_RUNS,
     SCHEDULE_BATTERY_FULL_SOC_PCT,
     SCHEDULE_FAILSAFE_MINUTES,
     STARTUP_GRACE_SECONDS,
@@ -430,6 +431,7 @@ class ScheduleExecutor:
         self._netzladung_wirkungslos = False
         self._netzladung_ziel_erreicht = False
         self._netzladung_ist_kw: float | None = None
+        self._netzladung_anlauf = 0  # Läufe seit dem letzten Ladebefehl
         # Wirkungskontrolle des Entladedeckels (nur melden, _deckel_pruefen),
         # in beide Richtungen: „zu_viel" (entlädt über dem Deckel) und
         # „steht" (gibt trotz Deckel nichts, obwohl das Netz über der Grenze
@@ -733,6 +735,12 @@ class ScheduleExecutor:
         if am_ziel:
             self._netzladung_ziel_erreicht = True
         am_ziel = am_ziel or getattr(self, "_netzladung_ziel_erreicht", False)
+        # Nach jedem Ladebefehl braucht das Gerät Zeit, bis die Leistung in
+        # der Batterie ankommt (``NETZLADUNG_ANLAUF_RUNS``).
+        self._netzladung_anlauf = getattr(self, "_netzladung_anlauf", 0) + 1
+        if self._netzladung_anlauf <= NETZLADUNG_ANLAUF_RUNS:
+            self._netzladung_runs = 0
+            return
         if soll < 0.5 or ist is None or am_ziel or self._wirkung_erfuellt(soll, max(0.0, ist)):
             self._netzladung_runs = 0
             self._netzladung_wirkungslos = False
@@ -2303,6 +2311,7 @@ class ScheduleExecutor:
             self._written_grid_charge_kw = power
             self._written_target_soc = ziel_soc
             self._netzladung_ziel_erreicht = False
+            self._netzladung_anlauf = 0
             self.last_status = f"Netzladung {power:.2f} kW{soc_text} (Plan aus PV und Netz{grenz_text})"
         else:
             self.write_failures += 1

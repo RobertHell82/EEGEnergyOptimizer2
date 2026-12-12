@@ -1031,7 +1031,7 @@ def test_kappung_beim_start_nur_merken():
     merker = {}
     _check_spitzenkappung_health({}, MODE_EIN, KAPPUNG_AN, _spitze("2026-11", 4.24), None, merker, 13.0, emit)
     assert calls == []
-    assert merker == {"monat": "2026-11", "kw": 4.24}
+    assert merker == {"monat": "2026-11", "kw": 4.24, "gemeldet_kw": 4.24}
 
 
 def test_kappung_spitze_im_modus_aus_wird_nicht_gemeldet():
@@ -1054,7 +1054,7 @@ def test_kappung_spitze_im_modus_aus_wird_nicht_gemeldet():
     assert merker == {}
     _check_spitzenkappung_health({}, MODE_EIN, KAPPUNG_AN, _spitze("2026-11", 16.2), None, merker, 47.0, emit)
     assert calls == []
-    assert merker == {"monat": "2026-11", "kw": 16.2}
+    assert merker == {"monat": "2026-11", "kw": 16.2, "gemeldet_kw": 16.2}
 
 
 def test_kappung_neue_spitze_ueber_der_grenze_wird_gemeldet():
@@ -1082,6 +1082,33 @@ def test_kappung_neue_spitze_ueber_der_grenze_wird_gemeldet():
     # Dieselbe Spitze noch einmal: nichts Neues.
     _check_spitzenkappung_health(status, MODE_EIN, KAPPUNG_AN, _spitze("2026-11", 4.24), None, merker, 13.0, emit)
     assert len(calls) == 1
+
+
+def test_kappung_kleiner_anstieg_wird_nicht_wieder_gemeldet():
+    """Kloibhofer 5,46 → 5,47 kW, EWA-HAG-0013 4,36 → 4,40 kW (08.12.2026):
+    Über der Grenze kappt die Batterie auf die Monatsspitze, ein paar Watt
+    mehr sagen nichts Neues. Erneut gemeldet erst ab
+    ``PEAK_MELDUNG_ANSTIEG_KW`` über der zuletzt gemeldeten Spitze."""
+    from custom_components.eeg_energy_optimizer import (
+        PEAK_MELDUNG_ANSTIEG_KW,
+        _check_spitzenkappung_health,
+    )
+
+    calls, emit = _sammler()
+    merker = {"monat": "2026-11", "kw": 3.2}
+    _check_spitzenkappung_health({}, MODE_EIN, KAPPUNG_AN, _spitze("2026-11", 3.6), None, merker, 20.0, emit)
+    assert len(calls) == 1  # erstes Überschreiten der Grenze: immer
+    for kw in (3.61, 3.7, 3.79):
+        _check_spitzenkappung_health({}, MODE_EIN, KAPPUNG_AN, _spitze("2026-11", kw), None, merker, 20.0, emit)
+    assert len(calls) == 1
+    assert merker["kw"] == 3.79  # gesehen wird jeder Anstieg
+    _check_spitzenkappung_health({}, MODE_EIN, KAPPUNG_AN,
+                                 _spitze("2026-11", 3.6 + PEAK_MELDUNG_ANSTIEG_KW), None, merker, 20.0, emit)
+    assert len(calls) == 2
+    assert calls[1]["context"]["vorher_kw"] == 3.79
+    # Neuer Monat: das erste Überschreiten zählt wieder.
+    _check_spitzenkappung_health({}, MODE_EIN, KAPPUNG_AN, _spitze("2026-12", 3.55), None, merker, 20.0, emit)
+    assert len(calls) == 3
 
 
 def test_kappung_spitze_unter_der_grenze_und_pause_melden_nichts():

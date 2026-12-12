@@ -12,6 +12,10 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Geändert
+
+- **Weniger Fehlalarme in der Telemetrie.** „Netzladung kommt nicht an“ wird erst geprüft, wenn seit dem Ladebefehl 5 Minuten vergangen sind. Fronius- und SMA-Anlagen meldeten das immer genau 3 Minuten nach dem Befehl, obwohl die Batterie kurz darauf mit voller Leistung lud. Eine neue Monatsspitze über der Grenze der Spitzenkappung wird nach der ersten Meldung im Monat erst wieder gemeldet, wenn sie um mindestens 0,2 kW höher liegt. Ein Anstieg um ein paar Watt sagte nichts Neues.
+
 ## [2.1.98] - 2026-12-07
 
 ### Behoben

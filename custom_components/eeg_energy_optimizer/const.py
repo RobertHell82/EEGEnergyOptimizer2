@@ -276,6 +276,12 @@ GUARD_WIRKUNG_MIN_LUECKE_KW = 0.3
 # Sechs Läufe à 30 s = 3 min. Kürzer wäre eine Rampe oder ein träger
 # Sensor, länger bliebe von einem 15-Minuten-Slot nichts mehr übrig.
 GUARD_WIRKUNG_RUNS = 6
+# Eine Netzladung braucht länger, bis sie in der Batterie ankommt: Nach
+# jedem Ladebefehl zählt die Prüfung erst nach zehn Läufen (5 min). Fronius
+# (Krenn, Kloibhofer, EWA-HAG-0013) und SMA (PRI_RENE_DELLER) meldeten
+# „Netzladung kommt nicht an" immer genau 3 min nach dem Befehl, eine
+# halbe Stunde später lud die Batterie mit voller Leistung (15.11.–08.12.2026).
+NETZLADUNG_ANLAUF_RUNS = 10
 # Mehr als zwei Neuanfänge je Slot sind kein Neuanfang mehr, sondern ein
 # Flattern zwischen Stopp und Befehl. Danach bleibt es beim Befehl, und der
 # Status sagt, dass er wirkungslos ist.
