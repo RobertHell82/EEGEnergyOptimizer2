@@ -915,6 +915,32 @@ class AmbiboxController:
         else:
             _LOGGER.debug("Ambibox: Automatik-Sollwert nicht geschrieben: %s",
                           self._treiber.last_error)
+            self.auto_melden("schreibfehler", {
+                "fehler": str(self._treiber.last_error or "")[:80], "soll_w": watt,
+            })
+
+    def auto_melden(self, kennung: str, kontext: dict | None = None) -> None:
+        """Störung der Automatik an die Telemetrie (Kategorie auto_batterie)."""
+        if self._stoerung is None:
+            return
+        z = self._zustand
+        try:
+            self._stoerung(
+                category="auto_batterie",
+                severity="warning",
+                message_hash=kennung,
+                context={
+                    "grund": kennung,
+                    "modus": self._auto_modus,
+                    "soc_pct": z.soc_pct,
+                    "session_state": z.session_state,
+                    "control_mode": z.control_mode,
+                    "ess_state": z.ess_state,
+                    **(kontext or {}),
+                },
+            )
+        except Exception:  # noqa: BLE001 — Telemetrie darf nichts kippen
+            _LOGGER.debug("Ambibox: Telemetrie-Meldung fehlgeschlagen", exc_info=True)
 
     async def async_auto_aus(self, grund: str) -> None:
         """Automatik beenden: 0 W und Nachlauf wie nach einem Handtest."""

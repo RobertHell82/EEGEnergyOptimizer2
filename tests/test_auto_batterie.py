@@ -207,3 +207,25 @@ async def test_ws_abfahrt_setzt_und_loescht():
         conn.send_error.assert_called_once()
     finally:
         wsa._get_entry_data = orig
+
+
+async def test_schreibfehler_der_automatik_geht_an_die_telemetrie():
+    from tests.test_ambibox import _bereiter_controller
+
+    c = await _bereiter_controller()
+    c._zustand.soc_pct = 70.0
+    stoerung = MagicMock()
+    c.set_beobachter(stoerung=stoerung)
+    c._treiber.async_write_ess_target_power = AsyncMock(return_value=False)
+    await c.async_auto_setzen(4.0, "ueberschuss", "test")
+    kw = stoerung.call_args.kwargs
+    assert kw["category"] == "auto_batterie" and kw["message_hash"] == "schreibfehler"
+    assert kw["context"]["modus"] == "ueberschuss"
+
+
+def test_auto_einstellungen_im_telemetrie_profil():
+    from custom_components.eeg_energy_optimizer.const import TELEMETRY_SETTINGS_KEYS
+
+    for k in ("auto_batterie", "auto_kapazitaet_kwh", "auto_min_pct",
+              "auto_haus_ab_pct", "auto_max_pct", "auto_netz_kw"):
+        assert k in TELEMETRY_SETTINGS_KEYS

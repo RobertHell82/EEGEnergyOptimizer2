@@ -567,6 +567,9 @@ TELEMETRY_FLUSH_BATCH = 10        # D-35: maximal Events pro erfolgreichem Send-
 TELEMETRY_STEUERUNG = "fahrplan"
 
 TELEMETRY_SETTINGS_KEYS = (
+    # Auto als Batterie (Beta) — Schwellen und Kapazität, keine Abfahrtszeiten
+    "auto_batterie", "auto_kapazitaet_kwh", "auto_min_pct", "auto_haus_ab_pct",
+    "auto_max_pct", "auto_netz_kw",
     # Bis 1.5.22 standen hier 15 Schluessel der abgeschafften
     # Zustands-Heuristik (enable_morning_delay, min_soc, enable_slot_*,
     # enable_feedin_limit ...). Sie existierten in der Konfiguration nur noch

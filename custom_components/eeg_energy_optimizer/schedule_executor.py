@@ -2179,6 +2179,9 @@ class ScheduleExecutor:
             await controller.async_auto_setzen(ent.kw, ent.modus, ent.grund)
         except Exception:  # noqa: BLE001 — das Auto darf den Takt nie kippen
             _LOGGER.exception("Executor: Auto-Schritt fehlgeschlagen")
+            import sys
+
+            controller.auto_melden("regelung", {"fehler": type(sys.exc_info()[1]).__name__})
             try:
                 await controller.async_auto_aus("Regelung fehlgeschlagen")
             except Exception:  # noqa: BLE001
