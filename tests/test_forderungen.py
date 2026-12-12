@@ -283,7 +283,7 @@ def test_mindestladung_beginnt_mit_vorsichtiger_hauslast_frueher():
         f = rechnung.abend_forderung
         return next(i for i, x in enumerate(f) if x > 0)
 
-    # 8 kWh: Seit Netzladen den Wandlungsverlust kennt (2.1.101), beginnt
+    # 8 kWh: Seit Netzladen den Wandlungsverlust kennt (2.1.102), beginnt
     # die Kette bei 10 kWh schon im ersten Slot, mit beiden Hauslasten.
     normal = _rechnung(abend_kwh=8.0, stand=1.0)
     normal.v.netzladen_netzgrenze_kw = 6.0

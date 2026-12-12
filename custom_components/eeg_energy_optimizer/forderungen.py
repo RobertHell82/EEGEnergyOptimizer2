@@ -96,7 +96,7 @@ def ladeleistung_aus_netz(
 ) -> float:
     """Batterieleistung aus dem Netz bei ``netz_kw`` Raum am Zähler.
 
-    Seit Haralds Drei-Dateien-Struktur (2.1.101) gehen die gestuften
+    Seit Haralds Drei-Dateien-Struktur (2.1.102) gehen die gestuften
     Batterieverluste auf der AC-Seite ab. Lädt die Batterie aus dem Netz und
     zugleich mit ``pv_kw`` aus der PV (das Haus lebt dann aus dem Netz), zahlt
     der Zähler die Verluste der GANZEN Ladeleistung: Bezug = Haus + x +
@@ -562,7 +562,7 @@ class Forderungen:
         wandlung = self.akku.eta ** 2
         aufschlag = float(self.v.battery_cost or 0.0) + float(self.v.netzladen_vorteil or 0.0)
         # Netz → Batterie geht durch den Wechselrichter (Haralds
-        # acdc_efficiency, seit 2.1.101 im Modell; vorher galt Netzladen dem
+        # acdc_efficiency, seit 2.1.102 im Modell; vorher galt Netzladen dem
         # LP als verlustfrei), die Batterieverluste gehen zusätzlich über den
         # Zähler (``ladeleistung_aus_netz``).
         grenzen = [-self._netz_in_batterie(k, kw) for k, kw in enumerate(self.netz_erlaubt_kw(max_kw))]

@@ -28,7 +28,7 @@ Alle Abweichungen sind im Code mit `LOCAL CHANGE (see README.md n)` markiert
 (`grep -n "LOCAL CHANGE" *.py`). Ein `diff` gegen Haralds drei Dateien zeigt
 genau diese Blöcke und sonst nichts.
 
-### Basis seit 2.1.101: Haralds Drei-Dateien-Struktur
+### Basis seit 2.1.102: Haralds Drei-Dateien-Struktur
 
 Harald hat `opt_highs.py` im Dezember 2026 zerlegt: `opt.py` (Parameter,
 Ausgabe, pandas), `blackoutreserve.py` (Reserve) und `model_lp_highs.py` (das
@@ -37,7 +37,7 @@ Netzladen mit Verlusten (`ac_to_battery`, `dcdc_efficiency`,
 `acdc_efficiency`, 39a5f6b/77cb5f6), ein konfigurierbares Endziel
 (`battery_end_target`, 4189c5e), das weiche Bezugslimit
 (`max_gridimport_cost`, `free_gridimport_limit`, 0e7cbe0) und die
-Umbenennung `max_grid_cost` → `max_gridexport_cost`. Seit 2.1.101 ist das
+Umbenennung `max_grid_cost` → `max_gridexport_cost`. Seit 2.1.102 ist das
 unsere Basis; `opt_highs.py` ist weg.
 
 Was sich in der Physik geändert hat und wie `HAConfig` es auffängt:
@@ -63,7 +63,7 @@ Was sich in der Physik geändert hat und wie `HAConfig` es auffängt:
 * Die Preise in `parameters` sind €/kWh, nicht mehr € je Slot.
   `HAConfig._lage` teilt deshalb nicht mehr durch `p2e`.
 
-Nachweis über den Replay-Korpus: siehe „Umstieg 2.1.101“ unten.
+Nachweis über den Replay-Korpus: siehe „Umstieg 2.1.102“ unten.
 
 ### 0. Paketimport
 
@@ -388,7 +388,7 @@ vor dem Ende der PV-Zeit, Bezugspreis + Alterung + Mindestvorteil unter dem
 lastgewichteten Bezugspreis der folgenden Nacht × `ac_efficiency`², und nur
 mit veröffentlichtem Preis.
 
-Bis 2.1.100 galt Laden aus dem Netz dem Modell als verlustfrei (die AC-Bilanz
+Bis 2.1.101 galt Laden aus dem Netz dem Modell als verlustfrei (die AC-Bilanz
 rechnete `dc_p · η` auch für negatives `dc_p`: aus 0,95 kWh Netzbezug wurden
 1 kWh in der Batterie). Harald hat das mit `ac_to_battery` behoben
 (39a5f6b, korrigiert in 77cb5f6 nach unserem Hinweis auf #4): 1 kWh in der
@@ -401,7 +401,7 @@ Tests: `tests/test_netzladen.py`.
 Keine Abweichung mehr: Harald hat Prüfung und `output_flag` aus unserem MR !3
 übernommen (655fa48). Seine Meldung lautet „Solver failed with status:
 Infeasible“; `__init__.py` liest das Wort danach für die Telemetrie (und
-weiter „Solver-Status:“ aus Meldungen von vor 2.1.101). Zur Herkunft:
+weiter „Solver-Status:“ aus Meldungen von vor 2.1.102). Zur Herkunft:
 
 In Haralds highspy-Fassung ist das ein echter Fehler, nicht nur eine
 schlechte Meldung: Ohne die Prüfung liest `opt()` nach einem unlösbaren
@@ -486,7 +486,7 @@ Haralds Arbeitsstand liegt in seinem Repo
 mit Token). `config_dummy.py`, `opt_test.py` und `timetableopt` werden
 unverändert kopiert.
 
-Seit 2.1.101 ist der Abgleich ein Vergleich dreier fast gleicher Dateien:
+Seit 2.1.102 ist der Abgleich ein Vergleich dreier fast gleicher Dateien:
 `diff --strip-trailing-cr <Haralds Datei> <unsere>` für `opt.py`,
 `blackoutreserve.py` und `model_lp_highs.py` zeigt nur die
 `LOCAL CHANGE`-Blöcke. Steht dort mehr, hat Harald etwas geändert, das wir

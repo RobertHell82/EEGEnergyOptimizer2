@@ -4,7 +4,7 @@ Bis 2.1.96 lief ``opt()`` als Haralds optlang-Fassung über einen eigenen
 optlang-kompatiblen Adapter auf HiGHS (``highs_adapter.py``), und dieser Test
 verglich ihn Spalte für Spalte mit GLPK. Seit 2.1.97 ist ``opt_highs.py``
 Haralds eigene HiGHS-Fassung (highspy direkt), der Adapter ist weg; seit
-2.1.101 in seiner Drei-Dateien-Struktur (opt.py, blackoutreserve.py,
+2.1.102 in seiner Drei-Dateien-Struktur (opt.py, blackoutreserve.py,
 model_lp_highs.py). Dass der
 Wechsel nichts verändert, ist einmalig über den ganzen Replay-Korpus belegt
 (``chamo/README.md``, „Basis seit 2.1.97“); laufend prüfen das die

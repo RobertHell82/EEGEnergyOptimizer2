@@ -3808,7 +3808,7 @@ def netzladung_kw(slot: dict, ac_efficiency: float) -> float:
     """Was die Batterie in diesem Slot aus dem Netz lädt (kW, AC).
 
     Ladung über die PV hinaus, auf der AC-Seite geteilt durch den
-    Wirkungsgrad wie im Modell (``acdc_efficiency``, seit 2.1.101). Lädt die Batterie nur aus PV, während das
+    Wirkungsgrad wie im Modell (``acdc_efficiency``, seit 2.1.102). Lädt die Batterie nur aus PV, während das
     Haus aus dem Netz lebt, ist das hier 0 — das kann das Modell auch ohne
     Netzladen, und der Wechselrichter braucht dafür keinen Ladebefehl.
     """

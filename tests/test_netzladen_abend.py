@@ -60,7 +60,7 @@ def test_ohne_schwellwert_kauft_der_unwirtschaftliche_mittag_nichts():
 def _mehrbezug(plan, ohne) -> list[float]:
     """Netzbezug je Slot über dem Plan ohne Mindestladung (kW).
 
-    Seit Netzladen den Wandlungsverlust kennt (2.1.101), deckt der Plan die
+    Seit Netzladen den Wandlungsverlust kennt (2.1.102), deckt der Plan die
     Mindestladung lieber, indem das Haus aus dem Netz lebt und die PV in die
     Batterie geht — Ladung über die PV hinaus (``netzladung``) gibt es dann
     kaum noch. Gekauft wird für die Forderung trotzdem; das zählt hier.
@@ -93,7 +93,7 @@ def test_nur_bis_zum_schwellwert_nicht_bis_zum_ladeziel():
 # (acdc 0,95) und die Verluststufe über 0,1 C (4 %) lohnt: 17 / (0,95 · 0,96)
 # = 18,6 ct < 20,1 ct. Bei 19 ct (``MITTAG``) sind es 20,8 ct — dann lädt der
 # Plan richtig am Nachmittag aus der PV und kauft dafür das Haus zu 20,1 ct
-# (seit 2.1.101; vorher war Netzladen verlustfrei und 19 ct gewann immer).
+# (seit 2.1.102; vorher war Netzladen verlustfrei und 19 ct gewann immer).
 # Wirtschaftlich bleibt der Mittag trotzdem nicht: 20,1 · 0,95² − 2 = 16,1 ct.
 MITTAG_LOHNT = 0.17
 
