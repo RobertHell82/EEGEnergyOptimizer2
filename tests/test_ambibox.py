@@ -350,6 +350,8 @@ def _treiber(regs=None):
     t = MagicMock()
     t.async_read_block = AsyncMock(return_value=regs)
     t.async_read_holding = AsyncMock(return_value=None)
+    t.async_read_ess = AsyncMock(return_value=None)
+    t.async_read_ess_holding = AsyncMock(return_value=None)
     t.async_close = AsyncMock()
     t.read_failures = 0 if regs is not None else 1
     t.last_error = None
@@ -501,14 +503,25 @@ def _steuer_treiber(regs=None):
     t.async_write_target_power = AsyncMock(return_value=True)
     t.async_wake_up = AsyncMock(return_value=True)
     t.async_stop_charge = AsyncMock(return_value=True)
+    t.async_write_ess_target_power = AsyncMock(return_value=True)
+    t.async_ess_wake_up = AsyncMock(return_value=True)
     t.writes = 0
     return t
 
 
 async def _bereiter_controller(regs=None, config=None):
-    """Controller mit gelesenem Zustand — Voraussetzung jedes Handtests."""
+    """Controller mit gelesenem Zustand — Voraussetzung jedes Handtests.
+
+    Die Tests hier prüfen die Logik des Handtests (Vorzeichen, Abbruch,
+    Zeitablauf), die für beide Steuerwege gleich ist; sie laufen über den
+    EV-Charger-Weg, dessen Aufrufe sie seit jeher prüfen. Der ESS-Weg hat
+    eigene Tests am Dateiende.
+    """
+    from custom_components.eeg_energy_optimizer.const import CONF_AMBIBOX_STEUERWEG
+
+    config = {CONF_AMBIBOX_STEUERWEG: "evcharger", **(config or {})}
     controller = AmbiboxController(
-        MagicMock(), config or {}, _steuer_treiber(regs if regs is not None else _standardblock())
+        MagicMock(), config, _steuer_treiber(regs if regs is not None else _standardblock())
     )
     await controller.async_lesen()
     return controller
@@ -1064,3 +1077,134 @@ async def test_kaputtes_protokoll_kippt_den_lesetakt_nicht():
     controller.set_beobachter(protokoll=MagicMock(side_effect=RuntimeError("kaputt")))
     await controller.async_lesen()
     assert controller.verfuegbar is True
+
+
+# ---------------------------------------------------------------------------
+# Steuerweg ESS (seit 2.1.101): Holding 4000 statt 3000
+# ---------------------------------------------------------------------------
+
+
+def _ess_block(state=0, leistung_w=0):
+    regs = [0] * mb.ESS_INPUT_LENGTH
+
+    def setzen(offset, fmt, wert):
+        hoch, niedrig = struct.unpack(">HH", struct.pack(">" + fmt, wert))
+        regs[offset], regs[offset + 1] = niedrig, hoch
+
+    setzen(mb.ESS_OFF_STATE, "I", state)
+    setzen(mb.ESS_OFF_POWER_AC, "i", leistung_w)
+    return regs
+
+
+async def _ess_controller(ess=None, config=None):
+    treiber = _steuer_treiber(_standardblock())
+    treiber.async_read_ess = AsyncMock(
+        return_value=_ess_block() if ess is None else ess
+    )
+    controller = AmbiboxController(MagicMock(), config or {}, treiber)
+    await controller.async_lesen()
+    return controller
+
+
+def test_ess_adressen():
+    assert mb.ess_input_base(1) == 6000
+    assert mb.ess_input_base(2) == 6100
+    assert mb.ess_holding_base(1) == 4000
+    assert mb.ess_holding_base(10) == 4900
+
+
+async def test_ess_ist_der_vorgegebene_steuerweg():
+    """Sommer, 12.12.2026: Über den EV-Charger-Block blieb die Box auf
+    „Inactive“, Solar Manager (ESS-Block) zeigt „Externe Steuerung“."""
+    controller = await _ess_controller()
+    ok, _ = await controller.async_manuell_start("laden", 3.0, 15)
+
+    assert ok is True
+    controller._treiber.async_write_ess_target_power.assert_awaited_with(-3000)
+    controller._treiber.async_ess_wake_up.assert_awaited_once()
+    controller._treiber.async_write_target_power.assert_not_awaited()
+    controller._treiber.async_wake_up.assert_not_awaited()
+
+
+async def test_ess_keepalive_und_stopp_bleiben_am_ess_block():
+    controller = await _ess_controller()
+    await controller.async_manuell_start("laden", 3.0, 15)
+    await controller.async_keepalive()
+    await controller.async_manuell_stopp()
+
+    assert controller._treiber.async_write_ess_target_power.await_args_list[-1].args == (0,)
+    controller._treiber.async_write_target_power.assert_not_awaited()
+    # Kein Stop Charge an der Ladestation vorbei an sidOS
+    controller._treiber.async_stop_charge.assert_not_awaited()
+
+
+async def test_umstellen_mitten_im_test_stoppt_am_alten_block():
+    """Der Stopp muss dort 0 W schreiben, wo der Sollwert steht."""
+    from custom_components.eeg_energy_optimizer.const import CONF_AMBIBOX_STEUERWEG
+
+    controller = await _ess_controller()
+    await controller.async_manuell_start("laden", 3.0, 15)
+    controller.update_config({CONF_AMBIBOX_STEUERWEG: "evcharger"})
+    await controller.async_keepalive()
+    await controller.async_manuell_stopp()
+
+    controller._treiber.async_write_target_power.assert_not_awaited()
+    assert controller._treiber.async_write_ess_target_power.await_args_list[-1].args == (0,)
+
+
+async def test_ohne_ess_block_startet_der_ess_weg_nicht():
+    controller = await _bereiter_controller(config={"ambibox_steuerweg": "ess"})
+    ok, meldung = await controller.async_manuell_start("laden", 3.0, 15)
+
+    assert ok is False
+    assert "ESS-Block" in meldung
+    controller._treiber.async_write_ess_target_power.assert_not_awaited()
+
+
+async def test_ess_zustand_in_status_protokoll_und_signatur():
+    eintraege = []
+    controller = await _ess_controller(_ess_block(state=7))
+    controller.set_beobachter(protokoll=lambda z, g: eintraege.append((z, g)))
+    assert controller.status()["ess_state_text"] == "Sofort laden"
+    assert controller.status()["steuerweg"] == "ess"
+
+    controller._treiber.async_read_ess = AsyncMock(return_value=_ess_block(state=0))
+    await controller.async_lesen()
+
+    assert eintraege, "Wechsel des ESS State gehört ins Protokoll"
+    assert "sidOS: steuerbar" in eintraege[-1][1]
+    roh = controller.rohregister()
+    assert roh["ess_eingang"] is None or str(mb.ess_input_base(1) + mb.ESS_OFF_STATE) not in roh["ess_eingang"]
+
+
+async def test_abbruch_meldet_den_steuerweg():
+    stoerung = MagicMock()
+    regs_fehler = _standardblock({mb.OFF_SESSION_STATE: ("I", 9)})
+    controller = await _ess_controller()
+    controller.set_beobachter(stoerung=stoerung)
+    await controller.async_manuell_start("laden", 3.0, 15)
+    controller._manuell_box_ok = True
+    controller._treiber.async_read_block = AsyncMock(return_value=regs_fehler)
+    await controller.async_lesen()
+    await controller.async_keepalive()
+
+    kontext = stoerung.call_args.kwargs["context"]
+    assert kontext["steuerweg"] == "ess"
+    assert kontext["ess_state"] == 0
+
+
+async def test_treiber_schreibt_ess_an_4000():
+    treiber = mb.AmbiboxModbus("1.2.3.4")
+    client = MagicMock()
+    client.connected = True
+    ergebnis = MagicMock()
+    ergebnis.isError.return_value = False
+    client.write_registers = AsyncMock(return_value=ergebnis)
+    treiber._client = client
+
+    assert await treiber.async_write_ess_target_power(-3000)
+    kw = client.write_registers.await_args.kwargs
+    assert kw["address"] == 4000
+    assert kw["values"] == [0xF448, 0xFFFF]  # −3000, niedriges Wort zuerst
+    assert await treiber.async_ess_wake_up()
+    assert client.write_registers.await_args.kwargs["address"] == 4002

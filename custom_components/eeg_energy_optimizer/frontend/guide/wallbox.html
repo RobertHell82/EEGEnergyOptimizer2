@@ -49,6 +49,10 @@
 <td><strong>Vorzeichen des Leistungssollwerts</strong></td>
 <td>„Negativ = laden (Vorgabe)" oder „Positiv = laden". Gilt nur für den manuellen Test</td>
 </tr>
+<tr>
+<td><strong>Steuerweg</strong></td>
+<td>„Über sidOS als Speicher (Vorgabe)" oder „Ladestation direkt". Gilt nur für den manuellen Test, siehe unten</td>
+</tr>
 </tbody>
 </table>
 <p><strong>Verbindung testen</strong> liest die Wallbox einmal mit den eingetragenen, noch nicht gespeicherten Werten und schreibt nichts. Klappt es, siehst du: ob ein Fahrzeug angesteckt ist, Ladestand und Kapazität, Ladeprotokoll und die „Steuerbarkeit laut Wallbox". Vergleiche das mit der Anzeige der Ambibox. Schlägt der Test fehl, prüfe zuerst, ob Modbus TCP in der Ambibox freigeschaltet ist.</p>
@@ -118,11 +122,13 @@
 <li><strong>Welches Vorzeichen heißt Laden?</strong> Steht nirgends. Die Vorgabe „Negativ = laden" folgt der einzigen bekannten anderen Umsetzung. Bei falscher Richtung bricht der Test nach einer Minute selbst ab. Passiert gar nichts oder kommt diese Meldung, stell das Vorzeichen in den Einstellungen um und teste noch einmal.</li>
 <li><strong>Was macht die Ambibox selbst?</strong> Sie regelt mit ihrem eigenen Energiemanagement (sidOS). Was passiert, wenn der Optimizer gleichzeitig einen Sollwert schreibt, ist nicht beschrieben.</li>
 </ol>
+<p><strong>Steuerweg:</strong> sidOS führt die Ambibox zweimal, als Ladestation und als Speicher. Seit 2.1.101 schreibt der Test den Sollwert an den <strong>Speicher</strong>. So machen es auch andere Energiemanager, etwa Solar Manager. Die Ambibox zeigt dann unter „Modus“ <strong>„Externe Steuerung“</strong>, und ihre eigenen Knöpfe („Sofort Laden“ usw.) sind gesperrt, solange der Optimizer führt. Bis 2.1.100 ging der Sollwert direkt an die Ladestation. Das Auto lud zwar, aber sidOS stand auf „Inactive“ und regelte daneben mit seiner eigenen Logik weiter. Diesen alten Weg gibt es noch als Einstellung „Ladestation direkt“, falls der neue an einer Box nicht funktioniert. Was sidOS gerade tut, steht im Aktivitätsprotokoll als „sidOS: …“.</p>
 <p>Achte beim Test darauf:</p>
 <ul>
 <li>Lädt oder entlädt das Auto in die gewählte Richtung, mit ungefähr der gewählten Leistung?</li>
 <li>Fällt die Leistung zwischen zwei Nachschreib-Zeitpunkten weg oder springt sie?</li>
 <li>Ändert die Ambibox die Leistung von sich aus?</li>
 <li>Hört das Auto nach <strong>Stoppen</strong> oder nach Ablauf der Zeit wirklich auf?</li>
+<li>Was zeigt die Ambibox unter „Modus“ während und nach dem Test?</li>
 </ul>
 <p>Was die Wallbox wann gemeldet hat, steht im <strong>Aktivitätsprotokoll</strong> am Ende des Dashboards (Filter „Wallbox“). Dort steht jeder Statuswechsel mit Uhrzeit, Leistung, Ladestand des Autos und Steuerbarkeit, außerdem Start und Ende jedes Tests mit dem Grund.</p>

@@ -951,7 +951,16 @@ the *Auto* sensors rather than calling a WebSocket command: the controller
 writes them on every poll and the panel is subscribed, so the display is live
 without any polling of its own.
 
-**Manual test (`ambibox_manual`)** is the only write path. Someone standing at
+**Manual test (`ambibox_manual`)** is the only write path. Since 2.1.101 it
+writes to sidOS's **ESS block** (holding 4000 + 100·n: Target Power, Wake Up;
+input 6000 + 100·n with the `ESS State`), not to the EV-charger block (holding
+3000), configurable via `ambibox_steuerweg` (`ess` default / `evcharger`).
+Why: Sommer, 12.12.2026 — via 3000 the car charged, but sidOS showed mode
+„Inactive“ and kept its own logic running; Solar Manager writes the ESS block
+and the box shows „Externe Steuerung“ with its own buttons locked. The way of
+a running test is frozen at start (`_manuell_weg`), so a settings change
+mid-test stops on the block that holds the setpoint; the ESS stop writes 0 W
+only, no EV `Stop Charge`. The vendor PDF (v1.3.0) is not in the repo. Someone standing at
 the car starts charging or discharging at a chosen power for a chosen time;
 the schedule never touches the wallbox. Three safeguards hang on that path,
 because the device's behaviour is unknown: the setpoint is rewritten every

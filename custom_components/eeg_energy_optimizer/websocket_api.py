@@ -18,6 +18,7 @@ from homeassistant.helpers import entity_registry as er
 from .const import (
     AMBIBOX_MANUAL_MAX_MINUTES,
     CONF_AMBIBOX_CHARGE_SIGN,
+    CONF_AMBIBOX_STEUERWEG,
     CONF_AMBIBOX_CONNECTOR,
     CONF_AMBIBOX_HOST,
     CONF_AMBIBOX_PORT,
@@ -806,6 +807,13 @@ async def ws_save_config(
             )
             return
         new_data[CONF_AMBIBOX_CHARGE_SIGN] = vorzeichen
+        steuerweg = str(new_data.get(CONF_AMBIBOX_STEUERWEG) or "ess").strip().lower()
+        if steuerweg not in ("ess", "evcharger"):
+            connection.send_error(
+                msg["id"], "invalid_config", "Ungültiger Steuerweg der Ambibox"
+            )
+            return
+        new_data[CONF_AMBIBOX_STEUERWEG] = steuerweg
 
     # Eigene PV-Prognose: die Flächenliste wird geprüft und normiert, denn
     # der Provider rechnet später ohne weitere Prüfung damit. Ein Azimut in

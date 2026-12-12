@@ -1589,6 +1589,9 @@ class AutoStatusSensor(_AutoSensor):
             "bidirektional_faehig": st.get("bidirektional_faehig"),
             "steuerbar": st.get("steuerbar"),
             "steuermodus": st.get("control_mode_text"),
+            # sidOS-Speicherebene: wer die Box gerade führt (ESS State).
+            "sidos_modus": st.get("ess_state_text"),
+            "steuerweg": st.get("steuerweg"),
             "kapazitaet_kwh": st.get("kapazitaet_kwh"),
             "energie_kwh": st.get("energie_kwh"),
             "batteriegesundheit_pct": st.get("soh_pct"),

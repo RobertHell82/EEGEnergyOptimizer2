@@ -3,10 +3,22 @@
 Grundlage ist das Herstellerdokument „User Interface (Modbus TCP) – v1 –
 sidOS – ambibox", Public release version 1.3.0. sidOS ist nicht nur die
 Wallbox-Firmware, sondern ein Energiemanagement mit fünf Geräteklassen zu je
-zehn Instanzen. Uns interessiert die Klasse EV Charger:
+zehn Instanzen. Die Ambibox steht darin zweimal — als EV Charger und als
+Energy Storage System (ESS, das Auto als Speicher):
 
-    Input Register (FC 4):   4000 + (Anschluss − 1) × 200
-    Holding Register (FC 16): 3000 + (Anschluss − 1) × 100
+    EV Charger  Input (FC 4):    4000 + (Anschluss − 1) × 200
+                Holding (FC 16): 3000 + (Anschluss − 1) × 100
+    ESS         Input (FC 4):    6000 + (Anschluss − 1) × 100
+                Holding (FC 16): 4000 + (Anschluss − 1) × 100
+
+Gesteuert wird über den ESS-Block (seit 2.1.101): Wer dort schreibt, ist für
+sidOS ein externer Regler — die Oberfläche der Box zeigt „Externe
+Steuerung“ und sperrt ihre eigenen Knöpfe, so wie bei Solar Manager. Der
+Sollwert am EV-Charger-Block wirkte zwar (Sommer, 12.12.2026: 10 kW gesetzt,
+9,9 kW gemessen), aber an der ESS-Ebene vorbei: Die blieb auf „Inactive“ und
+regelte mit ihrer eigenen Logik weiter. Dass ESS-Instanz n zu Ladepunkt n
+gehört, sagt das Dokument nicht ausdrücklich; bei einer Box mit einem
+Ladepunkt ist es ohnehin die erste.
 
 Jeder Wert belegt zwei Register (32 bit), und zwar mit dem **niedrigen
 Wort zuerst** — entgegen dem, was man nach dem Dokument erwartet. Gemessen
@@ -98,6 +110,32 @@ OFF_STOP_CHARGE = 6    # uint32, nur Wert 1
 # Die vier Holding-Werte oben, für das Zurücklesen in der Diagnose.
 HOLDING_LENGTH = 8
 
+# --------------------------------------------------------------------------
+# ESS-Block (Energy Storage System) — dieselbe Box als Speicher gesehen.
+# --------------------------------------------------------------------------
+ESS_INPUT_BASE = 6000
+ESS_INPUT_STRIDE = 100
+ESS_HOLDING_BASE = 4000
+ESS_HOLDING_STRIDE = 100
+# Input, Offset zur ESS-Basis
+ESS_OFF_POWER_AC = 0             # int32  W
+ESS_OFF_MIN_CHARGE_POWER = 2     # uint32 W
+ESS_OFF_MAX_CHARGE_POWER = 4     # uint32 W
+ESS_OFF_MIN_DISCHARGE_POWER = 6  # uint32 W
+ESS_OFF_MAX_DISCHARGE_POWER = 8  # uint32 W
+ESS_OFF_SOC = 10                 # float  %
+ESS_OFF_STATE = 12               # uint32 enum (ESS State)
+ESS_OFF_SLEEP = 14               # uint32 0 wach / 1 schläft
+ESS_INPUT_LENGTH = 16
+# Holding, Offset zur ESS-Basis
+ESS_OFF_TARGET_POWER = 0         # int32  W
+ESS_OFF_WAKE_UP = 2              # uint32, nur Wert 1
+ESS_OFF_IMMEDIATE_CHARGE = 4     # bool
+ESS_OFF_IMMEDIATE_DISCHARGE = 6  # bool
+ESS_OFF_LIMIT_CHARGE = 8         # uint32 W
+ESS_OFF_LIMIT_DISCHARGE = 10     # uint32 W
+ESS_HOLDING_LENGTH = 12
+
 
 def _slave_kw(client: Any, unit_id: int) -> dict:
     """Passenden Parameternamen für die aktive pymodbus-Version wählen.
@@ -125,6 +163,16 @@ def input_base(connector: int) -> int:
 def holding_base(connector: int) -> int:
     """Basisadresse des Holding-Blocks für einen Anschluss (1-basiert)."""
     return HOLDING_BASE + (connector - 1) * HOLDING_STRIDE
+
+
+def ess_input_base(connector: int) -> int:
+    """Basisadresse des ESS-Input-Blocks (Instanz = Ladepunkt)."""
+    return ESS_INPUT_BASE + (connector - 1) * ESS_INPUT_STRIDE
+
+
+def ess_holding_base(connector: int) -> int:
+    """Basisadresse des ESS-Holding-Blocks (Instanz = Ladepunkt)."""
+    return ESS_HOLDING_BASE + (connector - 1) * ESS_HOLDING_STRIDE
 
 
 # --------------------------------------------------------------------------
@@ -230,6 +278,14 @@ class AmbiboxModbus:
         return holding_base(self._connector)
 
     @property
+    def ess_input_base(self) -> int:
+        return ess_input_base(self._connector)
+
+    @property
+    def ess_holding_base(self) -> int:
+        return ess_holding_base(self._connector)
+
+    @property
     def connected(self) -> bool:
         return bool(self._client is not None and getattr(self._client, "connected", False))
 
@@ -315,22 +371,46 @@ class AmbiboxModbus:
         zweiter Regler überschreibt. Ein Fehlschlag zählt nicht als
         Lesefehler: Nicht jede Firmware muss Holding-Register lesbar machen.
         """
+        return await self._async_nebenlesen(
+            "read_holding_registers", self.holding_base, HOLDING_LENGTH
+        )
+
+    async def async_read_ess(self) -> list[int] | None:
+        """Den ESS-Input-Block lesen (Zustand der sidOS-Speicherebene).
+
+        Kein Lesefehler im Sinne der Verfügbarkeit: Der EV-Charger-Block
+        bleibt die Quelle der Anzeige; fehlt der ESS-Block, kann nur der
+        Handtest über ihn nicht starten.
+        """
+        return await self._async_nebenlesen(
+            "read_input_registers", self.ess_input_base, ESS_INPUT_LENGTH
+        )
+
+    async def async_read_ess_holding(self) -> list[int] | None:
+        """Die ESS-Holding-Register zurücklesen — nur für die Diagnose."""
+        return await self._async_nebenlesen(
+            "read_holding_registers", self.ess_holding_base, ESS_HOLDING_LENGTH
+        )
+
+    async def _async_nebenlesen(
+        self, methode: str, adresse: int, anzahl: int
+    ) -> list[int] | None:
         async with self._lock:
             if not await self.async_connect():
                 return None
             try:
-                result = await self._client.read_holding_registers(
-                    address=self.holding_base,
-                    count=HOLDING_LENGTH,
+                result = await getattr(self._client, methode)(
+                    address=adresse,
+                    count=anzahl,
                     **_slave_kw(self._client, self._unit_id),
                 )
             except Exception:  # noqa: BLE001
-                _LOGGER.debug("Ambibox: Holding-Register nicht lesbar", exc_info=True)
+                _LOGGER.debug("Ambibox: Register ab %d nicht lesbar", adresse, exc_info=True)
                 return None
             if result is None or result.isError():
                 return None
             regs = list(getattr(result, "registers", []) or [])
-            return regs if len(regs) >= HOLDING_LENGTH else None
+            return regs if len(regs) >= anzahl else None
 
     def _record_error(self, wo: str, exc: Exception | str) -> None:
         self.read_failures += 1
@@ -355,14 +435,17 @@ class AmbiboxModbus:
     # falschen Reihenfolge käme ein Sollwert von 3000 W als 0x0BB8_0000 an,
     # rund 196 MW.
 
-    async def _async_write32(self, offset: int, roh: bytes) -> bool:
-        """Einen 32-Bit-Wert in den Holding-Block schreiben."""
+    async def _async_write32(
+        self, offset: int, roh: bytes, basis: int | None = None
+    ) -> bool:
+        """Einen 32-Bit-Wert in einen Holding-Block schreiben (Vorgabe: EV
+        Charger)."""
         async with self._lock:
             if not await self.async_connect():
                 return False
             hoch, niedrig = struct.unpack(">HH", roh)
             werte = [niedrig, hoch]
-            adresse = self.holding_base + offset
+            adresse = (self.holding_base if basis is None else basis) + offset
             try:
                 result = await self._client.write_registers(
                     address=adresse,
@@ -400,3 +483,19 @@ class AmbiboxModbus:
     async def async_stop_charge(self) -> bool:
         """Den Ladevorgang beenden (nur der Wert 1 ist zulässig)."""
         return await self._async_write32(OFF_STOP_CHARGE, struct.pack(">I", 1))
+
+    # -- ESS-Steuerweg ------------------------------------------------------
+
+    async def async_write_ess_target_power(self, watts: int) -> bool:
+        """Leistungssollwert am ESS-Block (int32, Watt; Vorzeichen wie oben
+        vom Aufrufer)."""
+        return await self._async_write32(
+            ESS_OFF_TARGET_POWER, struct.pack(">i", int(watts)),
+            basis=self.ess_holding_base,
+        )
+
+    async def async_ess_wake_up(self) -> bool:
+        """Die ESS-Ebene aufwecken (nur der Wert 1 ist zulässig)."""
+        return await self._async_write32(
+            ESS_OFF_WAKE_UP, struct.pack(">I", 1), basis=self.ess_holding_base
+        )

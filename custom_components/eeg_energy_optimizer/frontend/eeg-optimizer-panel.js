@@ -460,6 +460,8 @@ const WIZARD_DEFAULTS = {
   // Welches Vorzeichen die Wallbox als Laden versteht — nicht
   // dokumentiert, deshalb einstellbar (siehe const.py).
   ambibox_charge_sign: "negative",
+  // Über welchen Block der Handtest schreibt (const.py, ambibox/modbus.py).
+  ambibox_steuerweg: "ess",
   expert_mode: false,
 };
 
@@ -8694,6 +8696,14 @@ class EegOptimizerPanel extends HTMLElement {
           <option value="positive" ${d.ambibox_charge_sign === "positive" ? "selected" : ""}>Positiv = laden</option>
         </select>
         <div class="help-text">Welche Richtung die Wallbox als Laden versteht, steht in keiner Unterlage. Die Vorgabe folgt der einzigen bekannten fremden Umsetzung. Lädt das Auto beim Handbetrieb in die falsche Richtung oder gar nicht, hier umstellen.</div>
+      </div>
+      <div class="field-group">
+        <label>Steuerweg</label>
+        <select data-field="${prefix}ambibox_steuerweg">
+          <option value="ess" ${(d.ambibox_steuerweg || "ess") === "ess" ? "selected" : ""}>Über sidOS als Speicher (Vorgabe)</option>
+          <option value="evcharger" ${d.ambibox_steuerweg === "evcharger" ? "selected" : ""}>Ladestation direkt (bis 2.1.100)</option>
+        </select>
+        <div class="help-text">Über sidOS zeigt die Ambibox „Externe Steuerung“ wie bei anderen Energiemanagern, und ihre eigene Regelung hält still. „Ladestation direkt“ stellt nur die Ladeleistung und lässt sidOS daneben weiterregeln — nur wählen, wenn der erste Weg an dieser Box nicht funktioniert.</div>
       </div>
       <button class="btn-secondary btn-tap" data-action="test-ambibox" data-prefix="${prefix}" ${this._ambiboxProbing ? "disabled" : ""} style="margin-top:4px">
         <ha-icon icon="mdi:lan-connect" style="--mdc-icon-size:16px;vertical-align:middle"></ha-icon>

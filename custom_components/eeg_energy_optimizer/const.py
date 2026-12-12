@@ -758,6 +758,15 @@ AMBIBOX_SIGN_NEGATIVE = "negative"   # negativer Sollwert = laden
 AMBIBOX_SIGN_POSITIVE = "positive"   # positiver Sollwert = laden
 DEFAULT_AMBIBOX_CHARGE_SIGN = AMBIBOX_SIGN_NEGATIVE
 
+# Über welchen Block der Handtest schreibt (ambibox/modbus.py). „ess“ ist der
+# Weg, den sidOS für externe Regler vorsieht — die Box zeigt dann „Externe
+# Steuerung“ wie bei Solar Manager. „evcharger“ ist der Weg bis 2.1.100
+# (direkt an der Ladestation, an sidOS' Speicherebene vorbei), als Rückfall.
+CONF_AMBIBOX_STEUERWEG = "ambibox_steuerweg"
+AMBIBOX_STEUERWEG_ESS = "ess"
+AMBIBOX_STEUERWEG_EVCHARGER = "evcharger"
+DEFAULT_AMBIBOX_STEUERWEG = AMBIBOX_STEUERWEG_ESS
+
 # Der Sollwert wird zyklisch nachgeschrieben, solange der manuelle Test läuft.
 # Gemessen in Ansfelden (05.11.2026): Ein einmal geschriebener Wert startet
 # keine Sitzung, nach ~60 s meldet die Box „Fehler“ (Watchdog). Mit 30 s
