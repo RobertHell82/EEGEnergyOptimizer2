@@ -12,6 +12,10 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Entfernt
+
+- **Wallbox: Einstellung „Steuerweg“.** Der Handtest steuert die Ambibox nur noch über sidOS als Speicher. Den Weg direkt an die Ladestation (bis 2.1.100 der einzige, danach als Einstellung „Ladestation direkt“) gibt es nicht mehr. Meldet eine Box keinen Speicher-Block, startet der Test nicht.
+
 ### Behoben
 
 - **Wallbox: Der Stopp des Handtests wird überwacht.** Beim Test am 12.12.2026 lud die Ambibox nach dem Stopp noch etwa eine Minute mit 9,8 kW weiter, bis sidOS die Führung abgab. Jetzt schreibt der Optimizer nach dem Stopp bis zu drei Minuten weiter 0 W, bis sidOS wieder „steuerbar“ meldet. Fließt 20 Sekunden nach dem Stopp noch mehr als 0,5 kW, beendet er den Ladevorgang hart an der Ladestation, trägt das ins Aktivitätsprotokoll ein und meldet es an die Telemetrie.

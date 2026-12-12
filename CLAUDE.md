@@ -955,12 +955,12 @@ without any polling of its own.
 **Manual test (`ambibox_manual`)** is the only write path. Since 2.1.101 it
 writes to sidOS's **ESS block** (holding 4000 + 100·n: Target Power, Wake Up;
 input 6000 + 100·n with the `ESS State`), not to the EV-charger block (holding
-3000), configurable via `ambibox_steuerweg` (`ess` default / `evcharger`).
+3000). The setting `ambibox_steuerweg` (`ess` / `evcharger`) existed in
+2.1.101–2.1.102 and is gone (operator decision 12.12.2026); `save_config`
+drops a stored key, and without an ESS block the start is refused.
 Why: Sommer, 12.12.2026 — via 3000 the car charged, but sidOS showed mode
 „Inactive“ and kept its own logic running; Solar Manager writes the ESS block
-and the box shows „Externe Steuerung“ with its own buttons locked. The way of
-a running test is frozen at start (`_manuell_weg`), so a settings change
-mid-test stops on the block that holds the setpoint; the ESS stop writes 0 W
+and the box shows „Externe Steuerung“ with its own buttons locked. The stop writes 0 W
 and starts a **Nachlauf** (`_nachlauf_schritt`, keepalive tick): 0 W rewritten
 until sidOS reports `ESS State` 0 with no power flowing, at most
 `AMBIBOX_NACHLAUF_S` (180 s); still ≥ 0.5 kW after 20 s on two ticks →

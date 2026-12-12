@@ -32,10 +32,7 @@ from ..const import (
     AMBIBOX_MANUAL_MAX_MINUTES,
     AMBIBOX_SIGN_NEGATIVE,
     AMBIBOX_SIGN_POSITIVE,
-    AMBIBOX_STEUERWEG_ESS,
-    AMBIBOX_STEUERWEG_EVCHARGER,
     CONF_AMBIBOX_CHARGE_SIGN,
-    CONF_AMBIBOX_STEUERWEG,
     CONF_AMBIBOX_CONNECTOR,
     CONF_AMBIBOX_HOST,
     CONF_AMBIBOX_PORT,
@@ -44,7 +41,6 @@ from ..const import (
     DEFAULT_AMBIBOX_CHARGE_SIGN,
     DEFAULT_AMBIBOX_CONNECTOR,
     DEFAULT_AMBIBOX_PORT,
-    DEFAULT_AMBIBOX_STEUERWEG,
     DEFAULT_AMBIBOX_UNIT_ID,
     WALLBOX_TYPE_AMBIBOX,
 )
@@ -249,12 +245,6 @@ def ambibox_charge_sign(config: dict) -> str:
     return wert if wert in (AMBIBOX_SIGN_NEGATIVE, AMBIBOX_SIGN_POSITIVE) else DEFAULT_AMBIBOX_CHARGE_SIGN
 
 
-def ambibox_steuerweg(config: dict) -> str:
-    """Über welchen Holding-Block der Handtest schreibt (ESS oder EV Charger)."""
-    wert = str(config.get(CONF_AMBIBOX_STEUERWEG) or DEFAULT_AMBIBOX_STEUERWEG).strip().lower()
-    return wert if wert in (AMBIBOX_STEUERWEG_ESS, AMBIBOX_STEUERWEG_EVCHARGER) else DEFAULT_AMBIBOX_STEUERWEG
-
-
 @dataclass
 class AutoZustand:
     """Was die Ambibox über das angesteckte Fahrzeug weiß.
@@ -339,10 +329,6 @@ class AmbiboxController:
         self._manuell_seit: float | None = None
         self._manuell_fehler: str | None = None
         self._letzter_sollwert_w: int | None = None
-        # Der Steuerweg des laufenden Tests, beim Start festgehalten: Wird die
-        # Einstellung mitten im Test umgestellt, muss der Stopp dort 0 W
-        # schreiben, wo der Sollwert steht — nicht am anderen Block.
-        self._manuell_weg: str | None = None
         # Hat die Box seit dem Start schon einmal ohne Fehler gemeldet? Erst
         # dann ist ein Fehler eindeutig einer, der WÄHREND des Tests kam —
         # davor kann es der Zustand von vorher sein (siehe ``_box_gibt_auf``).
@@ -396,10 +382,6 @@ class AmbiboxController:
     @property
     def connector(self) -> int:
         return ambibox_connector(self._config)
-
-    @property
-    def steuerweg(self) -> str:
-        return ambibox_steuerweg(self._config)
 
     @property
     def verfuegbar(self) -> bool:
@@ -515,7 +497,6 @@ class AmbiboxController:
             f"richtung={z.richtung} soc={z.soc_pct} protokoll={z.charge_protocol} "
             f"fehler={z.fehler or None} replug={z.replug_required} "
             f"ess_state={z.ess_state} ess_leistung_w={z.ess_leistung_w} "
-            f"steuerweg={self._manuell_weg or self.steuerweg} "
             f"sollwert_w={self._letzter_sollwert_w if self.manuell_aktiv else None}"
         )
 
@@ -663,23 +644,18 @@ class AmbiboxController:
             return None
         return max(0, int(self._manuell_bis - time.time()))
 
-    # Schreiben über den gewählten Block. Der ESS-Weg macht die Box zum
-    # extern geführten Speicher („Externe Steuerung“ in ihrer Oberfläche);
-    # der EV-Charger-Weg stellt die Ladestation direkt und lässt sidOS'
-    # Speicherlogik daneben weiterlaufen.
+    # Geschrieben wird nur am ESS-Block: Er macht die Box zum extern
+    # geführten Speicher („Externe Steuerung“ in ihrer Oberfläche). Der Weg
+    # direkt an die Ladestation (Holding 3000, bis 2.1.102 als Einstellung
+    # „Ladestation direkt“) ließ sidOS daneben weiterregeln und ist entfernt;
+    # von ihm bleibt nur der Notstopp im Nachlauf (``_nachlauf_schritt``).
 
-    async def _sollwert_schreiben(self, watt: int, weg: str | None = None) -> bool:
-        weg = weg or self._manuell_weg or self.steuerweg
-        if weg == AMBIBOX_STEUERWEG_ESS:
-            return await self._treiber.async_write_ess_target_power(watt)
-        return await self._treiber.async_write_target_power(watt)
+    async def _sollwert_schreiben(self, watt: int) -> bool:
+        return await self._treiber.async_write_ess_target_power(watt)
 
-    async def _wecken(self, weg: str) -> None:
-        methode = (
-            "async_ess_wake_up" if weg == AMBIBOX_STEUERWEG_ESS else "async_wake_up"
-        )
+    async def _wecken(self) -> None:
         try:
-            await getattr(self._treiber, methode)()
+            await self._treiber.async_ess_wake_up()
         except Exception:  # noqa: BLE001
             _LOGGER.debug("Ambibox: Weckruf fehlgeschlagen", exc_info=True)
 
@@ -742,11 +718,10 @@ class AmbiboxController:
                 "und meldet keine."
             )
 
-        weg = self.steuerweg
-        if weg == AMBIBOX_STEUERWEG_ESS and self._roh_ess is None:
+        if self._roh_ess is None:
             return False, (
-                "Die Wallbox liefert keinen ESS-Block (Speicherebene von sidOS). "
-                "In den Einstellungen den Steuerweg „Ladestation direkt“ wählen."
+                "Die Wallbox liefert keinen ESS-Block (Speicherebene von sidOS) — "
+                "ohne ihn lässt sie sich nicht steuern."
             )
 
         minuten = max(1, min(int(minuten or 1), AMBIBOX_MANUAL_MAX_MINUTES))
@@ -755,9 +730,9 @@ class AmbiboxController:
         # Aufwecken vor dem ersten Sollwert: Schläft die Box, ginge der Wert
         # sonst ins Leere. Ein Fehlschlag ist kein Abbruchgrund — nicht jedes
         # Gerät braucht den Weckruf.
-        await self._wecken(weg)
+        await self._wecken()
 
-        if not await self._sollwert_schreiben(watt, weg):
+        if not await self._sollwert_schreiben(watt):
             self._manuell_fehler = self._treiber.last_error or "Schreiben fehlgeschlagen"
             self._melden()
             return False, f"Sollwert nicht angekommen: {self._manuell_fehler}"
@@ -765,7 +740,6 @@ class AmbiboxController:
         # Ein neuer Test löst den Nachlauf des vorigen ab: Ab jetzt gilt sein
         # Sollwert, nicht mehr die 0 W.
         self._nachlauf_seit = self._nachlauf_bis = None
-        self._manuell_weg = weg
         self._manuell_richtung = richtung
         self._manuell_kw = abs(float(kw))
         self._manuell_bis = time.time() + minuten * 60
@@ -774,13 +748,13 @@ class AmbiboxController:
         self._manuell_box_ok = False
         self._letzter_sollwert_w = watt
         _LOGGER.info(
-            "Ambibox: manueller Test %s mit %.2f kW (Sollwert %d W über %s) für %d min | vorher %s",
-            richtung, self._manuell_kw, watt, _WEG_TEXT[weg], minuten, self._log_codes(),
+            "Ambibox: manueller Test %s mit %.2f kW (Sollwert %d W) für %d min | vorher %s",
+            richtung, self._manuell_kw, watt, minuten, self._log_codes(),
         )
         self._eintragen(
             f"Wallbox: Handtest {richtung.capitalize()} gestartet",
             f"{_de(self._manuell_kw, 1)} kW für {minuten} min, Sollwert {watt} W"
-            f" über {_WEG_TEXT[weg]} · Box vorher: {self._zustand.session_text}",
+            f" · Box vorher: {self._zustand.session_text}",
         )
         self._melden()
         return True, f"{richtung.capitalize()} mit {self._manuell_kw:.1f} kW für {minuten} min gestartet."
@@ -788,37 +762,24 @@ class AmbiboxController:
     async def async_manuell_stopp(self, grund: str = "Von Hand beendet") -> bool:
         """Den manuellen Test beenden und die Wallbox freigeben."""
         war_aktiv = self.manuell_aktiv
-        weg = self._manuell_weg or self.steuerweg
         self._manuell_richtung = None
         self._manuell_kw = 0.0
         self._manuell_bis = None
         self._manuell_seit = None
-        self._manuell_weg = None
         if self._treiber is None:
             return False
-        if weg == AMBIBOX_STEUERWEG_ESS:
-            # 0 W am ESS-Block. Kein Stop Charge an der Ladestation: Das wäre
-            # wieder der Griff an sidOS vorbei, den der ESS-Weg vermeiden
-            # soll. Wann die Box die externe Führung wieder abgibt, sagt das
-            # Dokument nicht — darum der Nachlauf: 0 W weiter nachschreiben,
-            # bis sidOS wieder „steuerbar“ meldet, und hart stoppen, falls
-            # die Box trotzdem weiterlädt (``_nachlauf_schritt``).
-            ok = await self._treiber.async_write_ess_target_power(0)
-            if war_aktiv:
-                jetzt = time.time()
-                self._nachlauf_seit = jetzt
-                self._nachlauf_bis = jetzt + AMBIBOX_NACHLAUF_S
-                self._nachlauf_treffer = 0
-                self._nachlauf_hart = False
-        else:
-            # Erst 0 W, dann Stop Charge: Welcher der beiden Wege die Box
-            # tatsächlich freigibt, ist nicht dokumentiert — beide zu gehen
-            # ist billiger als ein Fahrzeug, das weiterlädt.
-            ok = await self._treiber.async_write_target_power(0)
-            try:
-                await self._treiber.async_stop_charge()
-            except Exception:  # noqa: BLE001
-                _LOGGER.debug("Ambibox: Stop Charge fehlgeschlagen", exc_info=True)
+        # 0 W am ESS-Block. Kein Stop Charge an der Ladestation: Das wäre der
+        # Griff an sidOS vorbei. Wann die Box die externe Führung wieder
+        # abgibt, sagt das Dokument nicht — darum der Nachlauf: 0 W weiter
+        # nachschreiben, bis sidOS wieder „steuerbar“ meldet, und hart
+        # stoppen, falls die Box trotzdem weiterlädt (``_nachlauf_schritt``).
+        ok = await self._treiber.async_write_ess_target_power(0)
+        if war_aktiv:
+            jetzt = time.time()
+            self._nachlauf_seit = jetzt
+            self._nachlauf_bis = jetzt + AMBIBOX_NACHLAUF_S
+            self._nachlauf_treffer = 0
+            self._nachlauf_hart = False
         self._letzter_sollwert_w = 0
         if war_aktiv:
             _LOGGER.info("Ambibox: manueller Test beendet (%s) | %s", grund, self._log_codes())
@@ -932,7 +893,6 @@ class AmbiboxController:
                         "kw": z.leistung_kw,
                         "session_state": z.session_state,
                         "ess_state": z.ess_state,
-                        "steuerweg": AMBIBOX_STEUERWEG_ESS,
                     },
                 )
             except Exception:  # noqa: BLE001 — Telemetrie darf nichts kippen
@@ -986,7 +946,6 @@ class AmbiboxController:
             else int(time.time() - self._manuell_seit)
         )
         richtung, kw = self._manuell_richtung, self._manuell_kw
-        weg = self._manuell_weg or self.steuerweg
         _LOGGER.warning(
             "Ambibox: Handtest abgebrochen — %s | nach %s s | %s | Rohregister: %s",
             text, laufzeit_s, self._log_codes(), self.rohregister(),
@@ -1009,7 +968,6 @@ class AmbiboxController:
                         "battery_state": z.battery_state,
                         "protokoll": z.charge_protocol,
                         "fehler": list(z.fehler),
-                        "steuerweg": weg,
                         "ess_state": z.ess_state,
                     },
                 )
@@ -1158,7 +1116,6 @@ class AmbiboxController:
             "ess_state": z.ess_state,
             "ess_state_text": z.ess_state_text,
             "ess_leistung_kw": _w_to_kw(z.ess_leistung_w),
-            "steuerweg": self._manuell_weg or self.steuerweg,
             # Manueller Test
             "manuell_aktiv": self.manuell_aktiv,
             "manuell_richtung": self._manuell_richtung,
@@ -1169,12 +1126,6 @@ class AmbiboxController:
             "vorzeichen": ambibox_charge_sign(self._config),
             "schreibvorgaenge": None if self._treiber is None else getattr(self._treiber, "writes", 0),
         }
-
-
-_WEG_TEXT = {
-    AMBIBOX_STEUERWEG_ESS: "ESS-Block (sidOS)",
-    AMBIBOX_STEUERWEG_EVCHARGER: "Ladestation direkt",
-}
 
 
 def _rueckspeisen_moeglich(protokoll: int | None, max_discharge_kw: float | None) -> bool:

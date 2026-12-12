@@ -513,17 +513,13 @@ def _steuer_treiber(regs=None):
 async def _bereiter_controller(regs=None, config=None):
     """Controller mit gelesenem Zustand — Voraussetzung jedes Handtests.
 
-    Die Tests hier prüfen die Logik des Handtests (Vorzeichen, Abbruch,
-    Zeitablauf), die für beide Steuerwege gleich ist; sie laufen über den
-    EV-Charger-Weg, dessen Aufrufe sie seit jeher prüfen. Der ESS-Weg hat
-    eigene Tests am Dateiende.
+    Geschrieben wird nur noch am ESS-Block (seit 2.1.103 gibt es den Weg
+    direkt an die Ladestation nicht mehr); der gelesene ESS-Block ist
+    Voraussetzung für den Start.
     """
-    from custom_components.eeg_energy_optimizer.const import CONF_AMBIBOX_STEUERWEG
-
-    config = {CONF_AMBIBOX_STEUERWEG: "evcharger", **(config or {})}
-    controller = AmbiboxController(
-        MagicMock(), config, _steuer_treiber(regs if regs is not None else _standardblock())
-    )
+    treiber = _steuer_treiber(regs if regs is not None else _standardblock())
+    treiber.async_read_ess = AsyncMock(return_value=_ess_block())
+    controller = AmbiboxController(MagicMock(), dict(config or {}), treiber)
     await controller.async_lesen()
     return controller
 
@@ -549,7 +545,7 @@ async def test_start_schreibt_sollwert_und_merkt_sich_den_lauf():
 
     assert ok is True
     assert "3.0 kW" in meldung or "3,0" in meldung
-    controller._treiber.async_write_target_power.assert_awaited_with(-3000)
+    controller._treiber.async_write_ess_target_power.assert_awaited_with(-3000)
     assert controller.manuell_aktiv is True
     assert 0 < controller.manuell_restsekunden <= 15 * 60
 
@@ -558,7 +554,7 @@ async def test_start_weckt_die_wallbox_vor_dem_sollwert():
     """Schläft die Box, ginge der erste Sollwert ins Leere."""
     controller = await _bereiter_controller()
     await controller.async_manuell_start("laden", 3.0, 5)
-    controller._treiber.async_wake_up.assert_awaited_once()
+    controller._treiber.async_ess_wake_up.assert_awaited_once()
 
 
 async def test_ohne_fahrzeug_wird_nicht_geschrieben():
@@ -568,7 +564,7 @@ async def test_ohne_fahrzeug_wird_nicht_geschrieben():
     ok, meldung = await controller.async_manuell_start("laden", 3.0, 15)
     assert ok is False
     assert "Kein Fahrzeug" in meldung
-    controller._treiber.async_write_target_power.assert_not_awaited()
+    controller._treiber.async_write_ess_target_power.assert_not_awaited()
 
 
 async def test_nicht_steuerbares_fahrzeug_wird_abgelehnt():
@@ -578,7 +574,7 @@ async def test_nicht_steuerbares_fahrzeug_wird_abgelehnt():
     ok, meldung = await controller.async_manuell_start("laden", 3.0, 15)
     assert ok is False
     assert "nicht steuerbar" in meldung
-    controller._treiber.async_write_target_power.assert_not_awaited()
+    controller._treiber.async_write_ess_target_power.assert_not_awaited()
 
 
 async def test_entladen_braucht_iso_15118_20():
@@ -606,7 +602,7 @@ async def test_entladen_ueber_iso_15118_2_mit_gemeldeter_entladeleistung():
     assert controller.zustand.bidirektional_faehig is True
     ok, _ = await controller.async_manuell_start("entladen", 2.0, 2)
     assert ok is True
-    controller._treiber.async_write_target_power.assert_awaited_with(2000)
+    controller._treiber.async_write_ess_target_power.assert_awaited_with(2000)
 
 
 async def test_entladen_ueber_vw_vas():
@@ -627,7 +623,7 @@ async def test_entladen_ohne_gemeldete_entladeleistung_gesperrt():
     ok, meldung = await controller.async_manuell_start("entladen", 2.0, 2)
     assert ok is False
     assert "ISO 15118-2" in meldung
-    controller._treiber.async_write_target_power.assert_not_awaited()
+    controller._treiber.async_write_ess_target_power.assert_not_awaited()
 
 
 async def test_laufzeit_wird_gedeckelt():
@@ -643,11 +639,11 @@ async def test_keepalive_schreibt_nach():
     """Ohne Nachschreiben gibt die Box nach ~60 s auf (Ansfelden)."""
     controller = await _bereiter_controller()
     await controller.async_manuell_start("laden", 3.0, 15)
-    controller._treiber.async_write_target_power.reset_mock()
+    controller._treiber.async_write_ess_target_power.reset_mock()
 
     await controller.async_keepalive()
 
-    controller._treiber.async_write_target_power.assert_awaited_once_with(-3000)
+    controller._treiber.async_write_ess_target_power.assert_awaited_once_with(-3000)
 
 
 @pytest.mark.parametrize("watt, richtung, text", [
@@ -672,7 +668,7 @@ def test_richtung_aus_power_ac_ohne_batteriezustand(watt, richtung, text):
 async def test_keepalive_ohne_laufenden_test_schreibt_nicht():
     controller = await _bereiter_controller()
     await controller.async_keepalive()
-    controller._treiber.async_write_target_power.assert_not_awaited()
+    controller._treiber.async_write_ess_target_power.assert_not_awaited()
 
 
 async def test_keepalive_beendet_nach_ablauf():
@@ -685,7 +681,7 @@ async def test_keepalive_beendet_nach_ablauf():
     await controller.async_keepalive()
 
     assert controller.manuell_aktiv is False
-    controller._treiber.async_write_target_power.assert_awaited_with(0)
+    controller._treiber.async_write_ess_target_power.assert_awaited_with(0)
 
 
 async def test_keepalive_beendet_wenn_das_auto_weg_ist():
@@ -701,19 +697,6 @@ async def test_keepalive_beendet_wenn_das_auto_weg_ist():
     assert controller.manuell_aktiv is False
 
 
-async def test_stopp_schreibt_null_und_beendet_die_ladung():
-    """Welcher der beiden Wege die Box freigibt, ist nicht dokumentiert —
-    deshalb beide."""
-    controller = await _bereiter_controller()
-    await controller.async_manuell_start("laden", 3.0, 15)
-
-    await controller.async_manuell_stopp()
-
-    controller._treiber.async_write_target_power.assert_awaited_with(0)
-    controller._treiber.async_stop_charge.assert_awaited_once()
-    assert controller.manuell_aktiv is False
-
-
 async def test_shutdown_beendet_einen_laufenden_test():
     """Ein Handtest darf die Integration nicht überleben."""
     controller = await _bereiter_controller()
@@ -722,13 +705,13 @@ async def test_shutdown_beendet_einen_laufenden_test():
     await controller.async_shutdown()
 
     assert controller.manuell_aktiv is False
-    controller._treiber.async_write_target_power.assert_awaited_with(0)
+    controller._treiber.async_write_ess_target_power.assert_awaited_with(0)
     controller._treiber.async_close.assert_awaited_once()
 
 
 async def test_gescheitertes_schreiben_startet_keinen_lauf():
     controller = await _bereiter_controller()
-    controller._treiber.async_write_target_power = AsyncMock(return_value=False)
+    controller._treiber.async_write_ess_target_power = AsyncMock(return_value=False)
     controller._treiber.last_error = "write: Zeitüberschreitung"
 
     ok, meldung = await controller.async_manuell_start("laden", 3.0, 15)
@@ -762,7 +745,7 @@ async def test_leistung_ueber_dem_gemeldeten_stellbereich_wird_abgelehnt():
     ok, meldung = await controller.async_manuell_start("entladen", 10.5, 15)
     assert ok is False
     assert "10.0 kW" in meldung
-    controller._treiber.async_write_target_power.assert_not_awaited()
+    controller._treiber.async_write_ess_target_power.assert_not_awaited()
     ok2, _ = await controller.async_manuell_start("laden", 10.5, 15)
     assert ok2 is True
 
@@ -787,7 +770,7 @@ async def test_nicht_endliche_leistung_wird_abgelehnt(kw):
     controller = await _bereiter_controller()
     ok, _ = await controller.async_manuell_start("laden", kw, 15)
     assert ok is False
-    controller._treiber.async_write_target_power.assert_not_awaited()
+    controller._treiber.async_write_ess_target_power.assert_not_awaited()
 
 
 async def test_gegenrichtung_bricht_nach_der_anlaufzeit_ab(monkeypatch):
@@ -810,7 +793,7 @@ async def test_gegenrichtung_bricht_nach_der_anlaufzeit_ab(monkeypatch):
     jetzt[0] += 2
     await controller.async_keepalive()
     assert controller.manuell_aktiv is False
-    controller._treiber.async_write_target_power.assert_awaited_with(0)
+    controller._treiber.async_write_ess_target_power.assert_awaited_with(0)
     assert "Gegenrichtung" in controller.status()["manuell_fehler"]
 
 
@@ -899,12 +882,12 @@ async def test_fehler_waehrend_des_tests_beendet_ihn(monkeypatch):
 
     jetzt[0] += 43
     await _box_meldet(controller, _FEHLER_BLOCK)
-    controller._treiber.async_write_target_power.reset_mock()
+    controller._treiber.async_write_ess_target_power.reset_mock()
     await controller.async_keepalive()
 
     assert controller.manuell_aktiv is False
     # Kein Sollwert mehr an die Box, nur noch die Freigabe.
-    controller._treiber.async_write_target_power.assert_awaited_once_with(0)
+    controller._treiber.async_write_ess_target_power.assert_awaited_once_with(0)
     assert "Fehler" in controller.status()["manuell_fehler"]
     assert "nicht steuerbar" in controller.status()["manuell_fehler"]
     assert [s["category"] for s in stoerungen] == ["ambibox_test"]
@@ -1114,7 +1097,7 @@ def test_ess_adressen():
     assert mb.ess_holding_base(10) == 4900
 
 
-async def test_ess_ist_der_vorgegebene_steuerweg():
+async def test_start_schreibt_am_ess_block():
     """Sommer, 12.12.2026: Über den EV-Charger-Block blieb die Box auf
     „Inactive“, Solar Manager (ESS-Block) zeigt „Externe Steuerung“."""
     controller = await _ess_controller()
@@ -1124,7 +1107,6 @@ async def test_ess_ist_der_vorgegebene_steuerweg():
     controller._treiber.async_write_ess_target_power.assert_awaited_with(-3000)
     controller._treiber.async_ess_wake_up.assert_awaited_once()
     controller._treiber.async_write_target_power.assert_not_awaited()
-    controller._treiber.async_wake_up.assert_not_awaited()
 
 
 async def test_ess_keepalive_und_stopp_bleiben_am_ess_block():
@@ -1139,22 +1121,9 @@ async def test_ess_keepalive_und_stopp_bleiben_am_ess_block():
     controller._treiber.async_stop_charge.assert_not_awaited()
 
 
-async def test_umstellen_mitten_im_test_stoppt_am_alten_block():
-    """Der Stopp muss dort 0 W schreiben, wo der Sollwert steht."""
-    from custom_components.eeg_energy_optimizer.const import CONF_AMBIBOX_STEUERWEG
-
-    controller = await _ess_controller()
-    await controller.async_manuell_start("laden", 3.0, 15)
-    controller.update_config({CONF_AMBIBOX_STEUERWEG: "evcharger"})
-    await controller.async_keepalive()
-    await controller.async_manuell_stopp()
-
-    controller._treiber.async_write_target_power.assert_not_awaited()
-    assert controller._treiber.async_write_ess_target_power.await_args_list[-1].args == (0,)
-
-
-async def test_ohne_ess_block_startet_der_ess_weg_nicht():
-    controller = await _bereiter_controller(config={"ambibox_steuerweg": "ess"})
+async def test_ohne_ess_block_kein_start():
+    controller = await _bereiter_controller()
+    controller._roh_ess = None
     ok, meldung = await controller.async_manuell_start("laden", 3.0, 15)
 
     assert ok is False
@@ -1167,7 +1136,6 @@ async def test_ess_zustand_in_status_protokoll_und_signatur():
     controller = await _ess_controller(_ess_block(state=7))
     controller.set_beobachter(protokoll=lambda z, g: eintraege.append((z, g)))
     assert controller.status()["ess_state_text"] == "Sofort laden"
-    assert controller.status()["steuerweg"] == "ess"
 
     controller._treiber.async_read_ess = AsyncMock(return_value=_ess_block(state=0))
     await controller.async_lesen()
@@ -1178,7 +1146,7 @@ async def test_ess_zustand_in_status_protokoll_und_signatur():
     assert roh["ess_eingang"] is None or str(mb.ess_input_base(1) + mb.ESS_OFF_STATE) not in roh["ess_eingang"]
 
 
-async def test_abbruch_meldet_den_steuerweg():
+async def test_abbruch_meldet_den_ess_zustand():
     stoerung = MagicMock()
     regs_fehler = _standardblock({mb.OFF_SESSION_STATE: ("I", 9)})
     controller = await _ess_controller()
@@ -1190,7 +1158,6 @@ async def test_abbruch_meldet_den_steuerweg():
     await controller.async_keepalive()
 
     kontext = stoerung.call_args.kwargs["context"]
-    assert kontext["steuerweg"] == "ess"
     assert kontext["ess_state"] == 0
 
 
@@ -1305,10 +1272,3 @@ async def test_beenden_im_nachlauf_stoppt_hart():
     controller = await _gestoppt_im_nachlauf()
     await controller.async_shutdown()
     controller._treiber.async_stop_charge.assert_awaited_once()
-
-
-async def test_evcharger_weg_hat_keinen_nachlauf():
-    controller = await _bereiter_controller()
-    await controller.async_manuell_start("laden", 3.0, 15)
-    await controller.async_manuell_stopp()
-    assert controller._nachlauf_bis is None
