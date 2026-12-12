@@ -63,8 +63,6 @@ def opt(c, start_time):
 	if ziel is not None:
 		parameters['ladeziel'] = ziel
 
-	# LOCAL CHANGE (see README.md 9): the price mask before the prices are
-	# copied into data - after it, it never reached the model.
 	# Manipulation for better numerical properties (ie use battery early)
 	price_mask = (parameters.feedin_price / 1e6).cumsum()
 	parameters.feedin_price += price_mask

@@ -15,10 +15,10 @@ dieses Repos unverändert und unter seiner Autorschaft vor — eingespielt per
 
 | Datei | Zustand |
 |-------|---------|
-| `opt.py` | Haralds `opt.py` (Stand `rh_review` 77cb5f6) mit Abweichungen (`LOCAL CHANGE`): Paketimport (§ 0), die beiden Hooks (§ 3, 5), Preismaske (§ 9), Ausgabe `heater` und ungeclipptes `battery_ub` |
+| `opt.py` | Haralds `opt.py` (Stand `rh_review` 4af69c7) mit Abweichungen (`LOCAL CHANGE`): Paketimport (§ 0), die beiden Hooks (§ 3, 5), Ausgabe `heater` und ungeclipptes `battery_ub` |
 | `blackoutreserve.py` | Haralds Reserve-Rechnung; seine Lösbarkeitsschranke ersetzt durch unsere (§ 2–2c, 4, Ladeziel § 3, Netzladen § 5) |
-| `model_lp_highs.py` | Haralds LP auf highspy; Heizstab (§ 1), Netzladen je Slot (§ 5), zwei Korrekturen an seinem Stand (§ 7, § 8) |
-| `config_dummy.py` | unverändert (Stand `rh_review` 77cb5f6) |
+| `model_lp_highs.py` | Haralds LP auf highspy (Stand `rh_review` 4af69c7); Heizstab (§ 1), Netzladen je Slot (§ 5) |
+| `config_dummy.py` | unverändert (Stand `rh_review` 4af69c7) |
 | `opt_test.py` | unverändert (Stand `rh_review`) |
 | `timetableopt` | unverändert (Stand `rh_review`) |
 
@@ -406,17 +406,17 @@ optlang-Fassung scheiterte die Tabelle wenigstens an `None - None`.
 Im selben Block: `model.setOptionValue('output_flag', False)`. HiGHS druckt
 sonst sein ganzes Protokoll auf stdout, jede Minute.
 
-### 7. Batterien unter 0,2 C (29.11.2026) — wieder eine Abweichung
+### 7. Batterien unter 0,2 C (29.11.2026) — von Harald übernommen
 
-Harald hatte die Korrektur am 01.12.2026 wortgleich übernommen. Beim Umbau
+Seit 7a71955 (12.12.2026) wieder upstream, keine Abweichung mehr. Harald hatte die Korrektur am 01.12.2026 wortgleich übernommen. Beim Umbau
 auf Energie je Slot (5d3386b, p2e als Array) wurde aus `max(0, …)` aber
 `.clip(max = 0)` statt `.clip(min = 0)`. Damit ist die Obergrenze nie
 positiv: Für Batterien ab 0,2 C ist die oberste Verluststufe geschlossen,
 die Batterie lädt und entlädt **höchstens mit 0,2 C** (gemessen: 10 kWh an
 5 kW, Ziel 5 kWh in 4 Slots — infeasible, in 10 Slots maximal 2 kW); für
 Batterien darunter wird sie negativ, und highspy baut das Modell gar nicht
-(„Failed to add columns to the model.“). Bei uns `clip(min = 0)` als
-`LOCAL CHANGE`, an Harald gemeldet. Zur Herkunft:
+(„Failed to add columns to the model.“). An Harald gemeldet, von ihm
+in 7a71955 behoben. Zur Herkunft:
 
 Ein Modellfehler bei Harald. Die Verluste sind dreistufig: bis 0,1 C frei,
 bis 0,2 C `battery_resistance`, darüber das Doppelte. Die oberste Stufe
@@ -448,22 +448,24 @@ verkleinern (es hält dann Kapazität zurück, die es gibt).
 
 Tests: `tests/test_batterie_unter_02c.py`.
 
-### 8. Batterieleistung je Slot (12.12.2026)
+### 8. Batterieleistung je Slot (12.12.2026) — von Harald behoben
 
 Seit der Energie-Formulierung (b97bc31) sind `battery_pos` / `battery_neg`
 Energie je Slot, ihre Obergrenze ist aber `battery_power_limit` geblieben —
 kW statt kWh. Im 15-Minuten-Raster darf die Batterie damit viermal so viel
 laden oder entladen, wie sie kann. Aufgefallen ist es nicht, weil § 7 bei
-Harald die Batterie ohnehin auf 0,2 C deckelt. Bei uns `p2e ·
-battery_power_limit`, an Harald gemeldet.
+Harald die Batterie ohnehin auf 0,2 C deckelt. An Harald gemeldet, von ihm
+in 0b52c0c/4af69c7 behoben (`battery_delta_limit = p2e · battery_power_limit`).
 
-### 9. Preismaske vor dem Kopieren der Preise (12.12.2026)
+### 9. Preismaske vor dem Kopieren der Preise (12.12.2026) — von Harald behoben
 
 Die Maske („use battery early“: Einspeisung je Slot um 1e-6 teurer,
 Bezug billiger) wird in Haralds `opt.py` erst angewendet, nachdem `data` die
 Preise als Arrays kopiert hat; `parameters.feedin_price += …` ersetzt die
 Spalte, die Kopie bleibt unverändert. Die Maske erreicht das Modell nie.
-Bei uns steht sie vor `data`, wie vor dem Umbau. An Harald gemeldet.
+An Harald gemeldet, von ihm in 0b52c0c behoben: Die Maske steht wieder vor
+`data`. Unsere Hooks (§ 3, 5) werden davor abgefragt, sehen also die
+ungemaskierten Preise wie bisher.
 
 ## Was von uns ist
 
@@ -502,9 +504,8 @@ sich so:
 5. **Netzladen-Hook** (5) — `opt.py` fragt `c.netzladen` ab und rechnet
    `data['ac_to_battery_ub']`; `blackoutreserve.py` die Erreichbarkeit
    `reachable_netz`; `model_lp_highs.py` die Obergrenze von `ac_to_battery`.
-6. **Korrekturen an Haralds Stand** (7, 8, 9) — fallen weg, sobald er sie
-   übernimmt.
-
+Die Korrekturen an seinem Stand (7, 8, 9) hat Harald am 12.12.2026
+übernommen; seitdem gibt es keine.
 `HAConfig` (`schedule.py`) ist keine Unterklasse von `config_dummy.Config`;
 `test_haconfig_bietet_das_api_von_config_dummy` meldet, wenn Harald das
 Config-API erweitert (zuletzt `battery_end_target`, `dcdc_efficiency`,

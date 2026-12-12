@@ -80,8 +80,8 @@ RUECKBAU: dict[str, tuple[str, list[tuple[str, str]]]] = {
         "\tbattery_free_lb[-1] = c.battery_capacity - battery_end_target\n"
         "\tbattery_free_ub[-1] = c.battery_capacity - battery_end_target\n",
     )]),
-    # § 7: Haralds Stand seit 5d3386b — die zweite Verluststufe von oben statt
-    # von unten geklemmt.
+    # § 7: Haralds Fehler in 5d3386b (behoben in 7a71955) — die zweite
+    # Verluststufe von oben statt von unten geklemmt.
     "7": ("model_lp_highs.py", [(
         ".clip(min = 0)), obj = -c.battery_cost)",
         ".clip(max = 0)), obj = -c.battery_cost)",

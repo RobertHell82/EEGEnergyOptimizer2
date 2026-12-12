@@ -18,6 +18,8 @@ def opt(steps, c, data, p2e, battery_end_target):
 	feedin_price = data['feedin_price']
 	consumption_price = data['consumption_price']
 
+	battery_delta_limit = tuple(p2e * c.battery_power_limit)
+
 	battery_free_ub = c.battery_capacity - bor
 	# We might start with a negativ battery_free value. That's the case
 	# when we come out of cell balancing and the battery is above the
@@ -37,10 +39,8 @@ def opt(steps, c, data, p2e, battery_end_target):
 
 	battery_free = model.addVariables(steps, lb = tuple(battery_free_lb), ub = tuple(battery_free_ub))
 
-	# LOCAL CHANGE (see README.md 8): energy per slot, so the power limit
-	# times p2e - without it a 15-minute slot took four times the power.
-	battery_pos = model.addVariables(steps, lb = 0, ub = tuple(p2e * c.battery_power_limit), obj = -c.battery_cost)
-	battery_neg = model.addVariables(steps, lb = 0, ub = tuple(p2e * c.battery_power_limit))
+	battery_pos = model.addVariables(steps, lb = 0, ub = battery_delta_limit, obj = -c.battery_cost)
+	battery_neg = model.addVariables(steps, lb = 0, ub = battery_delta_limit)
 	grid_pos = model.addVariables(steps, lb = 0, ub = tuple(np.minimum(feedin_limit, c.ac_limit * p2e - consumption)), obj = tuple(feedin_price))
 	grid_neg = model.addVariables(steps, lb = 0, obj = tuple(-consumption_price))
 	pv_to_ac = model.addVariables(steps, lb = 0)
@@ -51,9 +51,6 @@ def opt(steps, c, data, p2e, battery_end_target):
 	battery_high1 = model.addVariables(steps, lb = 0, ub = tuple(p2e * c.battery_capacity / 10))
 	# The upper bound is important to prevent unphysical results.
 	# See comment at the constraint below.
-	# LOCAL CHANGE (see README.md 7): clipped from below - clip(max = 0) left
-	# no loss step above 0.2C (the battery then stopped at 0.2C) and a
-	# negative upper bound for batteries slower than that (no model at all).
 	battery_high2 = model.addVariables(steps, lb = 0, ub = tuple((p2e * (c.battery_power_limit - c.battery_capacity / 5)).clip(min = 0)), obj = -c.battery_cost)
 
 	battery_p_max_var = model.addVariable(lb = 0, obj = -c.max_battery_cost)
