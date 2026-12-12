@@ -12,6 +12,17 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [2.1.102] - 2026-12-12
+
+### Geändert
+
+- **Der Optimierer läuft auf Haralds neuem Stand.** Harald Geyer hat sein Rechenmodell in drei Dateien aufgeteilt: Eingaben und Ausgabe, Notstromreserve und das eigentliche Rechenmodell. Das Modell rechnet jetzt in Energie je Viertelstunde statt in Leistung. Diesen Stand übernehmen wir jetzt fast unverändert. Was wir zusätzlich brauchen, steht in eigenen, markierten Blöcken: Heizstab, Grenze für die Reserve, Ladeziel, Endstand am Ende des Planungszeitraums und Netzladen. Drei Fehler in seinem neuen Stand haben wir ihm gemeldet, er hat sie am selben Tag behoben. Über 91 echte Pläne aus dem Replay-Korpus rechnet der neue Stand ohne Netzladen dasselbe wie der alte. Nur ein Plan kauft 0,22 kWh mehr zu. Die Berechnung ist etwa 30 % schneller.
+- **Laden aus dem Netz rechnet jetzt mit Verlusten.** Bisher galt dem Modell eine Kilowattstunde aus dem Netz als verlustfrei in der Batterie. Jetzt gehen 5 % im Wechselrichter verloren, und die Verluste der Batterie zählen beim Netzbezug mit. Wer Netzladen, Mindestladung am Abend oder Spitzenreserve aus dem Netz nutzt, sieht im Plan deshalb etwa 8 % mehr Netzbezug für dieselbe Ladung. Ist der günstige Strom nur knapp billiger, lädt der Plan lieber mit PV und kauft dafür den Strom fürs Haus zu, statt die Batterie aus dem Netz zu laden.
+
+### Behoben
+
+- **Die Netzgrenze beim Laden aus dem Netz hält auch mittags.** Die Batterieverluste gehen jetzt über den Zähler, auch die der gleichzeitigen PV-Ladung. Die erlaubte Ladeleistung zieht sie deshalb ab. Ohne das lag der geplante Netzbezug im Replay-Korpus bei 3,14 kW statt höchstens 3,0 kW.
+
 ## [2.1.101] - 2026-12-12
 
 ### Geändert
