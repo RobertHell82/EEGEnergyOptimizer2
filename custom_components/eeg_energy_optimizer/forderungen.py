@@ -23,7 +23,7 @@ Hier steht dieselbe Rechnung einmal, ohne pandas und ohne ``hass``:
 die Plan-Ausgabe liest dasselbe Ergebnis.
 
 Alle Stände in kWh im Modellfenster (über dem Boden, bis zum Deckel) und
-für das ENDE eines Slots, wie ``battery_free[i]`` in ``opt_highs``.
+für das ENDE eines Slots, wie ``battery_free[i]`` in ``chamo``.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cached_property
 
-# Haralds Innenwiderstand je Stufe (``opt_highs``: ``c.battery_resistance``).
+# Haralds Innenwiderstand je Stufe (``chamo``: ``c.battery_resistance``).
 BATTERIE_WIDERSTAND = 0.04
 
 # Die Spitzenreserve fordert nur vor einer Viertelstunde, in der die Kurve
@@ -63,7 +63,7 @@ ERSATZ_LAENGE = 14.3
 def batterie_verluste_kw(p_kw: float, kapazitaet_kwh: float) -> float:
     """Innenwiderstandsverluste in kW zu einer Batterieleistung — Haralds Modell.
 
-    ``opt_highs.py`` kann keinen echten Innenwiderstand (quadratisch) linear
+    ``chamo/`` kann keinen echten Innenwiderstand (quadratisch) linear
     abbilden und nimmt zwei Stufen: bis 0,1 C ist (Ent-)Laden verlustfrei,
     zwischen 0,1 C und 0,2 C gehen ``battery_resistance`` (4 %) der Leistung
     darüber verloren, oberhalb von 0,2 C das Doppelte. „C" ist die Kapazität
@@ -405,13 +405,13 @@ class Forderungen:
     def erreichbar(self, untergrenze: list[float] | None) -> list[float]:
         """Stand am Ende jedes Slots, wenn jede Gelegenheit zum Laden genutzt wird.
 
-        Wie die Erreichbarkeit in ``opt_highs`` (mit denselben gestuften
+        Wie die Erreichbarkeit in ``chamo`` (mit denselben gestuften
         Verlusten): Überschuss lädt, Defizit entlädt, und wo ``untergrenze``
         unter null liegt, lädt die Batterie aus PV plus Netz. Ohne
         ``untergrenze`` also das ohne Zukauf Erreichbare.
 
         Gedeckelt wird wie dort nur das Laden, nicht die Entladung
-        (``min(step, max_step)`` in ``opt_highs``): Eine hier gedeckelte
+        (``min(step, max_step)`` in ``chamo``): Eine hier gedeckelte
         Entladung hielt den Stand höher als das LP und ließ eine Forderung
         stehen, die ``opt()`` danach doch kappen musste.
         """
@@ -534,7 +534,10 @@ class Forderungen:
         fest = self._fest()
         wandlung = self.akku.eta ** 2
         aufschlag = float(self.v.battery_cost or 0.0) + float(self.v.netzladen_vorteil or 0.0)
-        grenzen = [-kw / self.akku.eta for kw in self.netz_erlaubt_kw(max_kw)]
+        # Netz → Batterie geht durch den Wechselrichter: aus 1 kW am Zähler
+        # kommen eta kW in der Batterie an (Haralds acdc_efficiency, seit
+        # 2.1.101 im Modell; vorher galt Netzladen dem LP als verlustfrei).
+        grenzen = [-kw * self.akku.eta for kw in self.netz_erlaubt_kw(max_kw)]
         untergrenze = [0.0] * self.n
         self.ersetzt_preis: list[float | None] = [None] * self.n
         von = 0
@@ -679,7 +682,7 @@ class Forderungen:
         netz = self.netz_erlaubt_kw(max_kw, self.lage.haus_vorsichtig)
         schritt = [
             min(
-                ladeleistung_aus_dc(p + MINDESTLADUNG_LEISTUNG_ANTEIL * n / a.eta, a.kapazitaet),
+                ladeleistung_aus_dc(p + MINDESTLADUNG_LEISTUNG_ANTEIL * n * a.eta, a.kapazitaet),
                 a.leistung,
             ) * a.p2e
             for p, n in zip(self.lage.pv, netz)
@@ -756,13 +759,13 @@ class Forderungen:
         def schritt(k: int, mit_netz: bool) -> float:
             if mit_netz:
                 return min(
-                    ladeleistung_aus_dc(pv[k] + netz[k] / a.eta, a.kapazitaet), a.leistung
+                    ladeleistung_aus_dc(pv[k] + netz[k] * a.eta, a.kapazitaet), a.leistung
                 ) * a.p2e
             w = werte[k]
             if w > 0:
                 return min(ladeleistung_aus_dc(w, a.kapazitaet), a.leistung) * a.p2e
             # Die Entladung NICHT auf die Batterieleistung deckeln — wie
-            # ``erreichbar`` und ``opt_highs``. Gedeckelt blieb der Stand
+            # ``erreichbar`` und ``chamo``. Gedeckelt blieb der Stand
             # hier höher, als er im LP fällt, wenn das Haus mehr braucht, als
             # die Batterie hergibt: Es wurden zu wenige Pflicht-Slots
             # gewählt, und ``opt()`` kappte die Forderung danach still.
@@ -795,7 +798,7 @@ class Forderungen:
             gewaehlt[min(kandidaten, key=lambda j: (preise[j], -j))] = True
         if not any(gewaehlt):
             return None
-        return [-netz[k] / a.eta if gewaehlt[k] else 0.0 for k in range(self.n)]
+        return [-netz[k] * a.eta if gewaehlt[k] else 0.0 for k in range(self.n)]
 
     # -- Ergebnis für die Hooks -----------------------------------------
 
@@ -833,7 +836,7 @@ class Forderungen:
             return forderung
         werte = self.lage.vorsichtig if self.lage.vorsichtig is not None else self.lage.ueberschuss
         # Dieselben gestuften Verluste wie die Erreichbarkeitsschranke in
-        # opt_highs.py, gedeckelt durch die Batterieleistung.
+        # chamo/blackoutreserve.py, gedeckelt durch die Batterieleistung.
         schritt = [
             (
                 min(ladeleistung_aus_dc(w, a.kapazitaet), a.leistung) if w > 0

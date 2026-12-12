@@ -159,7 +159,7 @@ def test_laden_ist_nie_schlechter_als_die_pauschale(kapazitaet):
     """Die alte Schranke war die untere Abschätzung: Mit gestuften Verlusten
     kommt aus demselben Angebot nie weniger in die Batterie — und unter
     0,1 C sogar alles."""
-    pauschal = 1 - 2 * sched.HAConfig.battery_resistance
+    pauschal = 1 - 2 * sched.BATTERIE_WIDERSTAND
     for i in range(1, 301):
         angebot = i * kapazitaet / 1000.0
         gestuft = sched._ladeleistung_aus_dc(angebot, kapazitaet)

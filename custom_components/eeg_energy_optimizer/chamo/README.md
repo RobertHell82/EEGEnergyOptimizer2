@@ -15,19 +15,54 @@ dieses Repos unverändert und unter seiner Autorschaft vor — eingespielt per
 
 | Datei | Zustand |
 |-------|---------|
-| `config_dummy.py` | unverändert (Stand `rh_review`, 01.12.2026) |
-| `opt_highs.py` | Haralds `opt_highs.py` (highspy direkt, Stand `rh_review` 9c5fa9a) mit sechs Abweichungen in `opt()` (`LOCAL CHANGE`), siehe unten; eine siebte (§ 7) hat Harald inzwischen übernommen |
+| `opt.py` | Haralds `opt.py` (Stand `rh_review` 77cb5f6) mit Abweichungen (`LOCAL CHANGE`): Paketimport (§ 0), die beiden Hooks (§ 3, 5), Preismaske (§ 9), Ausgabe `heater` und ungeclipptes `battery_ub` |
+| `blackoutreserve.py` | Haralds Reserve-Rechnung; seine Lösbarkeitsschranke ersetzt durch unsere (§ 2–2c, 4, Ladeziel § 3, Netzladen § 5) |
+| `model_lp_highs.py` | Haralds LP auf highspy; Heizstab (§ 1), Netzladen je Slot (§ 5), zwei Korrekturen an seinem Stand (§ 7, § 8) |
+| `config_dummy.py` | unverändert (Stand `rh_review` 77cb5f6) |
 | `opt_test.py` | unverändert (Stand `rh_review`) |
 | `timetableopt` | unverändert (Stand `rh_review`) |
 
 ## Was wir geändert haben
 
-**Sechs Abweichungen in `opt()`**, alle im Code mit `LOCAL CHANGE` markiert
-(`grep -n "LOCAL CHANGE" opt_highs.py`). Ein `diff` gegen Haralds
-`opt_highs.py` zeigt genau diese Blöcke und sonst nichts. Fünf davon greifen
-in die Rechnung ein, die sechste ist die Statusprüfung nach dem Lösen (§ 6).
-Zwei kleine Zusätze hängen an bestehenden Abschnitten: das abgeschaltete
-Solver-Protokoll (bei § 6) und die ungeclippte Spalte `battery_ub` (bei § 3).
+Alle Abweichungen sind im Code mit `LOCAL CHANGE (see README.md n)` markiert
+(`grep -n "LOCAL CHANGE" *.py`). Ein `diff` gegen Haralds drei Dateien zeigt
+genau diese Blöcke und sonst nichts.
+
+### Basis seit 2.1.101: Haralds Drei-Dateien-Struktur
+
+Harald hat `opt_highs.py` im Dezember 2026 zerlegt: `opt.py` (Parameter,
+Ausgabe, pandas), `blackoutreserve.py` (Reserve) und `model_lp_highs.py` (das
+LP, pandas-frei, in **Energie je Slot** statt Leistung — b97bc31). Dazu kamen
+Netzladen mit Verlusten (`ac_to_battery`, `dcdc_efficiency`,
+`acdc_efficiency`, 39a5f6b/77cb5f6), ein konfigurierbares Endziel
+(`battery_end_target`, 4189c5e), das weiche Bezugslimit
+(`max_gridimport_cost`, `free_gridimport_limit`, 0e7cbe0) und die
+Umbenennung `max_grid_cost` → `max_gridexport_cost`. Seit 2.1.101 ist das
+unsere Basis; `opt_highs.py` ist weg.
+
+Was sich in der Physik geändert hat und wie `HAConfig` es auffängt:
+
+* **Verluste auf der AC-Seite.** Die gestuften Batterieverluste zieht das
+  Modell jetzt im `ac_constr` ab, vorher auf der DC-Seite (also mal
+  `ac_efficiency`). `HAConfig.battery_resistance` ist deshalb
+  `BATTERIE_WIDERSTAND · ac_efficiency` — derselbe Verlust wie vorher, mit dem
+  `forderungen.py` und die Vergleichsrechnung rechnen. Unsere Schranke in
+  `blackoutreserve.py` rechnet auf DC zurück (`r / ac_efficiency`).
+* **PV → Batterie** geht bei Harald durch `dcdc_efficiency` (Vorgabe 0,97).
+  `HAConfig` setzt 1,0 wie bisher; einen eigenen Wandlerverlust kennen weder
+  `forderungen.py` noch die Vergleichsrechnung.
+* **Netz → Batterie** geht durch `acdc_efficiency` = 0,95. Vorher war Laden
+  aus dem Netz im Modell verlustfrei (siehe § 5).
+* Die Preise in `parameters` sind €/kWh, nicht mehr € je Slot.
+  `HAConfig._lage` teilt deshalb nicht mehr durch `p2e`.
+
+Nachweis über den Replay-Korpus: siehe „Umstieg 2.1.101“ unten.
+
+### 0. Paketimport
+
+`opt.py` importiert `blackoutreserve` und `model_lp_highs` bei Harald als
+flache Module. In Home Assistant ist `chamo/` ein Package, also zuerst
+relativ, flach nur als Rückfall (Haralds Skripte laufen weiter).
 
 ### Basis seit 2.1.97: Haralds HiGHS-Fassung
 
@@ -61,10 +96,12 @@ the model.“, der Adapter nannte Variable und Schranken.
 
 ### 1. Heizstab als bewertete Senke
 
-`discard_p` wird in `heater_p` + `spill_p` aufgeteilt, `heater_p` geht mit dem
-Wärmewert in die Zielfunktion und ist doppelt gedeckelt (Leistung je Slot,
-Pufferbudget je Kalendertag). Das Modell bekommt damit eine
-Entscheidungsvariable, zwei Nebenbedingungen und einen Zielterm mehr.
+`heater` (DC-Energie je Slot) steht in der DC-Schranke neben `pv_to_ac` und
+der Batterieladung, nimmt also nur, was sonst abgeregelt würde. Er geht mit
+dem Wärmewert (AC-seitig, mal `ac_efficiency`) in die Zielfunktion und ist
+doppelt gedeckelt: je Slot durch Leistung und PV-Überschuss, je Kalendertag
+durch das Pufferbudget (`data['day']` aus `opt.py`). Die Ausgabespalte
+`heater` ist ein Teil von `discard`.
 
 Ohne Leistung, Wärmewert **und** Budget wird nichts davon gebaut — dann ist
 das Modell Zeile für Zeile das alte (Regressionstest
@@ -321,11 +358,16 @@ Schalter `no_grid_charging` (`dc_p ≥ 0` in jedem Slot oder in keinem). Ein
 Parameter, der „in diesen Slots, bis zu dieser Leistung" ausdrückt, fehlt.
 
 Die Änderung hat drei Teile, alle hinter einer Methode
-`netzladen(parameters, surplus)` der Konfiguration. Sie liefert je Slot eine
-Untergrenze für `dc_p` (≤ 0, kW DC) oder `None`:
+`netzladen(parameters, surplus)` der Konfiguration. Sie liefert je Slot, wie
+viel die Batterie über die PV hinaus laden darf (≤ 0, kW DC), oder `None`.
+`opt.py` fragt beide Hooks einmal ab (gleiches `surplus`-Objekt, der Cache in
+`HAConfig` rechnet die Forderungen nur einmal) und reicht sie als Spalten
+`ladeziel` / `netzladen` weiter:
 
-* **`dc_p ≥ Untergrenze`** statt `dc_p ≥ 0`. Wo die Grenze 0 ist, bleibt
-  alles wie bisher.
+* **Obergrenze von `ac_to_battery` je Slot** (AC-Energie, aus der DC-Grenze
+  mal `dcdc / acdc`), auch unter `no_grid_charging`. Wo sie 0 ist, lädt der
+  Slot nicht aus dem Netz. Haralds Schalter `no_grid_charging = False` allein
+  hieße „in jedem Slot, beliebig viel“.
 * **Ladeziel mit eigener Erreichbarkeit.** Das Ladeziel wird gegen einen
   zweiten Füllstandsverlauf gekappt, der in den erlaubten Slots das Haus aus
   dem Netz und die Batterie aus PV plus Netz rechnet. Die Reserve bleibt beim
@@ -339,40 +381,42 @@ vor dem Ende der PV-Zeit, Bezugspreis + Alterung + Mindestvorteil unter dem
 lastgewichteten Bezugspreis der folgenden Nacht × `ac_efficiency`², und nur
 mit veröffentlichtem Preis.
 
-Eine Eigenheit des Modells, die beim Netzladen sichtbar wird und hier
-bewusst **nicht** korrigiert ist: Die AC-Bilanz rechnet `dc_p · η` auch für
-negatives `dc_p`. Aus 0,95 kWh Netzbezug werden so 1 kWh in der Batterie,
-Laden aus dem Netz gilt dem Modell als verlustfrei. Ohne Netzladen tritt das
-nie auf. Die Slot-Auswahl rechnet deshalb mit beiden Wandlungen selbst; das
-LP überschätzt nur, wie viel sich innerhalb eines erlaubten Slots lohnt.
+Bis 2.1.100 galt Laden aus dem Netz dem Modell als verlustfrei (die AC-Bilanz
+rechnete `dc_p · η` auch für negatives `dc_p`: aus 0,95 kWh Netzbezug wurden
+1 kWh in der Batterie). Harald hat das mit `ac_to_battery` behoben
+(39a5f6b, korrigiert in 77cb5f6 nach unserem Hinweis auf #4): 1 kWh in der
+Batterie kostet jetzt 1/0,95 kWh Netzbezug.
 
 Tests: `tests/test_netzladen.py`.
 
-### 6. Solver-Status nach dem Lösen
+### 6. Solver-Status nach dem Lösen — von Harald übernommen
 
-Keine Änderung an der Rechnung: Ist der Modellstatus nach `model.maximize()`
-nicht `kOptimal`, wirft `opt()` `RuntimeError` mit dem Status (`infeasible`,
-`unbounded`, …, klein geschrieben — `__init__.py` liest das Wort nach
-„Solver-Status:“ für die Telemetrie).
+Keine Abweichung mehr: Harald hat Prüfung und `output_flag` aus unserem MR !3
+übernommen (655fa48). Seine Meldung lautet „Solver failed with status:
+Infeasible“; `__init__.py` liest das Wort danach für die Telemetrie (und
+weiter „Solver-Status:“ aus Meldungen von vor 2.1.101). Zur Herkunft:
 
 In Haralds highspy-Fassung ist das ein echter Fehler, nicht nur eine
 schlechte Meldung: Ohne die Prüfung liest `opt()` nach einem unlösbaren
 Modell die Spalten einfach aus und gibt **einen Fahrplan aus lauter Nullen**
 zurück — `battery` = 0 heißt „voll“, kein Netzfluss, keine Batterieleistung.
-Die Steuerung hätte das als gültigen Plan ausgeführt
-(`tests/test_chamo_opt_highs.py::test_ohne_statuspruefung_ein_stiller_nullplan`).
-In der optlang-Fassung scheiterte die Tabelle wenigstens an `None - None`.
+Die Steuerung hätte das als gültigen Plan ausgeführt. In der
+optlang-Fassung scheiterte die Tabelle wenigstens an `None - None`.
 
 Im selben Block: `model.setOptionValue('output_flag', False)`. HiGHS druckt
 sonst sein ganzes Protokoll auf stdout, jede Minute.
 
-### 7. Batterien unter 0,2 C (29.11.2026) — von Harald übernommen
+### 7. Batterien unter 0,2 C (29.11.2026) — wieder eine Abweichung
 
-Keine Abweichung mehr: Harald hat die Korrektur am 01.12.2026 wortgleich in
-beide Solver-Fassungen übernommen, mit eigenem Kommentar zur Verlustrechnung.
-Die Zeile in `opt_highs.py` steht seitdem in seinem Wortlaut und trägt keine
-`LOCAL CHANGE`-Markierung mehr. Die Gegenprobe in
-`tests/test_modell_nachweis.py` bleibt als Regressionstest. Zur Herkunft:
+Harald hatte die Korrektur am 01.12.2026 wortgleich übernommen. Beim Umbau
+auf Energie je Slot (5d3386b, p2e als Array) wurde aus `max(0, …)` aber
+`.clip(max = 0)` statt `.clip(min = 0)`. Damit ist die Obergrenze nie
+positiv: Für Batterien ab 0,2 C ist die oberste Verluststufe geschlossen,
+die Batterie lädt und entlädt **höchstens mit 0,2 C** (gemessen: 10 kWh an
+5 kW, Ziel 5 kWh in 4 Slots — infeasible, in 10 Slots maximal 2 kW); für
+Batterien darunter wird sie negativ, und highspy baut das Modell gar nicht
+(„Failed to add columns to the model.“). Bei uns `clip(min = 0)` als
+`LOCAL CHANGE`, an Harald gemeldet. Zur Herkunft:
 
 Ein Modellfehler bei Harald. Die Verluste sind dreistufig: bis 0,1 C frei,
 bis 0,2 C `battery_resistance`, darüber das Doppelte. Die oberste Stufe
@@ -395,15 +439,31 @@ die Obergrenze dort −1,6 kW.
 
 Die Korrektur: `max(0, …)`. Über 0,2 C kommt eine solche Batterie nie, die
 Stufe hat dann die Breite null. Die Leistungsgrenze selbst tragen
-`battery_p_pos` / `battery_p_neg` (je `ub = battery_power_limit`), nicht
-diese Variable. Wo die Obergrenze nicht negativ ist, ist `max(0, x) = x` —
-das Modell ist für jede Batterie ab 0,2 C Zeile für Zeile das alte.
+`battery_pos` / `battery_neg` (§ 8), nicht diese Variable. Wo die
+Obergrenze nicht negativ ist, ist `max(0, x) = x`.
 
 Über `HAConfig` ginge es nur mit einer Falschangabe: die Leistung auf 0,2 C
 anheben (das LP plant dann mehr, als die Batterie kann) oder das Fenster
 verkleinern (es hält dann Kapazität zurück, die es gibt).
 
 Tests: `tests/test_batterie_unter_02c.py`.
+
+### 8. Batterieleistung je Slot (12.12.2026)
+
+Seit der Energie-Formulierung (b97bc31) sind `battery_pos` / `battery_neg`
+Energie je Slot, ihre Obergrenze ist aber `battery_power_limit` geblieben —
+kW statt kWh. Im 15-Minuten-Raster darf die Batterie damit viermal so viel
+laden oder entladen, wie sie kann. Aufgefallen ist es nicht, weil § 7 bei
+Harald die Batterie ohnehin auf 0,2 C deckelt. Bei uns `p2e ·
+battery_power_limit`, an Harald gemeldet.
+
+### 9. Preismaske vor dem Kopieren der Preise (12.12.2026)
+
+Die Maske („use battery early“: Einspeisung je Slot um 1e-6 teurer,
+Bezug billiger) wird in Haralds `opt.py` erst angewendet, nachdem `data` die
+Preise als Arrays kopiert hat; `parameters.feedin_price += …` ersetzt die
+Spalte, die Kopie bleibt unverändert. Die Maske erreicht das Modell nie.
+Bei uns steht sie vor `data`, wie vor dem Umbau. An Harald gemeldet.
 
 ## Was von uns ist
 
@@ -417,34 +477,38 @@ Haralds Arbeitsstand liegt in seinem Repo
 mit Token). `config_dummy.py`, `opt_test.py` und `timetableopt` werden
 unverändert kopiert.
 
-Seit 2.1.97 ist der Abgleich ein Vergleich zweier fast gleicher Dateien:
-`diff <Haralds opt_highs.py> opt_highs.py` zeigt nur die `LOCAL CHANGE`-Blöcke.
-Steht dort mehr, hat Harald etwas geändert, das wir noch nicht haben — oder
-eine unserer Stellen angefasst. Die Blöcke verteilen sich so:
+Seit 2.1.101 ist der Abgleich ein Vergleich dreier fast gleicher Dateien:
+`diff --strip-trailing-cr <Haralds Datei> <unsere>` für `opt.py`,
+`blackoutreserve.py` und `model_lp_highs.py` zeigt nur die
+`LOCAL CHANGE`-Blöcke. Steht dort mehr, hat Harald etwas geändert, das wir
+noch nicht haben — oder eine unserer Stellen angefasst. Die Blöcke verteilen
+sich so:
 
-1. **Heizstab** (Abschnitt 1) — Spalte `heater` im Docstring, `heater_p` mit
-   seinen Schranken, die beiden Nebenbedingungen, der Zielterm und die
-   Ausgabespalte.
-2. **Reserve-Schranke** (2, 2a, 2b, 2c) — unter „Make sure, that the system
-   remains solveable": `steps` mit den gestuften Verlusten (`charge_from` /
-   `discharge_for`), die Klemmung auf `max_step` und der Füllstand am
-   Slot-Ende in `reachable`. Ersetzt Haralds `min_available_energy`.
-3. **Ladeziel-Hook** (3) — `c.ladeziel(parameters, surplus)` hebt `bor` vor
-   der Kappung an; dazu `battery_ub` in der Ausgabe ungeclippt (Haralds
-   2d6d660 hebt sie auf `capacity − max_blackout_reserve` an — bei uns 0, die
-   Spalte zeigte dann nur noch volle Kapazität statt Ladeziel und
-   Netzforderungen).
-4. **Endstand** (4) — direkt nach der Reserve-Kappung: Haralds Endziel in
+1. **Heizstab** (Abschnitt 1) — `model_lp_highs.py`: Variable `heater` mit
+   Schranken und Tagesbudget, in der DC-Schranke, Ausgabe; `opt.py`:
+   `data['day']`, Spalte `heater`, Docstring.
+2. **Reserve-Schranke** (2, 2a, 2b, 2c) — `blackoutreserve.py` unter „Make
+   sure, that the system remains solveable": `steps` mit den gestuften
+   Verlusten (`charge_from` / `discharge_for`), die Klemmung auf `max_step`
+   und der Füllstand am Slot-Ende in `reachable`. Ersetzt Haralds
+   `min_available_energy`.
+3. **Ladeziel-Hook** (3) — `opt.py` fragt `c.ladeziel(parameters, surplus)`
+   ab, `blackoutreserve.py` hebt `bor` vor der Kappung an; `battery_ub` in der
+   Ausgabe ungeclippt (`capacity − bor`; Haralds Fassung hebt sie auf
+   `capacity − max_blackout_reserve` an — bei uns 0, die Spalte zeigte dann nur
+   volle Kapazität statt Ladeziel und Netzforderungen).
+4. **Endstand** (4) — `blackoutreserve.py`, direkt nach der Reserve-Kappung:
    `bor.iloc[-1]` neu bemessen, höchstens was die PV allein erreicht.
-5. **Netzladen-Hook** (5) — `c.netzladen(parameters, surplus)`, die eigene
-   Erreichbarkeit `reachable_netz` für das Ladeziel und unter
-   `no_grid_charging` die Untergrenze je Slot.
-6. **Solver-Status** (6) — `output_flag` aus und die Prüfung nach
-   `model.maximize()`.
+5. **Netzladen-Hook** (5) — `opt.py` fragt `c.netzladen` ab und rechnet
+   `data['ac_to_battery_ub']`; `blackoutreserve.py` die Erreichbarkeit
+   `reachable_netz`; `model_lp_highs.py` die Obergrenze von `ac_to_battery`.
+6. **Korrekturen an Haralds Stand** (7, 8, 9) — fallen weg, sobald er sie
+   übernimmt.
 
 `HAConfig` (`schedule.py`) ist keine Unterklasse von `config_dummy.Config`;
 `test_haconfig_bietet_das_api_von_config_dummy` meldet, wenn Harald das
-Config-API erweitert (zuletzt `opt` und `log_performance`).
+Config-API erweitert (zuletzt `battery_end_target`, `dcdc_efficiency`,
+`acdc_efficiency`, `max_gridimport_cost`, `free_gridimport_limit`).
 
 Die Reserve-Korrektur wäre idealerweise upstream aufgehoben; ist sie das,
 entfällt sie hier ersatzlos.
@@ -466,7 +530,10 @@ sicherstellt, unabhängig davon, **wie** der Code es tut:
   aus einhält (dann entfällt unsere Abweichung) oder ob sie neu zu fassen ist.
 
 Die Vollmessung über alle Pläne druckt `python scripts/modell_nachweis.py`.
-Stand 01.12.2026: Unser Code verletzt keine Regel in keinem Szenario. Die
+Seit Haralds 84e65ed klemmt seine eigene Schranke auf die Ladeleistung, die
+Gegenprobe „§ 2 → immer ein Fahrplan“ trägt deshalb nicht mehr (Zeile unten
+historisch); „kein Zukaufzwang“ verletzt sein Stand weiterhin. Stand
+01.12.2026: Unser Code verletzt keine Regel in keinem Szenario. Die
 Rückbauten verletzen sie so oft:
 
 | Abschnitt | Regel | Verletzt |
@@ -478,7 +545,7 @@ Rückbauten verletzen sie so oft:
 | § 2b | kein Zukaufzwang | 18 von 192 |
 | § 2c | keine Einspeisung vor verfehltem Ladeziel | 7 von 72 |
 | § 4 | immer ein Fahrplan | 30 von 288 |
-| § 7 (jetzt upstream) | immer ein Fahrplan | 84 von 288 |
+| § 7 | immer ein Fahrplan | 84 von 288 |
 
 Eine bekannte Grenze von § 2: Die Schranke verhindert, dass die Reserve zum
 Kauf **zwingt**. Sie verhindert nicht, dass das LP freiwillig kauft, weil das

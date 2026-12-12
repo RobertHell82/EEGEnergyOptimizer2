@@ -1,13 +1,9 @@
 #!/usr/bin/python3
-import config
+import config, opt
 import pandas as pd
 from time import sleep
 
 c = config.Config()
-if c.opt == None:
-        import opt_optlang as opt
-else:
-        opt = c.opt
 
 # Get the next time, when we can update the time table:
 t = pd.Timestamp(0).now('UTC')
@@ -17,13 +13,14 @@ t = date + pd.Timedelta(seconds=1) * round(seconds - (seconds % c.time_res))
 
 while True:
 	c.fetch()
-	timetable = opt.opt(c, t)
-	if timetable.model.status == 'optimal':
+	try:
+		timetable = opt.opt(c, t)
 		c.push(timetable)
-	else:
-		print('Optimization returned', timetable.model.status, 'at', str(t))
+		t = timetable.index[1]
+	except Exception as e:
+		print('Optimization failed with', e, 'at', str(t))
 		c.error()
-	t = timetable.index[1]
+		t += pd.Timedelta(seconds=c.time_res)
 	sleeptime = (t - t.now('UTC')).total_seconds() - c.time_buffer
 	if sleeptime > 0:
 		sleep(sleeptime)

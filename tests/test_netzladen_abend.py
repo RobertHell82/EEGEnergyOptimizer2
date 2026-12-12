@@ -57,12 +57,25 @@ def test_ohne_schwellwert_kauft_der_unwirtschaftliche_mittag_nichts():
     assert min(_soc_am_pv_ende(plan)) < 45.0
 
 
+def _mehrbezug(plan, ohne) -> list[float]:
+    """Netzbezug je Slot über dem Plan ohne Mindestladung (kW).
+
+    Seit Netzladen den Wandlungsverlust kennt (2.1.101), deckt der Plan die
+    Mindestladung lieber, indem das Haus aus dem Netz lebt und die PV in die
+    Batterie geht — Ladung über die PV hinaus (``netzladung``) gibt es dann
+    kaum noch. Gekauft wird für die Forderung trotzdem; das zählt hier.
+    """
+    return [max(0.0, float(b["grid_p"]) - float(a["grid_p"]))
+            for a, b in zip(plan["slots"], ohne["slots"])]
+
+
 def test_schwellwert_wird_aus_dem_netz_erreicht():
     """Gemessen an den Terminen der Mindestladung, nicht des Ladeziels: Ein
     Tag mit nur winzigem Überschuss hat seinen Termin am Ende der Erzeugung,
     das Ladeziel weiter am (frühen) Ende des Überschusses."""
     plan = sched.solve(_abend(abend=50.0))
-    assert _netzladung_kwh(plan) > 1.0
+    ohne = sched.solve(_abend(abend=0.0))
+    assert sum(_mehrbezug(plan, ohne)) * 0.25 > 1.0
     assert plan["netzladen_abend"]["termine"]
     for soc in _soc_am_abendtermin(plan):
         assert soc >= 49.5, soc
@@ -78,13 +91,23 @@ def test_nur_bis_zum_schwellwert_nicht_bis_zum_ladeziel():
 
 def test_geladen_wird_im_billigen_fenster_vor_dem_pv_ende():
     plan = sched.solve(_abend(abend=50.0))
+    ohne = sched.solve(_abend(abend=0.0))
     termine = [datetime.fromisoformat(t["t"]) for t in plan["netzladen_abend"]["termine"]]
-    geladen = [s for s in plan["slots"] if s.get("netzladung", 0.0) > 0.05]
+    # Nur Slots, in denen die Batterie lädt: Mehrbezug in der Nacht ist das
+    # Haus, nicht die Mindestladung.
+    geladen = [(s, m) for s, m in zip(plan["slots"], _mehrbezug(plan, ohne))
+               if m > 0.05 and float(s["battery_p"]) < -0.05]
     assert geladen
-    for slot in geladen:
+    im_fenster = 0.0
+    for slot, menge in geladen:
         t = datetime.fromisoformat(slot["t"])
-        assert 10 <= t.hour < 16, slot["t"]
         assert any(t <= termin and t.date() == termin.date() for termin in termine), slot["t"]
+        if 10 <= t.hour < 16:
+            im_fenster += menge
+    # Fast alles im billigen Fenster. Seit 2.1.101 (Netzladen mit Verlust)
+    # lässt der Plan am Rand auch das Haus zukaufen, damit die PV lädt —
+    # gleich teuer, eine Viertelstunde früher (09:45).
+    assert im_fenster >= 0.8 * sum(m for _, m in geladen)
 
 
 def test_sonniger_tag_kauft_nichts():
@@ -100,7 +123,8 @@ def test_ohne_netzladen_wirkt_der_schwellwert_nicht():
 def test_auch_ohne_ladeziel():
     """Der Schwellwert braucht kein Ladeziel — er hat seinen eigenen Termin."""
     plan = sched.solve(_abend(abend=50.0, ladeziel=0.0))
-    assert _netzladung_kwh(plan) > 1.0
+    ohne = sched.solve(_abend(abend=0.0, ladeziel=0.0))
+    assert sum(_mehrbezug(plan, ohne)) * 0.25 > 1.0
 
 
 # ---------------------------------------------------------------------------
@@ -130,11 +154,11 @@ def test_dunkle_termine_sind_die_des_lp():
     """Plan-Ausgabe (``_abend_termine``) und LP (``_abend_forderung``)
     rechnen dieselben Termine — die Telemetrie prüft, was das LP forderte."""
     pd = pytest.importorskip("pandas")
-    from custom_components.eeg_energy_optimizer.chamo import opt_highs
+    from custom_components.eeg_energy_optimizer.chamo import opt as chamo_opt
 
     inputs = _abend(pv=0.03, abend=50.0)
     config = sched.HAConfig(inputs)
-    table = opt_highs.opt(config, inputs.start)
+    table = chamo_opt.opt(config, inputs.start)
     # Die Rechnung, mit der das LP lief, liegt im Cache.
     lp = config._forderungen_cache[2]
     gesehen = [lp.lage.stempel[i] for i in lp.termine_abend]

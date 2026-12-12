@@ -1,6 +1,6 @@
-"""Nachweis der Modelländerungen in ``chamo/opt_highs.py`` über viele Szenarien.
+"""Nachweis der Modelländerungen in ``chamo/`` über viele Szenarien.
 
-Jede ``LOCAL CHANGE`` (``chamo/README.md`` § 1–7) lässt sich hier einzeln
+Jede ``LOCAL CHANGE`` (``chamo/README.md`` § 1–8) lässt sich hier einzeln
 **zurückbauen** — auf Haralds Stand bzw. auf den Stand vor unserer Korrektur.
 Daraus entstehen zwei Arten von Aussagen:
 
@@ -14,7 +14,7 @@ der Ansfelden-Fixture, variiert über Wetter, Start-Ladestand und
 Ladeleistung. Genutzt von ``tests/test_modell_nachweis.py`` und
 ``scripts/modell_nachweis.py`` (ganzes Raster, Bericht).
 
-Der Rückbau ersetzt Quelltext. Ändert sich eine Stelle in ``opt_highs.py``
+Der Rückbau ersetzt Quelltext. Ändert sich eine Stelle in ``chamo/``
 (etwa bei einem Abgleich mit Harald), schlägt ``rueckbau_quelle`` mit
 ``RueckbauUnmoeglich`` fehl — die Gegenprobe ist dann neu zu fassen, die
 Regeln gelten weiter.
@@ -32,7 +32,7 @@ from datetime import datetime, timedelta
 from typing import Any, Iterator
 
 from custom_components.eeg_energy_optimizer import schedule as sched
-from custom_components.eeg_energy_optimizer.chamo import opt_highs
+from custom_components.eeg_energy_optimizer.chamo import opt as chamo_opt
 
 from . import replay_korpus as rk
 
@@ -47,69 +47,68 @@ _SCHRITT = (
     "\t\treachable.append(level)\n"
 )
 
-#: Abschnitt in chamo/README.md → (alt, neu)-Paare im Quelltext.
-RUECKBAU: dict[str, list[tuple[str, str]]] = {
-    # § 2–2c auf einmal: Haralds Schranke „Inhalt + gesamte PV“.
-    "2": [(
+#: Abschnitt in chamo/README.md → (Datei in chamo/, [(alt, neu)-Paare]).
+RUECKBAU: dict[str, tuple[str, list[tuple[str, str]]]] = {
+    # § 2–2c auf einmal: Haralds Schranke „Inhalt + gesamte PV (bis zur
+    # Ladeleistung)“.
+    "2": ("blackoutreserve.py", [(
         "\tbor.clip(upper=pd.Series(reachable, index=parameters.index), inplace=True)\n",
-        "\tmin_available_energy = parameters.dc_production.shift(fill_value=0).cumsum()"
-        " * (p2e * (1 - 2 * c.battery_resistance))\n"
+        "\tmin_available_energy = parameters.dc_production.clip(upper=c.battery_power_limit)"
+        ".shift(fill_value=0).cumsum() * (p2e * (1 - 2 * c.battery_resistance))\n"
         "\tbor.clip(upper=bat_content + min_available_energy, inplace=True)\n",
-    )],
+    )]),
     # § 2a: der Schritt ohne Klemmung auf die Ladeleistung.
-    "2a": [(_SCHRITT, _SCHRITT.replace("min(step, max_step)", "step"))],
+    "2a": ("blackoutreserve.py", [(_SCHRITT, _SCHRITT.replace("min(step, max_step)", "step"))]),
     # § 2b: die Schranke mit dem Stand am BEGINN des Slots.
-    "2b": [(
+    "2b": ("blackoutreserve.py", [(
         _SCHRITT,
         "\t\treachable.append(level)\n"
         "\t\tlevel = min(c.battery_capacity, max(0.0, level + min(step, max_step)))\n",
-    )],
+    )]),
     # § 2c: pauschal 2 · battery_resistance Verlust statt der Stufen des LP.
-    "2c": [(
+    "2c": ("blackoutreserve.py", [(
         "\tsteps = pd.Series(\n"
         "\t\t[(charge_from(s) if s > 0 else -discharge_for(-s)) * p2e for s in surplus.values],\n"
         "\t\tindex=surplus.index)\n",
         "\tefficiency = 1 - 2 * c.battery_resistance\n"
         "\tsteps = (surplus.clip(lower=0) * efficiency + surplus.clip(upper=0) / efficiency) * p2e\n",
-    )],
-    # § 4 (seit 02.12.2026 bei Harald, 9c5fa9a: Endziel über bor): der alte,
-    # fest auf „halb voll“ gesetzte Endstand — auch die Untergrenze.
-    "4": [(
-        "\tbattery_free_lb.iloc[-1] = c.battery_capacity - battery_end_target\n",
-        "\tbattery_free_lb.iloc[-1] = c.battery_capacity - battery_end_target\n"
-        "\tbattery_free_ub.iloc[-1] = c.battery_capacity - battery_end_target\n",
-    )],
-    # § 6: ohne Prüfung des Solver-Status.
-    "6": [(
-        "\tif status != highspy.HighsModelStatus.kOptimal:\n"
-        "\t\traise RuntimeError(\"Optimierung ohne Lösung — Solver-Status: \"\n"
-        "\t\t\t+ model.modelStatusToString(status).lower())\n",
-        "",
-    )],
-    # § 7 (seit 01.12.2026 auch bei Harald): Obergrenze der zweiten Verluststufe
-    # ohne Klemmung bei 0.
-    "7": [(
-        "ub = max(0, c.battery_power_limit - c.battery_capacity / 5)))",
-        "ub = c.battery_power_limit - c.battery_capacity / 5))",
-    )],
+    )]),
+    # § 4: der alte, fest auf „halb voll“ gesetzte Endstand — auch die
+    # Untergrenze.
+    "4": ("model_lp_highs.py", [(
+        "\tbattery_free_lb[-1] = c.battery_capacity - battery_end_target\n",
+        "\tbattery_free_lb[-1] = c.battery_capacity - battery_end_target\n"
+        "\tbattery_free_ub[-1] = c.battery_capacity - battery_end_target\n",
+    )]),
+    # § 7: Haralds Stand seit 5d3386b — die zweite Verluststufe von oben statt
+    # von unten geklemmt.
+    "7": ("model_lp_highs.py", [(
+        ".clip(min = 0)), obj = -c.battery_cost)",
+        ".clip(max = 0)), obj = -c.battery_cost)",
+    )]),
     # § 1 (2.1.1-dev25): Heizstab ohne die Schranke „nur aus PV-Überschuss“.
-    "1": [(
-        "ub = min(parameters.dc_production.loc[i], heater_ub_dc, ueberschuss_dc.loc[i])))",
-        "ub = min(parameters.dc_production.loc[i], heater_ub_dc)))",
-    )],
+    "1": ("model_lp_highs.py", [(
+        "heater_ub = np.minimum(np.minimum(dc_production, p2e * heizstab_max_kw / c.ac_efficiency), ueberschuss_dc)",
+        "heater_ub = np.minimum(dc_production, p2e * heizstab_max_kw / c.ac_efficiency)",
+    )]),
 }
+
+_CHAMO = pathlib.Path(chamo_opt.__file__).parent
+#: Name, unter dem opt.py das Modul hält.
+_IN_OPT = {"blackoutreserve.py": "blackoutreserve", "model_lp_highs.py": "model"}
 
 
 class RueckbauUnmoeglich(RuntimeError):
-    """Die Stelle steht nicht mehr so in ``opt_highs.py``."""
+    """Die Stelle steht nicht mehr so in ``chamo/``."""
 
 
 def rueckbau_quelle(abschnitt: str) -> str:
-    quelle = pathlib.Path(opt_highs.__file__).read_text(encoding="utf-8")
-    for alt, neu in RUECKBAU[abschnitt]:
+    datei, paare = RUECKBAU[abschnitt]
+    quelle = (_CHAMO / datei).read_text(encoding="utf-8")
+    for alt, neu in paare:
         if quelle.count(alt) != 1:
             raise RueckbauUnmoeglich(
-                f"§ {abschnitt}: Stelle {quelle.count(alt)}× statt 1× in opt_highs.py"
+                f"§ {abschnitt}: Stelle {quelle.count(alt)}× statt 1× in {datei}"
             )
         quelle = quelle.replace(alt, neu)
     return quelle
@@ -118,10 +117,19 @@ def rueckbau_quelle(abschnitt: str) -> str:
 @functools.lru_cache(maxsize=None)
 def opt_mit_rueckbau(abschnitt: str):
     """``opt()`` mit genau einem zurückgebauten Abschnitt."""
-    modul = types.ModuleType(f"{opt_highs.__name__}_ohne_{abschnitt}")
-    modul.__file__ = opt_highs.__file__
-    modul.__package__ = opt_highs.__package__
-    exec(compile(rueckbau_quelle(abschnitt), opt_highs.__file__, "exec"), modul.__dict__)
+    datei, _ = RUECKBAU[abschnitt]
+    paket = chamo_opt.__package__
+    geaendert = types.ModuleType(f"{paket}.{datei[:-3]}_ohne_{abschnitt}")
+    geaendert.__file__ = str(_CHAMO / datei)
+    geaendert.__package__ = paket
+    exec(compile(rueckbau_quelle(abschnitt), geaendert.__file__, "exec"), geaendert.__dict__)
+    modul = types.ModuleType(f"{chamo_opt.__name__}_ohne_{abschnitt}")
+    modul.__file__ = chamo_opt.__file__
+    modul.__package__ = paket
+    exec(compile(pathlib.Path(chamo_opt.__file__).read_text(encoding="utf-8"),
+                 chamo_opt.__file__, "exec"), modul.__dict__)
+    name = _IN_OPT[datei]
+    setattr(modul, name, getattr(geaendert, name) if name == "blackoutreserve" else geaendert)
     return modul.opt
 
 
@@ -135,15 +143,15 @@ class _OhneReserve(sched.HAConfig):
 
 @contextlib.contextmanager
 def _modell(rueckbau: str | None, reserve: bool) -> Iterator[None]:
-    alt_opt, alt_cfg = opt_highs.opt, sched.HAConfig
+    alt_opt, alt_cfg = chamo_opt.opt, sched.HAConfig
     try:
         if rueckbau:
-            opt_highs.opt = opt_mit_rueckbau(rueckbau)
+            chamo_opt.opt = opt_mit_rueckbau(rueckbau)
         if not reserve:
             sched.HAConfig = _OhneReserve
         yield
     finally:
-        opt_highs.opt, sched.HAConfig = alt_opt, alt_cfg
+        chamo_opt.opt, sched.HAConfig = alt_opt, alt_cfg
 
 
 def rechne(inputs: sched.ScheduleInputs, rueckbau: str | None = None,
@@ -155,7 +163,7 @@ def rechne(inputs: sched.ScheduleInputs, rueckbau: str | None = None,
 
 def unloesbar(fehler: BaseException) -> bool:
     text = str(fehler)
-    return "Solver-Status" in text or "nfeasible" in text
+    return "Solver failed with status" in text or "nfeasible" in text
 
 
 # ---------------------------------------------------------------------------

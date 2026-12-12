@@ -716,7 +716,7 @@ def test_solver_ohne_loesung_meldet_den_status(monkeypatch):
     monkeypatch.setattr(
         highspy.Highs, "getModelStatus",
         lambda self: highspy.HighsModelStatus.kInfeasible)
-    with pytest.raises(RuntimeError, match="Solver-Status: infeasible"):
+    with pytest.raises(RuntimeError, match="Solver failed with status: Infeasible"):
         sched.solve(_inputs_for_solve(horizon_hours=4))
 
 
@@ -2003,7 +2003,7 @@ def _schritt_gestuft(bilanz_kw: float, kapazitaet_kwh: float) -> float:
     opt_highs.py, sondern per Bisektion über die Verlustfunktion selbst —
     sonst prüfte der Test die Formel mit sich selbst (chamo/README.md § 2c).
     """
-    r = sched.HAConfig.battery_resistance
+    r = sched.BATTERIE_WIDERSTAND  # DC-seitig; HAConfig gibt dem Modell r · η (AC-seitig)
     stufe = kapazitaet_kwh / 10.0
 
     def verluste(p):

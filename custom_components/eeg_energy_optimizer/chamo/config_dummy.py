@@ -76,10 +76,7 @@ class Config:
 		self.time_res = time_res
 		self.consumption_file = consumption_file
 		self.forecast = DummyForecast(production_file)
-
-	# Set this to a specific optimization module, to use something other
-	# then the default.
-	opt = None
+		self.battery_end_target = self.battery_capacity / 2
 
 	# Print timestamps at various steps of optimization
 	log_performance = False
@@ -121,7 +118,9 @@ class Config:
 
 	ac_limit = 19.5	# The maximum AC Power of the inverter. Unit: kW
 
-	ac_efficiency = 0.95
+	ac_efficiency = 0.95  # AC from anything
+	dcdc_efficiency = 0.97  # battery from PV
+	acdc_efficiency = 0.95  # battery from grid
 
 	def feedin_limit(self, start_time):
 		"""
@@ -175,15 +174,22 @@ class Config:
 	# The hight of the power peak (in kW) also costs something.
 	# For batteries: The high currents actually cost life time.
 	# For grid: Some operators have fees based on peak power.
-	max_grid_cost = 0.011
+	max_gridexport_cost = 0.011
 	max_battery_cost = 0.01
+	# There is also a fee for import power peak, but only for the part
+	# above basic service. -- If the grid import fee is per month, but
+	# the timetable starts after the beginning of the month, you will want
+	# to set `free_gridimport_limit` to the maximum grid import of the
+	# preceding period.
+	max_gridimport_cost = 0
+	free_gridimport_limit = 2  # kW
 
 	# Internal resistance of battery: How much power gets lost, when
 	# (dis)charging at 1kW?
 	# This should be >0 both for physical reasons and numerical stability.
 	# This should be a quadratic term, but currently we only have a linear
 	# model.
-	battery_resistance = 0.04
+	battery_resistance = 0.02
 
 	battery_power_limit = 7		# kW
 

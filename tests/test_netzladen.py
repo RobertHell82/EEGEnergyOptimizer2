@@ -250,14 +250,14 @@ def lp():
 def test_aus_ist_identisch(lp):
     """Leistung 0: der Haken liefert None, das Modell ist das ohne Netzladen."""
     pd = pytest.importorskip("pandas")
-    from custom_components.eeg_energy_optimizer.chamo import opt_highs
+    from custom_components.eeg_energy_optimizer.chamo import opt as chamo_opt
 
     class OhneHaken(sched.HAConfig):
         netzladen = None
 
     inputs = _inputs(max_kw=0.0)
-    a = opt_highs.opt(sched.HAConfig(inputs), inputs.start)
-    b = opt_highs.opt(OhneHaken(inputs), inputs.start)
+    a = chamo_opt.opt(sched.HAConfig(inputs), inputs.start)
+    b = chamo_opt.opt(OhneHaken(inputs), inputs.start)
     for spalte in ("grid_p", "battery_p", "battery", "battery_ub", "discard"):
         assert pd.Series(a[spalte]).astype(float).round(9).equals(
             pd.Series(b[spalte]).astype(float).round(9)

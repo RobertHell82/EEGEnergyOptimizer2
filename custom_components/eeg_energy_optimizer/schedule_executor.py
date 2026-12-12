@@ -1980,7 +1980,7 @@ class ScheduleExecutor:
         except (TypeError, ValueError):
             return 0.0
         # Die Batterie speist den Heizstab nie. Das Modell hat dafür eine
-        # Schranke (opt_highs.py: Wärme nur aus dem PV-Überschuss über dem
+        # Schranke (chamo/model_lp_highs.py: Wärme nur aus dem PV-Überschuss über dem
         # Hausverbrauch); dies ist die zweite Sicherung dahinter — für einen
         # Plan aus einer älteren Version oder einen, der die Schranke sonst
         # umgeht. Sieht der Slot Wärme UND Entladung vor (battery_p positiv =

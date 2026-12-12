@@ -32,7 +32,7 @@ if str(CHAMO_DIR) not in sys.path:
     sys.path.insert(0, str(CHAMO_DIR))
 
 import config_dummy  # noqa: E402
-import opt_highs  # noqa: E402
+import opt as chamo_opt  # noqa: E402
 
 TZ = "Europe/Vienna"
 START = pd.Timestamp("2026-08-24 05:00", tz=TZ)
@@ -122,8 +122,8 @@ def test_ohne_heizstab_identisch():
     del ohne_attribute.heizstab_waermewert
     del ohne_attribute.heizstab_budget_kwh
 
-    a = opt_highs.opt(ohne_attribute, START)
-    b = opt_highs.opt(_Config(), START)
+    a = chamo_opt.opt(ohne_attribute, START)
+    b = chamo_opt.opt(_Config(), START)
 
     for spalte in ("grid_p", "battery_p", "battery", "discard", "ac_price", "bat_price"):
         assert np.allclose(
@@ -142,7 +142,7 @@ def test_unvollstaendige_angaben_planen_keinen_heizstab(max_kw, waermewert, budg
     Fehlt eine, fällt das Modell auf das bisherige Verhalten zurück — ein
     unbegrenzt bewerteter Heizstab würde sonst jede Entladung blockieren.
     """
-    table = opt_highs.opt(
+    table = chamo_opt.opt(
         _Config(max_kw=max_kw, waermewert=waermewert, budget_kwh=budget), START
     )
     assert float(np.asarray(table["heater"], dtype=float).sum()) == pytest.approx(0.0)
@@ -154,7 +154,7 @@ def test_unvollstaendige_angaben_planen_keinen_heizstab(max_kw, waermewert, budg
 
 
 def test_heizstab_bekommt_ueberschuss_und_haelt_die_grenzen():
-    table = opt_highs.opt(_heizstab(), START)
+    table = chamo_opt.opt(_heizstab(), START)
     heater = np.asarray(table["heater"], dtype=float)
     discard = np.asarray(table["discard"], dtype=float)
 
@@ -186,7 +186,7 @@ def test_budget_begrenzt_die_waerme_je_tag():
     Kapazität für den sonnigsten Tag auf und ließ die Wärme heute liegen,
     obwohl sie bis dahin ohnehin verloren geht.
     """
-    knapp = opt_highs.opt(_heizstab(budget_kwh=5.0), START)
+    knapp = chamo_opt.opt(_heizstab(budget_kwh=5.0), START)
     je_tag = _waerme_je_tag(knapp)
     assert je_tag, "der Plan reicht über mindestens einen Tag"
     for tag, kwh in je_tag.items():
@@ -201,7 +201,7 @@ def test_budget_begrenzt_die_waerme_je_tag():
 
 def test_leistungsgrenze_wirkt_je_slot():
     """Mehr als die Nennleistung passt nicht durch — auch nicht kurzzeitig."""
-    table = opt_highs.opt(_heizstab(max_kw=2.0), START)
+    table = chamo_opt.opt(_heizstab(max_kw=2.0), START)
     heater = np.asarray(table["heater"], dtype=float)
     assert (heater * AC_EFF <= 2.0 + 1e-6).all()
 
@@ -219,8 +219,8 @@ def test_hoher_waermewert_haelt_energie_zurueck():
     Geprüft wird am Ladestand am Ende des Horizonts: Mit Wärmewert bleibt
     mehr im Speicher.
     """
-    ohne = opt_highs.opt(_Config(), START)
-    mit = opt_highs.opt(_heizstab(), START)
+    ohne = chamo_opt.opt(_Config(), START)
+    mit = chamo_opt.opt(_heizstab(), START)
 
     # 'battery' ist die FREIE Kapazität — weniger frei heißt voller.
     frei_ohne = float(ohne["battery"].astype(float).iloc[-1])
@@ -236,8 +236,8 @@ def test_hoher_waermewert_haelt_energie_zurueck():
 def test_voller_puffer_gibt_die_einspeisung_wieder_frei():
     """Sommerfall: Ist der Puffer warm, schrumpft das Budget gegen null —
     dann gilt wieder die alte Rechnung, und es wird eingespeist."""
-    voll = opt_highs.opt(_heizstab(budget_kwh=0.0), START)
-    ohne = opt_highs.opt(_Config(), START)
+    voll = chamo_opt.opt(_heizstab(budget_kwh=0.0), START)
+    ohne = chamo_opt.opt(_Config(), START)
     assert np.allclose(
         voll["grid_p"].astype(float), ohne["grid_p"].astype(float), atol=1e-9
     )
@@ -245,8 +245,8 @@ def test_voller_puffer_gibt_die_einspeisung_wieder_frei():
 
 def test_niedriger_waermewert_aendert_nichts_am_export():
     """Ist die Wärme weniger wert als die Einspeisung, bleibt es beim Netz."""
-    billig = opt_highs.opt(_heizstab(waermewert=0.02), START)
-    ohne = opt_highs.opt(_Config(), START)
+    billig = chamo_opt.opt(_heizstab(waermewert=0.02), START)
+    ohne = chamo_opt.opt(_Config(), START)
     export_billig = float(billig["grid_p"].astype(float).clip(lower=0).sum())
     export_ohne = float(ohne["grid_p"].astype(float).clip(lower=0).sum())
     # Die Einspeisung darf nicht zugunsten der billigen Wärme aufgegeben werden.
@@ -329,7 +329,7 @@ def _gb_ueberschuss(table):
 
 
 def test_keine_batterieentladung_waehrend_geheizt_wird():
-    table = opt_highs.opt(_GruenbachConfig(), GB_START)
+    table = chamo_opt.opt(_GruenbachConfig(), GB_START)
     heater = np.asarray(table["heater"], dtype=float)
     battery_p = np.asarray(table["battery_p"], dtype=float)   # positiv = entladen
 
@@ -342,7 +342,7 @@ def test_keine_batterieentladung_waehrend_geheizt_wird():
 
 def test_waerme_nie_ueber_dem_ueberschuss_der_pv():
     """Die Schranke selbst: PV minus Hausverbrauch ist die Obergrenze."""
-    table = opt_highs.opt(_GruenbachConfig(), GB_START)
+    table = chamo_opt.opt(_GruenbachConfig(), GB_START)
     heater = np.asarray(table["heater"], dtype=float)
     zu_viel = heater - _gb_ueberschuss(table)
     assert (zu_viel <= 1e-6).all(), (
@@ -353,7 +353,7 @@ def test_waerme_nie_ueber_dem_ueberschuss_der_pv():
 
 def test_ohne_pv_keine_waerme():
     """Nachts ist jede Waerme zwangslaeufig Batterie- oder Netzstrom."""
-    table = opt_highs.opt(_GruenbachConfig(), GB_START)
+    table = chamo_opt.opt(_GruenbachConfig(), GB_START)
     heater = np.asarray(table["heater"], dtype=float)
     pv = _gb_pv().reindex(table.index).to_numpy(dtype=float)
     assert (heater[pv <= 1e-9] <= 1e-6).all()
@@ -366,6 +366,6 @@ def test_heizstab_laeuft_bei_echtem_ueberschuss_weiter():
     der Unterschied ist genau der Anteil aus der Batterie. Der Rest muss
     bleiben, sonst waere die Schranke zu streng.
     """
-    table = opt_highs.opt(_GruenbachConfig(), GB_START)
+    table = chamo_opt.opt(_GruenbachConfig(), GB_START)
     waerme_kwh = float(np.asarray(table["heater"], dtype=float).sum()) * AC_EFF * P2E
     assert waerme_kwh > 25.0, f"Nur {waerme_kwh:.1f} kWh Waerme — die Schranke ist zu streng"

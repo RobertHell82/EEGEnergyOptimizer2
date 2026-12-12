@@ -99,14 +99,14 @@ def test_aus_ist_identisch():
     die Methode gar nicht kennt — so wie Haralds eigene Konfiguration."""
     pd = pytest.importorskip("pandas")
     pytest.importorskip("highspy")
-    from custom_components.eeg_energy_optimizer.chamo import opt_highs
+    from custom_components.eeg_energy_optimizer.chamo import opt as chamo_opt
 
     class OhneLadeziel(sched.HAConfig):
         ladeziel = None
 
     inputs = _inputs_gruenbach(ladeziel_pct=0.0)
-    a = opt_highs.opt(sched.HAConfig(inputs), inputs.start)
-    b = opt_highs.opt(OhneLadeziel(inputs), inputs.start)
+    a = chamo_opt.opt(sched.HAConfig(inputs), inputs.start)
+    b = chamo_opt.opt(OhneLadeziel(inputs), inputs.start)
     for spalte in ("grid_p", "battery_p", "battery", "battery_ub", "discard"):
         assert pd.Series(a[spalte]).astype(float).round(9).equals(
             pd.Series(b[spalte]).astype(float).round(9)
@@ -330,13 +330,13 @@ def test_im_plan_haelt_die_batterie_vor_der_sonne_mehr():
     geht morgens nicht weniger in den Tag, und Netzbezug kommt keiner dazu."""
     pytest.importorskip("pandas")
     pytest.importorskip("highspy")
-    from custom_components.eeg_energy_optimizer.chamo import opt_highs
+    from custom_components.eeg_energy_optimizer.chamo import opt as chamo_opt
 
     for faktor in (1.0, 0.6, 0.4):
         inputs = _inputs_gruenbach(ladeziel_pct=100.0, pv_faktor=faktor)
         kap = sched.HAConfig(inputs).battery_capacity
-        alt = opt_highs.opt(_NurTermin(inputs), inputs.start)
-        neu = opt_highs.opt(sched.HAConfig(inputs), inputs.start)
+        alt = chamo_opt.opt(_NurTermin(inputs), inputs.start)
+        neu = chamo_opt.opt(sched.HAConfig(inputs), inputs.start)
         assert _batterie_vor_pv_kwh(neu, kap) >= _batterie_vor_pv_kwh(alt, kap) - 1e-3, faktor
         netz_alt = float((-alt["grid_p"]).clip(lower=0).sum()) * 0.25
         netz_neu = float((-neu["grid_p"]).clip(lower=0).sum()) * 0.25

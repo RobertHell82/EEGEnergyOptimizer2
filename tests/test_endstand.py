@@ -29,9 +29,9 @@ def _inputs(pv_faktor: float, soc: float) -> sched.ScheduleInputs:
 
 
 def _tabelle(inputs, config_cls=sched.HAConfig):
-    from custom_components.eeg_energy_optimizer.chamo import opt_highs
+    from custom_components.eeg_energy_optimizer.chamo import opt as chamo_opt
 
-    return opt_highs.opt(config_cls(inputs), inputs.start)
+    return chamo_opt.opt(config_cls(inputs), inputs.start)
 
 
 def _netzladung_kwh(tabelle) -> float:

@@ -671,7 +671,7 @@ class _Forecast:
         """Worst-Case-Pfad: p10 der Prognose, nach unten begrenzt.
 
         Diese Reihe steuert im LP ausschließlich die Notstrom-Reserve
-        (``opt_highs.py`` bildet daraus ``residual`` und ``bor``): je tiefer
+        (``chamo/`` bildet daraus ``residual`` und ``bor``): je tiefer
         sie liegt, desto mehr Energie muss der Fahrplan vorhalten.
 
         Deshalb die Untergrenze. Solcasts p10 ist ein 10-%-Quantil, dessen
@@ -721,12 +721,28 @@ class HAConfig:
     fullcharge_try = False
     no_grid_charging = True
     ac_efficiency = 0.95
-    max_grid_cost = 0.011
+    max_gridexport_cost = 0.011
     max_battery_cost = 0.01
-    battery_resistance = BATTERIE_WIDERSTAND
+    # Haralds weiches Bezugslimit (0e7cbe0): ohne Kosten wirkungslos.
+    # Die Spitzenkappung steht bei uns noch als höherer Mindestladestand im
+    # Plan (``_spitzenreserve_fuer_plan``).
+    max_gridimport_cost = 0.0
+    free_gridimport_limit = 2.0
+    # PV → Batterie ohne eigenen Wandlerverlust, wie bisher im Modell: die
+    # gestuften Verluste (``battery_resistance``) stecken auch in
+    # ``forderungen.py`` und der Vergleichsrechnung, die mit derselben
+    # Physik rechnen müssen. Netz → Batterie geht durch den Wechselrichter.
+    dcdc_efficiency = 1.0
+    acdc_efficiency = 0.95
+    # Haralds Modell zieht die Verluste seit der Energie-Formulierung
+    # (b97bc31) auf der AC-Seite ab, vorher auf der DC-Seite (also mal
+    # Wirkungsgrad). Mit dem Faktor bleibt es die Physik, mit der
+    # ``forderungen.py`` und die Vergleichsrechnung rechnen (Verlust
+    # ``BATTERIE_WIDERSTAND`` je Stufe, DC-seitig).
+    battery_resistance = BATTERIE_WIDERSTAND * ac_efficiency
     # ``opt()`` liest es aus der Config und druckt sonst Zeitstempel je Schritt
     log_performance = False
-    # Nur für Haralds ``timetableopt`` (Modulwahl) — wir rufen opt_highs direkt
+    # Nur für Haralds ``timetableopt`` (Modulwahl) — wir rufen chamo.opt direkt
     opt = None
 
     def __init__(self, inputs: ScheduleInputs) -> None:
@@ -785,7 +801,7 @@ class HAConfig:
         self.battery_power_limit = inputs.battery_power_limit_kw
         self.ac_limit = inputs.ac_limit_kw
         self.battery_cost = inputs.battery_cost
-        # Heizstab als bewertete Senke (siehe opt_highs.opt). Alle drei Werte
+        # Heizstab als bewertete Senke (siehe chamo.opt). Alle drei Werte
         # zusammen entscheiden, ob das LP ihn überhaupt einplant.
         self.heizstab_max_kw = inputs.heizstab_max_kw
         self.heizstab_waermewert = inputs.heizstab_waermewert
@@ -943,7 +959,7 @@ class HAConfig:
         if n == 0:
             return {}
 
-        wirkung = 1 - 2 * self.battery_resistance
+        wirkung = 1 - 2 * BATTERIE_WIDERSTAND
         grenze = float(self.battery_power_limit)
         ueberschuss: dict = {}
         for i in range(n):
@@ -1004,7 +1020,7 @@ class HAConfig:
     def _forderungen(self, parameters, ueberschuss, pv=None) -> Forderungen:
         """Die Forderungs-Rechnung dieses ``opt()``-Laufs — einmal gerechnet.
 
-        ``opt_highs`` ruft ``netzladen`` und ``ladeziel`` mit denselben
+        ``chamo`` ruft ``netzladen`` und ``ladeziel`` mit denselben
         Reihen. Der Cache hält die Objekte selbst und vergleicht mit ``is``:
         Eine ``id()`` kann nach dem Freigeben eines Objekts an ein neues
         gehen, und dann bekäme ein anderer Lauf die Rechnung des vorigen.
@@ -1026,7 +1042,6 @@ class HAConfig:
         return rechnung
 
     def _lage(self, parameters, ueberschuss, pv=None) -> Lage:
-        p2e = self.time_res / 3600.0
         werte = [float(v) for v in ueberschuss.values]
         n = len(werte)
 
@@ -1053,7 +1068,9 @@ class HAConfig:
             ]
         preise = None
         if "consumption_price" in parameters:
-            preise = [float(v) / p2e for v in parameters["consumption_price"].values]
+            # €/kWh: Haralds opt() rechnet seit der Energie-Formulierung
+            # (b97bc31) ohne p2e in den Preisen.
+            preise = [float(v) for v in parameters["consumption_price"].values]
         haus_vorsichtig = None
         reihe = getattr(self._inputs, "haus_vorsichtig_kw", None)
         if reihe and len(reihe) == len(self._inputs.timestamps):
@@ -1146,7 +1163,7 @@ class HAConfig:
     def ladeziel(self, parameters, ueberschuss):
         """Mindestinhalt je Slot (kWh im Modellfenster) — der Ladeziel-Hook.
 
-        Aufgerufen von ``opt_highs.opt`` (LOCAL CHANGE, ``chamo/README.md``
+        Aufgerufen von ``chamo.opt`` (LOCAL CHANGE, ``chamo/README.md``
         § 3) mit den auf ``time_res`` gerasterten Parametern und dem
         DC-Überschuss je Slot. Ladeziel (rückwärts auf dem vorsichtigen Pfad),
         Mindestladung und Spitzenreserve aus dem Netz — die Rechnung steht in
@@ -2753,7 +2770,7 @@ def _horizont_aus_wh_hours(wh_hours: dict[str, float], start: datetime) -> int:
 
     **Die Nacht danach mitzunehmen wäre naheliegend und ist falsch** — nicht
     nochmal versuchen. Dort ist die 0 zwar keine Annahme, sondern eine
-    Tatsache, aber der letzte Slot ist in ``opt_highs.py`` hart auf halben
+    Tatsache, aber der letzte Slot ist in ``chamo/`` hart auf halben
     Ladestand festgenagelt (``battery_free.iloc[-1] = capacity / 2``). Liegt
     dieser Nagel hinter einer Nacht, muss der Plan die Nacht mit Reserve
     durchqueren, um dort noch 50 % zu haben: die Nachtstunden verlangen
@@ -3790,8 +3807,8 @@ def _termin(
 def netzladung_kw(slot: dict, ac_efficiency: float) -> float:
     """Was die Batterie in diesem Slot aus dem Netz lädt (kW, AC).
 
-    Ladung über die PV hinaus: ``dc_p < 0`` in ``opt_highs``, auf der AC-Seite
-    mal Wirkungsgrad wie im Modell. Lädt die Batterie nur aus PV, während das
+    Ladung über die PV hinaus, auf der AC-Seite geteilt durch den
+    Wirkungsgrad wie im Modell (``acdc_efficiency``, seit 2.1.101). Lädt die Batterie nur aus PV, während das
     Haus aus dem Netz lebt, ist das hier 0 — das kann das Modell auch ohne
     Netzladen, und der Wechselrichter braucht dafür keinen Ladebefehl.
     """
@@ -3801,13 +3818,13 @@ def netzladung_kw(slot: dict, ac_efficiency: float) -> float:
         abgeregelt = float(slot.get("discard") or 0.0)
     except (TypeError, ValueError):
         return 0.0
-    wert = max(0.0, laden - pv + abgeregelt) * ac_efficiency
+    wert = max(0.0, laden - pv + abgeregelt) / ac_efficiency
     return round(wert, 4) if wert > 0.005 else 0.0
 
 
 def solve(inputs: ScheduleInputs) -> dict[str, Any]:
     """Rechnet den Fahrplan. Läuft im Executor — hier kein hass-Zugriff."""
-    from .chamo import opt_highs
+    from .chamo import opt as chamo_opt
 
     # Lauter Fehler statt stillem Unsinn: Der Runner fängt ihn, der Lauf
     # zählt als gescheitert, und ohne frischen Plan übernimmt nach 15 Minuten
@@ -3820,9 +3837,9 @@ def solve(inputs: ScheduleInputs) -> dict[str, Any]:
 
     config = HAConfig(inputs)
     started = time.monotonic()
-    table = opt_highs.opt(config, inputs.start)
+    table = chamo_opt.opt(config, inputs.start)
     duration_ms = int((time.monotonic() - started) * 1000)
-    # Dieselbe Bedingung wie ``heizstab_aktiv`` in opt_highs.py.
+    # Dieselbe Bedingung wie ``heizstab_aktiv`` in chamo/model_lp_highs.py.
     heizstab_im_lp = (
         inputs.heizstab_max_kw > 0
         and inputs.heizstab_waermewert > 0
@@ -3853,7 +3870,7 @@ def solve(inputs: ScheduleInputs) -> dict[str, Any]:
         # das LP sie selbst bestimmt (Spalte ``heater``) — dann gilt dessen
         # Wert, auch eine 0. Ohne beides bleibt es bei der Nachbearbeitung:
         # Was abgeregelt würde, nimmt der Heizstab bis zu seiner
-        # Maximalleistung. ``opt_highs`` liefert die Spalte in beiden Fällen
+        # Maximalleistung. ``chamo`` liefert die Spalte in beiden Fällen
         # (ohne LP-Heizstab als 0,0), darum die Unterscheidung hier.
         slot["heizstab"] = _heizstab_plan_kw(
             slot.get("discard"), inputs, row.get("heater") if heizstab_im_lp else None
@@ -4149,7 +4166,7 @@ def simuliere_standardbetrieb(
 
     ``ziel_soc_pct`` ist die vierte gemeinsame Grenze: der Ladestand, den der
     Fahrplan am Horizontende erreicht. Das LP hat dort keine Wahl
-    (``battery_free[-1]`` ist in ``opt_highs.py`` eine Konstante, keine
+    (``battery_free[-1]`` ist in ``chamo/`` eine Konstante, keine
     Variable) — und zwar eine GLEICHUNG, weshalb die Auflage in beide
     Richtungen gilt: ``_reservekurve`` verhindert, dass die Referenz darunter
     endet, ``_deckelkurve``, dass sie darüber endet. Ohne die Untergrenze
@@ -4173,7 +4190,7 @@ def simuliere_standardbetrieb(
     24-h-Fenster (18,5 kWh allein für den Folgetag) und bekam dafür 1,04 €
     gutgeschrieben, die kein Puffer je aufnehmen kann — der Vorteil stand
     bei −0,23 € statt im Plus. Deshalb dieselbe Schranke wie im LP
-    (``opt_highs.py``): ``heizstab_budget_kwh`` je Kalendertag, AC-seitig, und
+    (``chamo/``): ``heizstab_budget_kwh`` je Kalendertag, AC-seitig, und
     nur, wenn das LP sie auch setzt (Leistung, Wärmewert und Budget > 0).
     ``heizstab_budget_gesamt_kwh`` ersetzt sie durch EINE Schranke über alle
     Slots — die Tagesbilanz kennt die Wärme des Tages aus der Messung.

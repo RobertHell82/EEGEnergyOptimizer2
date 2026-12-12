@@ -52,7 +52,7 @@ wenn das Ladelimit am Maximum steht oder die Batterie voll ist. Umgekehrt
 wartet Guard 1 (Ladelimit anheben) auf ``gesaettigt``.
 
 Der Heizstab IST eine Variable im LP (``heater_p`` in
-``chamo/opt_highs.py``, seit 2.1.1-dev2) und geht mit dem Wärmewert in die
+``chamo/model_lp_highs.py``, seit 2.1.1-dev2) und geht mit dem Wärmewert in die
 Zielfunktion — das Modell wirft Einspeisung bewusst weg, wenn die Wärme mehr
 bringt. Die frühere Aussage, Haralds Modell bleibe unverändert, gilt seitdem
 nicht mehr; siehe „Heizstab im Optimierungsmodell" in CLAUDE.md. Hier im

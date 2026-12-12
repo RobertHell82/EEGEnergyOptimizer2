@@ -1,4 +1,4 @@
-"""Nachweis der Modelländerungen in ``chamo/opt_highs.py`` (README § 1–7).
+"""Nachweis der Modelländerungen in ``chamo/`` (README § 1–8).
 
 Zwei Arten von Tests, beide über echte Pläne aus dem Replay-Korpus:
 
@@ -14,7 +14,8 @@ Zwei Arten von Tests, beide über echte Pläne aus dem Replay-Korpus:
   ============  =================================  ====================
   § 1           Heizstab nur aus PV-Überschuss      11 von 552
   § 2           kein Zukaufzwang                    79 von 192 (jeder 15. Plan)
-  § 2           immer ein Fahrplan (0,15–0,25 C)    9 von 288
+  § 2           immer ein Fahrplan (0,15–0,25 C)    9 von 288 (bis
+                                                   Haralds 84e65ed)
   § 2a          immer ein Fahrplan                  4 von 288
   § 2b          kein Zukaufzwang                    18 von 192
   § 2c          keine Einspeisung vor verfehltem    7 von 72
@@ -37,7 +38,7 @@ einhält (dann fällt unsere LOCAL CHANGE weg) oder neu gefasst werden muss.
 § 3 (Ladeziel) und § 5 (Netzladen) sind Wünsche, keine Modellfehler — sie
 haben keine Gegenprobe, ihre Regeln stehen in ``test_ladeziel.py``,
 ``test_netzladen*.py`` und ``test_replay_korpus.py``. § 6 (Solver-Status)
-ändert keine Rechnung, nur die Fehlermeldung.
+ist seit 655fa48 Haralds eigene Prüfung.
 """
 
 from __future__ import annotations
@@ -68,9 +69,10 @@ GEGENPROBEN = [
     # Energie fest, und das Haus kauft zu.
     ("2", "zukaufzwang", S(ANSFELDEN)),
     ("2", "zukaufzwang", S("sigenergy-a_2026-10-30_160125.json.gz", soc=25.0, ladeziel=100.0)),
-    # § 2 — Ansfelden 22.09.2026: die Schranke kennt keine Ladeleistung,
-    # bei wenig Ladeleistung und viel PV gibt es keinen Fahrplan.
-    ("2", "loesbar", S("kostal-a_2026-10-28_110255.json.gz", c_rate=0.15)),
+    # § 2 — Ansfelden 22.09.2026 (kein Fahrplan bei wenig Ladeleistung und
+    # viel PV): Haralds Schranke klemmt seit 84e65ed selbst auf die
+    # Ladeleistung, diese Gegenprobe trägt nicht mehr. Unser § 2a bleibt,
+    # weil seine Schranke weiter die ganze PV statt des Überschusses zählt.
     ("2a", "loesbar", S(ANSFELDEN, soc=25.0)),
     # § 2b — 08.10.2026: Schranke am Slot-Beginn verbot die Entladung im Slot,
     # das Haus kaufte seine Last zu.
@@ -120,7 +122,7 @@ def test_gegenprobe(abschnitt, regel, szenario):
     try:
         mn.opt_mit_rueckbau(abschnitt)
     except mn.RueckbauUnmoeglich as e:
-        pytest.skip(f"opt_highs.py hat sich geändert, Gegenprobe neu fassen: {e}")
+        pytest.skip(f"chamo/ hat sich geändert, Gegenprobe neu fassen: {e}")
 
     ohne = _verletzung(regel, szenario, abschnitt)
     assert ohne > 0.01, (
@@ -131,26 +133,14 @@ def test_gegenprobe(abschnitt, regel, szenario):
     assert mit <= 0.01, f"Unser Code verletzt „{regel}“ in {szenario.name}: {mit:.2f}"
 
 
-def test_jeder_rueckbau_passt_noch_auf_opt_highs():
+def test_jeder_rueckbau_passt_noch_auf_chamo():
     """Jede Rückbau-Stelle steht genau einmal im Quelltext.
 
-    Schlägt fehl, sobald opt_highs.py an einer der Stellen umgebaut wird —
+    Schlägt fehl, sobald chamo/ an einer der Stellen umgebaut wird —
     dann sind Gegenprobe und chamo/README.md nachzuziehen.
     """
     for abschnitt in mn.RUECKBAU:
         mn.rueckbau_quelle(abschnitt)
-
-
-def test_ohne_statuspruefung_kein_lesbarer_fehler():
-    """§ 6: Ohne Statusprüfung endet ein unlösbares Modell in einem Folgefehler.
-
-    Mit ihr nennt die Meldung den Solver-Status — die Telemetrie zählt
-    „infeasible“ nur deshalb als eigene Ursache. Unlösbar gemacht über den
-    Rückbau von § 2a, dessen Fundstelle oben belegt ist.
-    """
-    s = S(ANSFELDEN, soc=25.0)
-    with pytest.raises(RuntimeError, match="Solver-Status"):
-        mn.rechne(mn.inputs_fuer(s), "2a")
 
 
 # ---------------------------------------------------------------------------

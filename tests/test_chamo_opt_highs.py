@@ -1,16 +1,18 @@
-"""Tests für Haralds opt() auf HiGHS (``chamo/opt_highs.py``).
+"""Tests für Haralds opt() auf HiGHS (``chamo/opt.py`` + ``model_lp_highs.py``).
 
 Bis 2.1.96 lief ``opt()`` als Haralds optlang-Fassung über einen eigenen
 optlang-kompatiblen Adapter auf HiGHS (``highs_adapter.py``), und dieser Test
 verglich ihn Spalte für Spalte mit GLPK. Seit 2.1.97 ist ``opt_highs.py``
-Haralds eigene HiGHS-Fassung (highspy direkt), der Adapter ist weg. Dass der
+Haralds eigene HiGHS-Fassung (highspy direkt), der Adapter ist weg; seit
+2.1.101 in seiner Drei-Dateien-Struktur (opt.py, blackoutreserve.py,
+model_lp_highs.py). Dass der
 Wechsel nichts verändert, ist einmalig über den ganzen Replay-Korpus belegt
 (``chamo/README.md``, „Basis seit 2.1.97“); laufend prüfen das die
 Modelltests (``test_modell_nachweis``, ``test_replay_korpus``, …).
 
 Hier bleibt, was nur an der Solver-Anbindung hängt: ein energetisch
-konsistenter Fahrplan, ein lauter Fehler bei einem unlösbaren Modell (§ 6)
-und kein Solver-Protokoll auf stdout.
+konsistenter Fahrplan, ein lauter Fehler bei einem unlösbaren Modell und
+kein Solver-Protokoll auf stdout.
 
 Die chamo-Module werden absichtlich flach über den Ordnerpfad geladen, nicht
 über das Integrations-Package: so hängt der Test nicht an den
@@ -36,7 +38,7 @@ if str(CHAMO_DIR) not in sys.path:
     sys.path.insert(0, str(CHAMO_DIR))
 
 import config_dummy  # noqa: E402
-import opt_highs  # noqa: E402
+import opt as chamo_opt  # noqa: E402
 
 TZ = "Europe/Vienna"
 START = pd.Timestamp("2026-08-24 05:00", tz=TZ)
@@ -103,7 +105,7 @@ class _Config(config_dummy.Config):
 def test_fahrplan_ist_energetisch_konsistent():
     """Der Batterieverlauf muss zur geplanten Batterieleistung passen."""
     config = _Config()
-    table = opt_highs.opt(config, START)
+    table = chamo_opt.opt(config, START)
 
     assert len(table) == SLOTS
     assert not table[["grid_p", "battery_p", "battery"]].isna().to_numpy().any()
@@ -122,47 +124,25 @@ def test_fahrplan_ist_energetisch_konsistent():
     assert (table.grid_p.astype(float) >= -1e-6).all()
 
 
-def test_unloesbares_modell_meldet_den_solver_status():
-    """§ 6: ohne optimale Lösung ein lauter Fehler mit dem Status.
+def test_unloesbares_modell_meldet_den_solver_status(monkeypatch):
+    """Ohne optimale Lösung ein lauter Fehler mit dem Status.
 
-    ``__init__.py`` liest das Wort nach „Solver-Status:“ für die Telemetrie
-    aus — der Wortlaut ist deshalb Teil des Vertrags.
+    Die Prüfung ist Haralds (655fa48, früher unser § 6): ohne sie liest
+    highspy nach einem unlösbaren Modell still lauter Nullen aus.
+    ``__init__.py`` liest das Wort nach „Solver failed with status:“ für die
+    Telemetrie aus — der Wortlaut ist deshalb Teil des Vertrags.
     """
-    config = _Config()
-    # Über den Netzladen-Hook (§ 5) eine DC-Untergrenze, die keine Anlage
-    # schafft: 50 kW in jedem Slot. Die Schranken der Variablen bleiben
-    # gültig, erst der Solver stellt den Widerspruch fest.
-    config.netzladen = lambda parameters, surplus: pd.Series(50.0, index=parameters.index)
-    with pytest.raises(RuntimeError, match=r"Solver-Status: infeasible"):
-        opt_highs.opt(config, START)
+    import highspy
 
-
-def test_ohne_statuspruefung_ein_stiller_nullplan():
-    """Warum § 6 bleibt: highspy liefert ohne Prüfung KEINEN Fehler.
-
-    Haralds Fassung liest nach einem unlösbaren Modell einfach die Spalten
-    aus — alles 0. Für die Steuerung hieße das: ein gültig aussehender Plan
-    mit voller Batterie (``battery`` = 0 frei) und ohne Netzfluss.
-    """
-    quelle = (CHAMO_DIR / "opt_highs.py").read_text(encoding="utf-8")
-    pruefung = (
-        "\tif status != highspy.HighsModelStatus.kOptimal:\n"
-        "\t\traise RuntimeError(\"Optimierung ohne Lösung — Solver-Status: \"\n"
-        "\t\t\t+ model.modelStatusToString(status).lower())\n"
-    )
-    assert quelle.count(pruefung) == 1
-    import types
-
-    ohne = types.ModuleType("opt_highs_ohne_statuspruefung")
-    exec(compile(quelle.replace(pruefung, ""), "opt_highs_ohne", "exec"), ohne.__dict__)  # noqa: S102
-    config = _Config()
-    config.netzladen = lambda parameters, surplus: pd.Series(50.0, index=parameters.index)
-    table = ohne.opt(config, START)
-    assert (table[["grid_p", "battery_p", "battery"]].astype(float) == 0).all().all()
+    monkeypatch.setattr(
+        highspy.Highs, "getModelStatus",
+        lambda self: highspy.HighsModelStatus.kInfeasible)
+    with pytest.raises(RuntimeError, match=r"Solver failed with status: Infeasible"):
+        chamo_opt.opt(_Config(), START)
 
 
 def test_kein_solver_protokoll(capfd):
     """HiGHS druckt sein Protokoll sonst bei jedem Lauf — jede Minute ins HA-Log."""
-    opt_highs.opt(_Config(), START)
+    chamo_opt.opt(_Config(), START)
     out, err = capfd.readouterr()
     assert "HiGHS" not in out + err

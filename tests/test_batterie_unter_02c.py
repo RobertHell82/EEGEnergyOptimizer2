@@ -37,9 +37,9 @@ def _inputs(kapazitaet: float, leistung: float, min_soc: float = 20.0, pv_faktor
 
 
 def _tabelle(inputs):
-    from custom_components.eeg_energy_optimizer.chamo import opt_highs
+    from custom_components.eeg_energy_optimizer.chamo import opt as chamo_opt
 
-    return opt_highs.opt(sched.HAConfig(inputs), inputs.start)
+    return chamo_opt.opt(sched.HAConfig(inputs), inputs.start)
 
 
 @pytest.mark.parametrize(

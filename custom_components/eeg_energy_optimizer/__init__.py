@@ -515,9 +515,14 @@ def _check_schedule_health(schedule_state, status, mode, config, dedup, emit):
         # die drei haben nichts miteinander zu tun. Am 22.09.2026 kostete
         # genau das einen halben Tag Suche. Der Status ist ein festes Wort
         # aus HiGHS — kein Pfad, kein Anlagenname, nichts Schützenswertes.
-        if "Solver-Status:" in str(error):
-            status_wort = str(error).split("Solver-Status:")[-1].strip()[:30]
-            grund = f"{grund}: {status_wort}"[:80]
+        # Haralds Meldung seit dem Umstieg auf seine Drei-Dateien-Fassung:
+        # "Solver failed with status: Infeasible" (vorher unsere eigene mit
+        # "Solver-Status:").
+        for marke in ("Solver failed with status:", "Solver-Status:"):
+            if marke in str(error):
+                status_wort = str(error).split(marke)[-1].strip().lower()[:30]
+                grund = f"{grund}: {status_wort}"[:80]
+                break
         emit(
             category="schedule_solver",
             severity="error",
