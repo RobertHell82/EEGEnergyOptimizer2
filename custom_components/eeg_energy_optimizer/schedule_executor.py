@@ -1008,6 +1008,7 @@ class ScheduleExecutor:
             )
         finally:
             await self._heizstab_schritt(mode, now, pause_bis, schedule_state)
+            await self._auto_schritt(mode, now, pause_bis, schedule_state)
 
     async def _guard_cycle_wechselrichter(
         self,
@@ -1687,8 +1688,16 @@ class ScheduleExecutor:
             # bevor die Funktion an war).
             self._kappung_aktiv = False
             self.spitzenkappung = None
+            entlastung = (
+                self._auto_entlastung_kw()
+                if getattr(self._inverter, "supports_discharge_limit", False) else None
+            )
             if halten:
                 await self._entladedeckel_setzen(0.0, halten)
+            elif entlastung is not None:
+                await self._entladedeckel_setzen(
+                    entlastung, "Auto lädt aus dem Netz — Hausbatterie nur fürs Haus"
+                )
             else:
                 await self._entladedeckel_aufheben()
             return
@@ -1747,6 +1756,10 @@ class ScheduleExecutor:
             # Messung fehlt: Der Deckel bleibt, wie er ist.
             self.last_status = f"{self.last_status} · Spitzenkappung: {grund}"
             return
+        entlastung = self._auto_entlastung_kw()
+        if entlastung is not None and entlastung < deckel:
+            deckel = entlastung
+            grund = f"{grund}; Auto lädt aus dem Netz"
         await self._entladedeckel_setzen(deckel, f"Spitzenkappung: {grund}")
         self.spitzenkappung["deckel_kw"] = self._written_entladedeckel_kw
 
@@ -2073,6 +2086,110 @@ class ScheduleExecutor:
                 await hz.async_set_sollwert(0.0, "Regelung fehlgeschlagen")
             except Exception:  # noqa: BLE001
                 _LOGGER.debug("Heizstab: 0 nach Fehler nicht gesetzt", exc_info=True)
+
+    # ------------------------------------------------------------------
+    # Auto als Batterie (Beta, ambibox/auto_batterie.py)
+    # ------------------------------------------------------------------
+    def _auto_controller(self):
+        from .ambibox.auto_batterie import einstellung
+        from .power_readings import finde_ambibox
+
+        e = einstellung(self._config)
+        if not e.gueltig:
+            return None, e
+        try:
+            return finde_ambibox(self._hass, self._config), e
+        except Exception:  # noqa: BLE001
+            return None, e
+
+    def _auto_entlastung_kw(self) -> float | None:
+        """Entladedeckel der Hausbatterie, solange das Auto aus dem Netz lädt.
+
+        Die Hausbatterie deckt dann nur das Haus: Netzbezug + Entladung −
+        Ladeleistung des Autos. None = keine Netzladung des Autos.
+        """
+        controller, _ = self._auto_controller()
+        if controller is None or getattr(controller, "_auto_modus", None) != "netz":
+            return None
+        export = compute_grid_export_kw(self._hass, self._config)
+        batt = compute_battery_now_kw(self._hass, self._config)
+        if export is None or batt is None:
+            return None
+        z = controller.zustand
+        auto_laden = float(z.leistung_kw or 0.0) if z.richtung == "laden" else 0.0
+        return round(max(0.0, -export - batt - auto_laden), 2)
+
+    async def _auto_schritt(
+        self,
+        mode: str,
+        now: datetime,
+        pause_bis: datetime | None,
+        schedule_state: dict | None,
+    ) -> None:
+        """Sollwert fürs Auto bestimmen — nach Wechselrichter und Heizstab."""
+        from .ambibox.auto_batterie import entscheiden
+
+        controller, e = self._auto_controller()
+        if controller is None:
+            return
+        try:
+            if self._stillgelegt or pause_bis is not None or mode != MODE_EIN:
+                await controller.async_auto_aus("Optimierung aus")
+                return
+            if (now - self._created_at).total_seconds() < STARTUP_GRACE_SECONDS:
+                return
+            if not controller.auto_verfuegbar or controller.manuell_aktiv:
+                if controller.auto_aktiv and not controller.manuell_aktiv:
+                    await controller.async_auto_aus("Auto abgesteckt oder nicht steuerbar")
+                return
+            if not self._plan_is_fresh(schedule_state, now):
+                await controller.async_auto_aus("Kein frischer Fahrplan")
+                return
+            slot = slot_for((schedule_state or {}).get("slots"), now) or {}
+            try:
+                plan_auto_p = float(slot["auto_p"]) if slot.get("auto_p") is not None else None
+            except (TypeError, ValueError):
+                plan_auto_p = None
+            z = controller.zustand
+            ist = float(z.leistung_kw or 0.0)
+            ist = ist if z.richtung == "laden" else (-ist if z.richtung == "entladen" else 0.0)
+            netz_ober = None
+            if self._spitzenkappung_an():
+                grenze, _ = self._grenze_jetzt_kw()
+                export = compute_grid_export_kw(self._hass, self._config)
+                if export is not None:
+                    # Platz bis zur Grenze, das laufende Laden des Autos zählt mit.
+                    netz_ober = grenze - 0.3 + export + max(0.0, ist)
+            erzwungen = self._active_kind == "discharge"
+            ent = entscheiden(
+                e,
+                soc_pct=float(z.soc_pct),
+                auto_ist_kw=ist,
+                export_kw=compute_grid_export_kw(self._hass, self._config),
+                batterie_kw=compute_battery_now_kw(self._hass, self._config),
+                haus_kw=compute_house_load_kw(self._hass, self._config),
+                pv_kw=compute_pv_now_kw(self._hass, self._config),
+                plan_auto_p=plan_auto_p,
+                entladung_erzwungen=erzwungen,
+                min_laden_kw=z.min_charge_kw,
+                max_laden_kw=z.max_charge_kw,
+                max_entladen_kw=z.max_discharge_kw if z.bidirektional_faehig else 0.0,
+                netz_obergrenze_kw=netz_ober,
+            )
+            await controller.async_auto_setzen(ent.kw, ent.modus, ent.grund)
+        except Exception:  # noqa: BLE001 — das Auto darf den Takt nie kippen
+            _LOGGER.exception("Executor: Auto-Schritt fehlgeschlagen")
+            try:
+                await controller.async_auto_aus("Regelung fehlgeschlagen")
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("Auto: Ende nach Fehler fehlgeschlagen", exc_info=True)
+
+    def _spitzenkappung_an(self) -> bool:
+        try:
+            from .spitzenkappung import CONF_SPITZENKAPPUNG_ENABLED
+            return bool(self._config.get(CONF_SPITZENKAPPUNG_ENABLED))
+        except Exception:  # noqa: BLE001
+            return False
 
     # ------------------------------------------------------------------
     # Fahrplan-Frische

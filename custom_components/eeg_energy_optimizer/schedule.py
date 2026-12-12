@@ -546,6 +546,12 @@ class ScheduleInputs:
     spitzenreserve: dict | None = None
     # Obergrenze in Prozent; 100 = der Fahrplan darf bis voll planen
     max_soc_pct: float = 100.0
+    # Auto als Batterie (Beta, ambibox/auto_batterie.py): was der Plan vom
+    # angesteckten Auto zur Hausbatterie dazurechnet. 0 = zählt nicht.
+    auto_kapazitaet_kwh: float = 0.0
+    auto_inhalt_kwh: float = 0.0
+    auto_leistung_kw: float = 0.0
+    auto_info: dict | None = None
     # Ladeziel zum Ende der PV-Zeit in Prozent; 0 = aus (siehe HAConfig.ladeziel)
     ladeziel_pct: float = 0.0
     # „Vormittags bevorzugt netzdienlich": bis zu dieser Stunde (Ortszeit,
@@ -799,6 +805,21 @@ class HAConfig:
             0.0, min(inputs.battery_free_kwh - ueber_dem_deckel, self.battery_capacity)
         )
         self.battery_power_limit = inputs.battery_power_limit_kw
+        # Auto als Batterie: das Fenster des Autos kommt in kWh dazu — nur
+        # in den drei Werten, die opt() liest. Die Hausbatterie allein
+        # bleibt in ``haus_*``; nach dem Lösen teilt ``solve`` den Plan
+        # wieder auf (Auto zuletzt laden, zuerst entladen) und stellt die
+        # Hauswerte zurück, damit Ladestand, Gründe und Termine wie bisher
+        # für die Hausbatterie gelten.
+        self.haus_kapazitaet = self.battery_capacity
+        self.haus_frei = self.battery_free
+        self.haus_leistung = self.battery_power_limit
+        self.auto_kapazitaet = max(0.0, float(inputs.auto_kapazitaet_kwh or 0.0))
+        self.auto_inhalt = min(self.auto_kapazitaet, max(0.0, float(inputs.auto_inhalt_kwh or 0.0)))
+        if self.auto_kapazitaet > 0:
+            self.battery_capacity += self.auto_kapazitaet
+            self.battery_free += self.auto_kapazitaet - self.auto_inhalt
+            self.battery_power_limit += max(0.0, float(inputs.auto_leistung_kw or 0.0))
         self.ac_limit = inputs.ac_limit_kw
         self.battery_cost = inputs.battery_cost
         # Heizstab als bewertete Senke (siehe chamo.opt). Alle drei Werte
@@ -2026,6 +2047,35 @@ def _spitzenreserve_fuer_plan(
         # Ohne genug vergleichbare Tage gilt nur die Mindestreserve.
         "statistik": tage >= MIN_TAGE_SPITZENRESERVE,
     }
+
+
+def _auto_fuer_plan(hass, data, config, stamps, consumption, production):
+    """Auto als Batterie: Beitrag des angesteckten Autos zum Plan, oder None.
+
+    Nur im Modus Ein ohne Pause (wie die Spitzenreserve): Im Modus Aus
+    regelt niemand das Auto, ein Plan mit ihm rechnete gegen eine Batterie,
+    die es nicht gibt.
+    """
+    from .ambibox.auto_batterie import einstellung, plan_beitrag
+    from .power_readings import finde_ambibox
+
+    e = einstellung(config)
+    if not e.gueltig or not _steuert_gerade(data):
+        return None
+    try:
+        controller = finde_ambibox(hass, config)
+        if controller is None or not controller.auto_verfuegbar:
+            return None
+        z = controller.zustand
+        return plan_beitrag(
+            e, z.soc_pct, z.max_charge_kw,
+            z.max_discharge_kw if z.bidirektional_faehig else 0.0,
+            controller.abfahrt(),
+            list(stamps), list(consumption), list(production),
+        )
+    except Exception:  # noqa: BLE001 — ohne Auto plant es wie bisher
+        _LOGGER.debug("Auto als Batterie: Beitrag nicht bestimmbar", exc_info=True)
+        return None
 
 
 def _steuert_gerade(data: dict) -> bool:
@@ -3470,6 +3520,8 @@ async def async_collect_inputs(
         if bezug_reihe is not None:
             bezug_vorzug = eeg_bezug_vorzug(config, stamps, eeg_bedarf, eeg_ols_bezug)
 
+    auto_beitrag = _auto_fuer_plan(hass, data, config, stamps, consumption, production)
+
     inputs = ScheduleInputs(
         start=start,
         time_res_s=time_res_min * 60,
@@ -3522,6 +3574,10 @@ async def async_collect_inputs(
         min_soc_einstellung_pct=min_soc_einstellung,
         spitzenreserve=spitzenreserve_info,
         max_soc_pct=_max_soc_pct(config),
+        auto_kapazitaet_kwh=auto_beitrag.kapazitaet_kwh if auto_beitrag else 0.0,
+        auto_inhalt_kwh=auto_beitrag.inhalt_kwh if auto_beitrag else 0.0,
+        auto_leistung_kw=auto_beitrag.leistung_kw if auto_beitrag else 0.0,
+        auto_info=auto_beitrag.info if auto_beitrag else None,
         ladeziel_pct=ladeziel,
         netzdienlich_bis_stunde=netzdienlich_bis,
         netzdienlich_bonus=netzdienlich_bonus,
@@ -3822,6 +3878,33 @@ def netzladung_kw(slot: dict, ac_efficiency: float) -> float:
     return round(wert, 4) if wert > 0.005 else 0.0
 
 
+def _auto_aufteilen(config: "HAConfig", table) -> tuple[list[float], list[float]]:
+    """Plan der gemeinsamen Batterie auf Haus und Auto aufteilen.
+
+    Schreibt die Haus-Anteile in ``battery``/``battery_p`` zurück (so rechnet
+    alles danach — Ladestand, Netzladung, Gründe, Executor — mit der
+    Hausbatterie wie ohne Auto) und stellt ``config`` auf die Hauswerte
+    zurück. Rückgabe: Auto-Leistung (positiv = entladen) und Auto-Inhalt je
+    Slot.
+    """
+    from .ambibox.auto_batterie import lifo_aufteilen
+
+    gesamt = [config.battery_capacity - float(v) for v in table["battery"]]
+    haus, auto, hp, ap = lifo_aufteilen(
+        gesamt,
+        [float(v) for v in table["battery_p"]],
+        config.haus_kapazitaet,
+        config.haus_kapazitaet - config.haus_frei,
+        config.auto_inhalt,
+    )
+    table["battery"] = [config.haus_kapazitaet - h for h in haus]
+    table["battery_p"] = hp
+    config.battery_capacity = config.haus_kapazitaet
+    config.battery_free = config.haus_frei
+    config.battery_power_limit = config.haus_leistung
+    return ap, auto
+
+
 def solve(inputs: ScheduleInputs) -> dict[str, Any]:
     """Rechnet den Fahrplan. Läuft im Executor — hier kein hass-Zugriff."""
     from .chamo import opt as chamo_opt
@@ -3839,6 +3922,9 @@ def solve(inputs: ScheduleInputs) -> dict[str, Any]:
     started = time.monotonic()
     table = chamo_opt.opt(config, inputs.start)
     duration_ms = int((time.monotonic() - started) * 1000)
+    auto_spalten = None
+    if config.auto_kapazitaet > 0:
+        auto_spalten = _auto_aufteilen(config, table)
     # Dieselbe Bedingung wie ``heizstab_aktiv`` in chamo/model_lp_highs.py.
     heizstab_im_lp = (
         inputs.heizstab_max_kw > 0
@@ -3877,6 +3963,9 @@ def solve(inputs: ScheduleInputs) -> dict[str, Any]:
         )
         if inputs.netzladen_max_kw > 0 or inputs.spitzenreserve_netz_kw > 0:
             slot["netzladung"] = netzladung_kw(slot, HAConfig.ac_efficiency)
+        if auto_spalten is not None:
+            slot["auto_p"] = round(auto_spalten[0][len(slots)], 4)
+            slot["auto_kwh"] = round(auto_spalten[1][len(slots)], 3)
         slots.append(slot)
     # Puffertemperatur je Slot — Nachrechnung aus der geplanten Wärme, das
     # LP bleibt davon unberührt.
@@ -3897,6 +3986,8 @@ def solve(inputs: ScheduleInputs) -> dict[str, Any]:
     if inputs.spitzenreserve is not None:
         result["spitzenreserve"] = inputs.spitzenreserve
         result["min_soc_basis_pct"] = inputs.min_soc_basis_pct
+    if inputs.auto_info is not None:
+        result["auto"] = inputs.auto_info
     if inputs.min_soc_einstellung_pct is not None:
         result["min_soc_einstellung_pct"] = inputs.min_soc_einstellung_pct
     ladeziel = _ladeziel_termine(config, table, slots, inputs)
