@@ -501,6 +501,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     # aus den Auto-Sensoren; die sind live und brauchen kein Polling.
     websocket_api.async_register_command(hass, ws_probe_ambibox)
     websocket_api.async_register_command(hass, ws_ambibox_manual)
+    websocket_api.async_register_command(hass, ws_ambibox_abfahrt)
     # Diagnose der Ansteuerung (diagnose.py) — Einstellungen → System.
     websocket_api.async_register_command(hass, ws_get_diagnose)
     websocket_api.async_register_command(hass, ws_diagnose_start)
@@ -808,6 +809,12 @@ async def ws_save_config(
         new_data[CONF_AMBIBOX_CHARGE_SIGN] = vorzeichen
         # Den Steuerweg (ess/evcharger) gibt es seit 2.1.103 nicht mehr.
         new_data.pop("ambibox_steuerweg", None)
+        from .ambibox.auto_batterie import einstellung_pruefen
+
+        fehler_auto = einstellung_pruefen(new_data)
+        if fehler_auto:
+            connection.send_error(msg["id"], "invalid_config", fehler_auto)
+            return
 
     # Eigene PV-Prognose: die Flächenliste wird geprüft und normiert, denn
     # der Provider rechnet später ohne weitere Prüfung damit. Ein Azimut in
@@ -3764,6 +3771,47 @@ async def ws_probe_ambibox(
         connector,
     )
     connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "eeg_optimizer/ambibox_abfahrt",
+        vol.Optional("abfahrt"): vol.Any(None, str),
+    }
+)
+@websocket_api.async_response
+async def ws_ambibox_abfahrt(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    """Abfahrt des angesteckten Autos setzen (ISO-Zeit) oder löschen (None).
+
+    Auto als Batterie (Beta): Der Plan rechnet vom Auto nur so viel mit, wie
+    bis zur Abfahrt gebraucht wird. Offen wie die Pause — eine Bedienung,
+    keine Einstellung.
+    """
+    entry, data = _get_entry_data(hass, connection, msg)
+    if entry is None:
+        return
+    ambibox = data.get("ambibox")
+    if ambibox is None:
+        connection.send_error(msg["id"], "not_found", "Keine Wallbox eingerichtet.")
+        return
+    from datetime import datetime
+
+    roh = msg.get("abfahrt")
+    wann = None
+    if roh:
+        try:
+            wann = datetime.fromisoformat(roh)
+        except ValueError:
+            connection.send_error(msg["id"], "invalid_format", "Ungültige Zeit")
+            return
+        if wann.tzinfo is None:
+            wann = wann.astimezone()
+    ambibox.abfahrt_setzen(wann)
+    connection.send_result(msg["id"], {"success": True, "status": ambibox.status()})
 
 
 @websocket_api.require_admin

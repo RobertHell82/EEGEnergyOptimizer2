@@ -3236,6 +3236,9 @@ class EegOptimizerPanel extends HTMLElement {
       case "ambibox-stop":
         this._ambiboxManual("stop");
         break;
+      case "auto-abfahrt":
+        this._autoAbfahrtSetzen(dataset.wert);
+        break;
       case "test-ambibox":
         this._probeAmbiboxConnection(dataset.prefix || "");
         break;
@@ -8696,6 +8699,37 @@ class EegOptimizerPanel extends HTMLElement {
         </select>
         <div class="help-text">Welche Richtung die Wallbox als Laden versteht, steht in keiner Unterlage. Die Vorgabe folgt der einzigen bekannten fremden Umsetzung. Lädt das Auto beim Handbetrieb in die falsche Richtung oder gar nicht, hier umstellen.</div>
       </div>
+      <div class="field-group">
+        <label style="display:flex;align-items:center;gap:12px;cursor:pointer">
+          <input type="checkbox" data-field="${prefix}auto_batterie" ${d.auto_batterie ? "checked" : ""}>
+          <div>
+            <div style="font-weight:500">Auto als Batterie (Beta)</div>
+            <div class="help-text" style="margin-top:4px">Solange das Auto angesteckt ist, steuert der Optimizer die Wallbox selbst: Unter dem Mindestladezustand lädt es aus dem Netz, darüber nur mit PV-Überschuss, und über „Hausverbrauch decken ab“ zählt es im Fahrplan zur Hausbatterie dazu und versorgt das Haus. Ins Netz speist das Auto nicht.</div>
+          </div>
+        </label>
+      </div>
+      <div class="field-group">
+        <label>Kapazität des Autos (kWh)</label>
+        <input type="number" data-field="${prefix}auto_kapazitaet_kwh" value="${d.auto_kapazitaet_kwh ?? ""}" min="1" max="250" step="1">
+        <div class="help-text">Die meisten Autos melden sie der Wallbox nicht. Nutzbare Kapazität laut Datenblatt.</div>
+      </div>
+      <div class="field-group">
+        <label>Mindestladezustand (%) — darunter aus dem Netz laden</label>
+        <input type="number" data-field="${prefix}auto_min_pct" value="${d.auto_min_pct ?? 50}" min="0" max="100" step="5">
+      </div>
+      <div class="field-group">
+        <label>Hausverbrauch decken ab (%)</label>
+        <input type="number" data-field="${prefix}auto_haus_ab_pct" value="${d.auto_haus_ab_pct ?? 85}" min="0" max="100" step="5">
+        <div class="help-text">Was darüber liegt, zählt im Fahrplan zur Hausbatterie. Darunter lädt das Auto nur mit PV-Überschuss.</div>
+      </div>
+      <div class="field-group">
+        <label>Ladegrenze (%)</label>
+        <input type="number" data-field="${prefix}auto_max_pct" value="${d.auto_max_pct ?? 100}" min="0" max="100" step="5">
+      </div>
+      <div class="field-group">
+        <label>Ladeleistung aus dem Netz (kW)</label>
+        <input type="number" data-field="${prefix}auto_netz_kw" value="${d.auto_netz_kw ?? 3.7}" min="1.4" max="22" step="0.1">
+      </div>
       <button class="btn-secondary btn-tap" data-action="test-ambibox" data-prefix="${prefix}" ${this._ambiboxProbing ? "disabled" : ""} style="margin-top:4px">
         <ha-icon icon="mdi:lan-connect" style="--mdc-icon-size:16px;vertical-align:middle"></ha-icon>
         ${this._ambiboxProbing ? "Teste…" : "Verbindung testen"}
@@ -11903,7 +11937,7 @@ class EegOptimizerPanel extends HTMLElement {
     }
 
     return rahmen(
-      `<div>Auto: ${teile.join(" · ")}</div>${balken}${stoerungen}${this._autoHandbetrieb(a)}`,
+      `<div>Auto: ${teile.join(" · ")}</div>${balken}${stoerungen}${this._autoBatterieZeile(a)}${this._autoHandbetrieb(a)}`,
       farbe === "var(--secondary-text-color)" ? null : farbe
     );
   }
@@ -11959,6 +11993,58 @@ class EegOptimizerPanel extends HTMLElement {
   // Laden und Entladen von Hand. Nur im Expertenmodus: Es ist ein Testweg,
   // kein Alltagsknopf — der Fahrplan steuert die Wallbox nicht, und was die
   // Box aus einem Sollwert macht, ist noch nicht abschließend geklärt.
+  // Auto als Batterie (Beta): was die Automatik gerade tut, und die Abfahrt.
+  _autoBatterieZeile(a) {
+    if (!this._config?.auto_batterie) return "";
+    const abfahrt = a.abfahrt ? new Date(a.abfahrt) : null;
+    const abfahrtText = abfahrt
+      ? `${abfahrt.toLocaleString("de-AT", { weekday: "short", hour: "2-digit", minute: "2-digit" })}${a.abfahrt_quelle === "box" ? " (laut Wallbox)" : ""}`
+      : "unbekannt";
+    const busy = this._autoAbfahrtBusy ? "disabled" : "";
+    return `
+      <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--divider-color,#e0e0e0);font-size:12px">
+        <div><strong>Auto als Batterie:</strong> ${this._escapeHtml(String(a.automatik_grund || "wartet"))}</div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px">
+          <span>Abfahrt: ${this._escapeHtml(abfahrtText)}</span>
+          <button class="btn-secondary btn-tap" data-action="auto-abfahrt" data-wert="morgen7" ${busy}>morgen 7:00</button>
+          <button class="btn-secondary btn-tap" data-action="auto-abfahrt" data-wert="2h" ${busy}>in 2 h</button>
+          <input type="time" data-auto-abfahrt-zeit style="width:90px">
+          <button class="btn-secondary btn-tap" data-action="auto-abfahrt" data-wert="zeit" ${busy}>setzen</button>
+          <button class="btn-secondary btn-tap" data-action="auto-abfahrt" data-wert="keine" ${busy}>weiß nicht</button>
+        </div>
+      </div>`;
+  }
+
+  async _autoAbfahrtSetzen(wert) {
+    if (!this._hass || this._autoAbfahrtBusy) return;
+    const jetzt = new Date();
+    let wann = null;
+    if (wert === "morgen7") {
+      wann = new Date(jetzt); wann.setDate(wann.getDate() + 1); wann.setHours(7, 0, 0, 0);
+    } else if (wert === "2h") {
+      wann = new Date(jetzt.getTime() + 2 * 3600 * 1000);
+    } else if (wert === "zeit") {
+      const feld = this.shadowRoot?.querySelector("[data-auto-abfahrt-zeit]");
+      const [h, m] = String(feld?.value || "").split(":").map(Number);
+      if (!Number.isFinite(h) || !Number.isFinite(m)) return;
+      wann = new Date(jetzt); wann.setHours(h, m, 0, 0);
+      if (wann <= jetzt) wann.setDate(wann.getDate() + 1);
+    }
+    this._autoAbfahrtBusy = true;
+    this._render();
+    try {
+      await this._hass.callWS({
+        type: "eeg_optimizer/ambibox_abfahrt",
+        abfahrt: wann ? wann.toISOString() : null,
+      });
+    } catch (e) {
+      console.warn("Abfahrt nicht gesetzt", e);
+    } finally {
+      this._autoAbfahrtBusy = false;
+      this._render();
+    }
+  }
+
   _autoHandbetrieb(a) {
     if (!this._config?.expert_mode) return "";
     const laeuft = !!a.manuell_aktiv;

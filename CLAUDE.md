@@ -952,7 +952,27 @@ the *Auto* sensors rather than calling a WebSocket command: the controller
 writes them on every poll and the panel is subscribed, so the display is live
 without any polling of its own.
 
-**Manual test (`ambibox_manual`)** is the only write path. Since 2.1.101 it
+**Auto als Batterie (Beta, `auto_batterie`, `ambibox/auto_batterie.py`)**
+— Harald/Sommer idea, interim version (decision 12.12.2026). Car "present" =
+connected, steerable, SOC and ESS block (`auto_verfuegbar`). Thresholds
+`auto_min_pct` (below: grid charge at `auto_netz_kw`, home battery capped via
+the discharge limit to house-only, `_auto_entlastung_kw`, cap drivers only;
+under the Spitzenkappung limit), `auto_max_pct` (PV surplus: regulate export
+≈ 0.3 kW, the home battery takes first), `auto_haus_ab_pct` (the window up to
+`auto_max_pct` × `auto_kapazitaet_kwh` joins the LP battery in `HAConfig`
+— capacity, free room, power — only in mode Ein without pause; after
+`opt()` `_auto_aufteilen` splits LIFO, car last in / first out, writes the
+home share back to `battery`/`battery_p` and adds `auto_p`/`auto_kwh` per
+slot, so SOC, reasons and executor stay home-battery). No `LOCAL CHANGE`.
+Departure (`ambibox_abfahrt` WS, open like the pause; else the box's
+seconds-to-departure) limits the counted content to the house deficit and
+the room to the PV surplus until then — `opt()` has one scalar capacity.
+Executor `_auto_schritt` after the heater: `auto_p > 0` → car covers house
+deficit (not during forced discharge), never exports. Controller
+`async_auto_setzen` / `async_auto_aus` (0 W + Nachlauf); the manual test
+has priority.
+
+**Manual test (`ambibox_manual`)** is a second write path. Since 2.1.101 it
 writes to sidOS's **ESS block** (holding 4000 + 100·n: Target Power, Wake Up;
 input 6000 + 100·n with the `ESS State`), not to the EV-charger block (holding
 3000). The setting `ambibox_steuerweg` (`ess` / `evcharger`) existed in

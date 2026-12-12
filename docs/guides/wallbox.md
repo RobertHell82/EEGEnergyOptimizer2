@@ -80,6 +80,26 @@ Der Start wird verweigert, wenn kein Fahrzeug angesteckt ist, wenn die Wallbox e
 > [!WARNING]
 > **Der Test ist für jemanden, der am Auto steht.** Er ist keine Ladesteuerung für den Alltag. Starte ihn nur, wenn du Wallbox und Fahrzeug dabei beobachtest.
 
+## Auto als Batterie (Beta)
+
+Mit dem Schalter **Auto als Batterie** in den Wallbox-Einstellungen steuert der Optimizer das Auto selbst, solange es angesteckt ist und die Wallbox es als steuerbar meldet. Was er tut, hängt vom Ladestand des Autos ab:
+
+| Ladestand | Was passiert |
+|---|---|
+| unter **Mindestladezustand** (Vorgabe 50 %) | Das Auto lädt aus dem Netz, mit der eingestellten Leistung. Die Hausbatterie gibt dafür nichts her, sie versorgt weiter nur das Haus. |
+| bis zur **Ladegrenze** (Vorgabe 100 %) | Das Auto lädt nur mit PV-Überschuss, also mit dem, was die Hausbatterie nicht nimmt und sonst ins Netz ginge. |
+| über **„Hausverbrauch decken ab“** (Vorgabe 85 %) | Der Teil über dieser Schwelle zählt im Fahrplan zur Hausbatterie dazu. Sieht der Plan eine Entladung vor, versorgt zuerst das Auto das Haus. |
+
+Ins Netz speist das Auto nicht. Bei einer geplanten Einspeisung aus der Hausbatterie wartet es.
+
+Die **Kapazität des Autos** musst du eintragen, die meisten Autos melden sie der Wallbox nicht.
+
+**Abfahrt:** In der Statuskarte kannst du angeben, wann das Auto wieder wegfährt („morgen 7:00“, „in 2 h“ oder eine Uhrzeit). Ist eine Abfahrt bekannt, rechnet der Plan vom Auto nur so viel Energie mit, wie das Haus bis dahin braucht, und nur so viel freien Platz, wie bis dahin PV-Überschuss kommt. So verkauft er am Abend keine Energie, die morgens mit dem Auto wegfährt. Eine Abfahrt, die du in der Ambibox-App eingestellt hast, gilt auch. Ohne Angabe rechnet der Plan, als bliebe das Auto da. Die Angabe gilt bis zum Abstecken.
+
+Die Automatik läuft nur im Modus **Ein** ohne Pause. Ein Handtest hat Vorrang. Beim Abstecken, im Modus Aus oder bei einer Pause schreibt der Optimizer 0 W und überwacht den Stopp wie beim Handtest. Was die Automatik gerade tut, steht in der Statuskarte und im Aktivitätsprotokoll.
+
+Den Entladedeckel der Hausbatterie haben nur Huawei, Fronius, SMA und SolaX. Bei anderen Wechselrichtern kann die Hausbatterie beim Netzladen des Autos mitentladen.
+
 ## Offene Punkte
 
 Drei Fragen beantwortet der Hersteller nicht. Dafür gibt es den manuellen Test:

@@ -111,6 +111,35 @@
 <p>Der Start wird verweigert, wenn kein Fahrzeug angesteckt ist, wenn die Wallbox es als nicht steuerbar meldet und — nur beim Entladen — wenn es weder über ISO 15118-20 lädt noch eine Entladeleistung meldet. Der Grund steht unter den Knöpfen.</p>
 <div class="guide-alert warning"><p><strong>Der Test ist für jemanden, der am Auto steht.</strong> Er ist keine Ladesteuerung für den Alltag. Starte ihn nur, wenn du Wallbox und Fahrzeug dabei beobachtest.</p></div>
 
+<h3>Auto als Batterie (Beta)</h3>
+<p>Mit dem Schalter <strong>Auto als Batterie</strong> in den Wallbox-Einstellungen steuert der Optimizer das Auto selbst, solange es angesteckt ist und die Wallbox es als steuerbar meldet. Was er tut, hängt vom Ladestand des Autos ab:</p>
+<table>
+<thead>
+<tr>
+<th>Ladestand</th>
+<th>Was passiert</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>unter <strong>Mindestladezustand</strong> (Vorgabe 50 %)</td>
+<td>Das Auto lädt aus dem Netz, mit der eingestellten Leistung. Die Hausbatterie gibt dafür nichts her, sie versorgt weiter nur das Haus.</td>
+</tr>
+<tr>
+<td>bis zur <strong>Ladegrenze</strong> (Vorgabe 100 %)</td>
+<td>Das Auto lädt nur mit PV-Überschuss, also mit dem, was die Hausbatterie nicht nimmt und sonst ins Netz ginge.</td>
+</tr>
+<tr>
+<td>über <strong>„Hausverbrauch decken ab“</strong> (Vorgabe 85 %)</td>
+<td>Der Teil über dieser Schwelle zählt im Fahrplan zur Hausbatterie dazu. Sieht der Plan eine Entladung vor, versorgt zuerst das Auto das Haus.</td>
+</tr>
+</tbody>
+</table>
+<p>Ins Netz speist das Auto nicht. Bei einer geplanten Einspeisung aus der Hausbatterie wartet es.</p>
+<p>Die <strong>Kapazität des Autos</strong> musst du eintragen, die meisten Autos melden sie der Wallbox nicht.</p>
+<p><strong>Abfahrt:</strong> In der Statuskarte kannst du angeben, wann das Auto wieder wegfährt („morgen 7:00“, „in 2 h“ oder eine Uhrzeit). Ist eine Abfahrt bekannt, rechnet der Plan vom Auto nur so viel Energie mit, wie das Haus bis dahin braucht, und nur so viel freien Platz, wie bis dahin PV-Überschuss kommt. So verkauft er am Abend keine Energie, die morgens mit dem Auto wegfährt. Eine Abfahrt, die du in der Ambibox-App eingestellt hast, gilt auch. Ohne Angabe rechnet der Plan, als bliebe das Auto da. Die Angabe gilt bis zum Abstecken.</p>
+<p>Die Automatik läuft nur im Modus <strong>Ein</strong> ohne Pause. Ein Handtest hat Vorrang. Beim Abstecken, im Modus Aus oder bei einer Pause schreibt der Optimizer 0 W und überwacht den Stopp wie beim Handtest. Was die Automatik gerade tut, steht in der Statuskarte und im Aktivitätsprotokoll.</p>
+<p>Den Entladedeckel der Hausbatterie haben nur Huawei, Fronius, SMA und SolaX. Bei anderen Wechselrichtern kann die Hausbatterie beim Netzladen des Autos mitentladen.</p>
 <h3>Offene Punkte</h3>
 <p>Drei Fragen beantwortet der Hersteller nicht. Dafür gibt es den manuellen Test:</p>
 <ol>

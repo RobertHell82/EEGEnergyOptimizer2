@@ -185,3 +185,25 @@ async def test_abfahrt_aus_panel_vor_box_und_weg_beim_abstecken():
     c._deuten = MagicMock(return_value=dataclasses.replace(c._zustand, verbunden=False))
     await c.async_lesen()
     assert c._abfahrt_manuell is None
+
+
+async def test_ws_abfahrt_setzt_und_loescht():
+    from custom_components.eeg_energy_optimizer import websocket_api as wsa
+
+    ambibox = MagicMock()
+    ambibox.status.return_value = {}
+    conn = MagicMock()
+    hass = MagicMock()
+    orig = wsa._get_entry_data
+    wsa._get_entry_data = lambda h, c, m: (MagicMock(), {"ambibox": ambibox})
+    try:
+        handler = getattr(wsa.ws_ambibox_abfahrt, "__wrapped__", wsa.ws_ambibox_abfahrt)
+        await handler(hass, conn, {"id": 1, "abfahrt": "2026-12-13T07:00:00+01:00"})
+        wann = ambibox.abfahrt_setzen.call_args.args[0]
+        assert wann.hour == 7 and wann.tzinfo is not None
+        await handler(hass, conn, {"id": 2, "abfahrt": None})
+        assert ambibox.abfahrt_setzen.call_args.args[0] is None
+        await handler(hass, conn, {"id": 3, "abfahrt": "morgen"})
+        conn.send_error.assert_called_once()
+    finally:
+        wsa._get_entry_data = orig

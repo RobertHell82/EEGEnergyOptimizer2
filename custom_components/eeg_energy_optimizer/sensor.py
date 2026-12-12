@@ -1591,6 +1591,11 @@ class AutoStatusSensor(_AutoSensor):
             "steuermodus": st.get("control_mode_text"),
             # sidOS-Speicherebene: wer die Box gerade führt (ESS State).
             "sidos_modus": st.get("ess_state_text"),
+            # Auto als Batterie (Beta)
+            "automatik": st.get("auto_modus"),
+            "automatik_grund": st.get("auto_grund"),
+            "abfahrt": st.get("abfahrt"),
+            "abfahrt_quelle": st.get("abfahrt_quelle"),
             "kapazitaet_kwh": st.get("kapazitaet_kwh"),
             "energie_kwh": st.get("energie_kwh"),
             "batteriegesundheit_pct": st.get("soh_pct"),

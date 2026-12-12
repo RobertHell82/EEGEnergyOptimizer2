@@ -78,6 +78,8 @@ GESICHERT = {
 #    normale Benutzer). Ein Gate hier würde die Bedienung einschränken, ohne
 #    etwas zu schützen.
 OFFEN = {
+    # Abfahrt des Autos (Auto als Batterie): Bedienung wie die Pause.
+    "eeg_optimizer/ambibox_abfahrt",
     "eeg_optimizer/get_config",
     "eeg_optimizer/check_prerequisites",
     "eeg_optimizer/get_activity_log",
