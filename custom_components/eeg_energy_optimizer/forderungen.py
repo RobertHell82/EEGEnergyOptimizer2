@@ -91,6 +91,25 @@ def ladeleistung_aus_dc(angebot_kw: float, kapazitaet_kwh: float) -> float:
     return (angebot_kw + 3.0 * r * stufe) / (1.0 + 2.0 * r)
 
 
+def ladeleistung_aus_netz(
+    netz_kw: float, eta: float, kapazitaet_kwh: float, pv_kw: float = 0.0
+) -> float:
+    """Batterieleistung aus dem Netz bei ``netz_kw`` Raum am Zähler.
+
+    Seit Haralds Drei-Dateien-Struktur (2.1.101) gehen die gestuften
+    Batterieverluste auf der AC-Seite ab. Lädt die Batterie aus dem Netz und
+    zugleich mit ``pv_kw`` aus der PV (das Haus lebt dann aus dem Netz), zahlt
+    der Zähler die Verluste der GANZEN Ladeleistung: Bezug = Haus + x +
+    Verluste(pv + eta·x). Ohne diesen Abzug lag der geplante Bezug um die
+    Verluste über der Netzgrenze (Replay-Korpus: 3,14 kW bei 3,0 kW mittags).
+    Gelöst über ``ladeleistung_aus_dc`` (p + Verluste(p) = eta·netz + pv) —
+    eine Spur vorsichtig, weil die Verluste dort ungewichtet zählen (eta ≤ 1).
+    Rückgabe: der Teil aus dem Netz, DC, ≥ 0."""
+    pv = max(pv_kw, 0.0)
+    gesamt = ladeleistung_aus_dc(max(netz_kw, 0.0) * eta + pv, kapazitaet_kwh)
+    return max(gesamt - pv, 0.0)
+
+
 def entladeleistung_fuer_dc(bedarf_kw: float, kapazitaet_kwh: float) -> float:
     """Umkehrung fürs Entladen: die Batterieleistung p, für die
     ``p − Verluste(p)`` genau den DC-Bedarf deckt."""
@@ -432,6 +451,14 @@ class Forderungen:
 
     # -- Netzgrenzen ----------------------------------------------------
 
+    def _netz_in_batterie(self, k: int, netz_kw: float) -> float:
+        """DC-Ladeleistung aus ``netz_kw`` Raum am Zähler in Slot ``k`` —
+        Verluste eingerechnet, auch die der PV-Ladung im selben Slot
+        (``ladeleistung_aus_netz``)."""
+        a = self.akku
+        pv = min(self.lage.pv[k], a.leistung) if self.lage.pv else 0.0
+        return ladeleistung_aus_netz(netz_kw, a.eta, a.kapazitaet, pv)
+
     def netz_erlaubt_kw(self, max_kw: float, haus: list[float] | None = None) -> list[float]:
         """Was die Batterie je Slot höchstens aus dem Netz ziehen darf (kW, AC).
 
@@ -534,10 +561,11 @@ class Forderungen:
         fest = self._fest()
         wandlung = self.akku.eta ** 2
         aufschlag = float(self.v.battery_cost or 0.0) + float(self.v.netzladen_vorteil or 0.0)
-        # Netz → Batterie geht durch den Wechselrichter: aus 1 kW am Zähler
-        # kommen eta kW in der Batterie an (Haralds acdc_efficiency, seit
-        # 2.1.101 im Modell; vorher galt Netzladen dem LP als verlustfrei).
-        grenzen = [-kw * self.akku.eta for kw in self.netz_erlaubt_kw(max_kw)]
+        # Netz → Batterie geht durch den Wechselrichter (Haralds
+        # acdc_efficiency, seit 2.1.101 im Modell; vorher galt Netzladen dem
+        # LP als verlustfrei), die Batterieverluste gehen zusätzlich über den
+        # Zähler (``ladeleistung_aus_netz``).
+        grenzen = [-self._netz_in_batterie(k, kw) for k, kw in enumerate(self.netz_erlaubt_kw(max_kw))]
         untergrenze = [0.0] * self.n
         self.ersetzt_preis: list[float | None] = [None] * self.n
         von = 0
@@ -798,7 +826,10 @@ class Forderungen:
             gewaehlt[min(kandidaten, key=lambda j: (preise[j], -j))] = True
         if not any(gewaehlt):
             return None
-        return [-netz[k] * a.eta if gewaehlt[k] else 0.0 for k in range(self.n)]
+        return [
+            -self._netz_in_batterie(k, netz[k]) if gewaehlt[k] else 0.0
+            for k in range(self.n)
+        ]
 
     # -- Ergebnis für die Hooks -----------------------------------------
 

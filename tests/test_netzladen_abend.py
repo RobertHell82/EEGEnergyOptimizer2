@@ -29,9 +29,9 @@ def lp():
 MITTAG = 0.19
 
 
-def _abend(pv=0.1, abend=50.0, ladeziel=100.0, **kw):
+def _abend(pv=0.1, abend=50.0, ladeziel=100.0, mittag=MITTAG, **kw):
     return dataclasses.replace(
-        _inputs(pv=pv, mittag=MITTAG, ladeziel=ladeziel, **kw), netzladen_abend_pct=abend
+        _inputs(pv=pv, mittag=mittag, ladeziel=ladeziel, **kw), netzladen_abend_pct=abend
     )
 
 
@@ -89,9 +89,19 @@ def test_nur_bis_zum_schwellwert_nicht_bis_zum_ladeziel():
         assert soc <= 51.0, soc
 
 
+# Mittags billig genug, dass sich der Umweg durch den Wechselrichter
+# (acdc 0,95) und die Verluststufe über 0,1 C (4 %) lohnt: 17 / (0,95 · 0,96)
+# = 18,6 ct < 20,1 ct. Bei 19 ct (``MITTAG``) sind es 20,8 ct — dann lädt der
+# Plan richtig am Nachmittag aus der PV und kauft dafür das Haus zu 20,1 ct
+# (seit 2.1.101; vorher war Netzladen verlustfrei und 19 ct gewann immer).
+# Wirtschaftlich bleibt der Mittag trotzdem nicht: 20,1 · 0,95² − 2 = 16,1 ct.
+MITTAG_LOHNT = 0.17
+
+
 def test_geladen_wird_im_billigen_fenster_vor_dem_pv_ende():
-    plan = sched.solve(_abend(abend=50.0))
-    ohne = sched.solve(_abend(abend=0.0))
+    plan = sched.solve(_abend(abend=50.0, mittag=MITTAG_LOHNT))
+    ohne = sched.solve(_abend(abend=0.0, mittag=MITTAG_LOHNT))
+    assert _netzladung_kwh(ohne) == 0.0
     termine = [datetime.fromisoformat(t["t"]) for t in plan["netzladen_abend"]["termine"]]
     # Nur Slots, in denen die Batterie lädt: Mehrbezug in der Nacht ist das
     # Haus, nicht die Mindestladung.
@@ -104,9 +114,7 @@ def test_geladen_wird_im_billigen_fenster_vor_dem_pv_ende():
         assert any(t <= termin and t.date() == termin.date() for termin in termine), slot["t"]
         if 10 <= t.hour < 16:
             im_fenster += menge
-    # Fast alles im billigen Fenster. Seit 2.1.101 (Netzladen mit Verlust)
-    # lässt der Plan am Rand auch das Haus zukaufen, damit die PV lädt —
-    # gleich teuer, eine Viertelstunde früher (09:45).
+    # Fast alles im billigen Fenster.
     assert im_fenster >= 0.8 * sum(m for _, m in geladen)
 
 

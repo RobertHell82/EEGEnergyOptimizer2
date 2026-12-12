@@ -53,6 +53,13 @@ Was sich in der Physik geändert hat und wie `HAConfig` es auffängt:
   `forderungen.py` noch die Vergleichsrechnung.
 * **Netz → Batterie** geht durch `acdc_efficiency` = 0,95. Vorher war Laden
   aus dem Netz im Modell verlustfrei (siehe § 5).
+  Weil die Batterieverluste jetzt über den Zähler gehen, rechnet
+  `forderungen.ladeleistung_aus_netz` die Netzgrenze je Slot auf die
+  Ladeleistung zurück, inklusive der Verluste einer gleichzeitigen PV-Ladung.
+  Sonst lag der Bezug um die Verluste über der Grenze (bis 0,14 kW).
+  Netzladen lohnt sich jetzt erst, wenn der Strom nach Wandlung und
+  Verluststufe billiger ist. Bei knappem Preisabstand lädt der Plan lieber
+  aus der PV und kauft dafür das Haus zu.
 * Die Preise in `parameters` sind €/kWh, nicht mehr € je Slot.
   `HAConfig._lage` teilt deshalb nicht mehr durch `p2e`.
 
