@@ -768,4 +768,20 @@ AMBIBOX_KEEPALIVE_S = 10
 # hinterlassen, das unbeaufsichtigt weiterläuft: Nach Ablauf wird gestoppt,
 # auch wenn niemand mehr hinsieht.
 AMBIBOX_MANUAL_MAX_MINUTES = 60
+
+# Auto als Batterie (Beta, ambibox/auto_batterie.py). Drei Schwellen am
+# Ladestand des Autos: darunter aus dem Netz laden, bis zur Ladegrenze mit
+# PV-Überschuss, über „Hausverbrauch decken ab“ zählt das Fenster bis zur
+# Ladegrenze im Fahrplan zur Hausbatterie. Die Kapazität ist eine Einstellung,
+# weil Autos über ISO 15118-2 keine melden (Ansfelden: 0,0 kWh).
+CONF_AUTO_BATTERIE = "auto_batterie"
+CONF_AUTO_KAPAZITAET_KWH = "auto_kapazitaet_kwh"
+CONF_AUTO_MIN_PCT = "auto_min_pct"
+CONF_AUTO_HAUS_AB_PCT = "auto_haus_ab_pct"
+CONF_AUTO_MAX_PCT = "auto_max_pct"
+CONF_AUTO_NETZ_KW = "auto_netz_kw"
+DEFAULT_AUTO_MIN_PCT = 50.0
+DEFAULT_AUTO_HAUS_AB_PCT = 85.0
+DEFAULT_AUTO_MAX_PCT = 100.0
+DEFAULT_AUTO_NETZ_KW = 3.7
 DEFAULT_AMBIBOX_MANUAL_MINUTES = 15

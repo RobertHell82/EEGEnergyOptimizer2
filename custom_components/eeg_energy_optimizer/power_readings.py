@@ -522,6 +522,29 @@ def compute_heizstab_kw(hass: Any, config: dict) -> float:
         return 0.0
 
 
+def finde_ambibox(hass: Any, config: dict) -> Any:
+    """Der Ambibox-Controller dieses Eintrags (über die Config-Identität,
+    sonst über den Host) — None ohne Wallbox."""
+    if not ambibox_enabled(config):
+        return None
+    eintraege = [
+        data for data in (hass.data.get(DOMAIN) or {}).values()
+        if isinstance(data, dict)
+    ]
+    eigener = next((d for d in eintraege if d.get("config") is config), None)
+    if eigener is None:
+        host = ambibox_host(config)
+        eigener = next(
+            (
+                d for d in eintraege
+                if d.get("ambibox") is not None
+                and ambibox_host(d.get("config") or {}) == host
+            ),
+            None,
+        )
+    return None if eigener is None else eigener.get("ambibox")
+
+
 def compute_auto_kw(hass: Any, config: dict) -> float:
     """Leistung am Auto in kW — positiv beim Laden, negativ beim Rückspeisen.
 
@@ -536,22 +559,7 @@ def compute_auto_kw(hass: Any, config: dict) -> float:
     if not ambibox_enabled(config):
         return 0.0
     try:
-        eintraege = [
-            data for data in (hass.data.get(DOMAIN) or {}).values()
-            if isinstance(data, dict)
-        ]
-        eigener = next((d for d in eintraege if d.get("config") is config), None)
-        if eigener is None:
-            host = ambibox_host(config)
-            eigener = next(
-                (
-                    d for d in eintraege
-                    if d.get("ambibox") is not None
-                    and ambibox_host(d.get("config") or {}) == host
-                ),
-                None,
-            )
-        controller = None if eigener is None else eigener.get("ambibox")
+        controller = finde_ambibox(hass, config)
         if controller is None or not controller.verfuegbar:
             return 0.0
         z = controller.zustand

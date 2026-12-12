@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 import math
 import time
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -340,6 +341,14 @@ class AmbiboxController:
         self._nachlauf_bis: float | None = None
         self._nachlauf_treffer = 0
         self._nachlauf_hart = False
+        # Auto als Batterie (Beta): Sollwert der Automatik in kW (positiv =
+        # laden), gesetzt vom Executor alle 30 s, nachgeschrieben im
+        # Keepalive. None = Automatik führt nicht. Ein Handtest hat Vorrang.
+        self._auto_soll_kw: float | None = None
+        self._auto_modus: str | None = None
+        self._auto_grund: str | None = None
+        # Abfahrt, im Panel eingegeben; gilt bis zum Abstecken.
+        self._abfahrt_manuell: datetime | None = None
         # Beobachter für Protokoll und Telemetrie, gesetzt von __init__.py.
         # Ohne sie (Tests, Setup-Reihenfolge) läuft alles wie zuvor.
         self._protokoll: Callable[[str, str], None] | None = None
@@ -419,6 +428,9 @@ class AmbiboxController:
         self._roh_ess = await self._nebenlesen("async_read_ess")
         self._roh_ess_holding = await self._nebenlesen("async_read_ess_holding")
         self._ess_deuten(self._zustand, self._roh_ess)
+        if not self._zustand.verbunden:
+            # Abgesteckt: Die eingegebene Abfahrt gehört zu diesem Besuch.
+            self._abfahrt_manuell = None
         self._gelesen = True
         self._statuswechsel_protokollieren()
         self._melden()
@@ -775,11 +787,7 @@ class AmbiboxController:
         # stoppen, falls die Box trotzdem weiterlädt (``_nachlauf_schritt``).
         ok = await self._treiber.async_write_ess_target_power(0)
         if war_aktiv:
-            jetzt = time.time()
-            self._nachlauf_seit = jetzt
-            self._nachlauf_bis = jetzt + AMBIBOX_NACHLAUF_S
-            self._nachlauf_treffer = 0
-            self._nachlauf_hart = False
+            self._nachlauf_starten()
         self._letzter_sollwert_w = 0
         if war_aktiv:
             _LOGGER.info("Ambibox: manueller Test beendet (%s) | %s", grund, self._log_codes())
@@ -798,6 +806,12 @@ class AmbiboxController:
         if self._treiber is None:
             return
         if not self.manuell_aktiv:
+            if self._auto_soll_kw is not None:
+                if not self.auto_verfuegbar:
+                    await self.async_auto_aus("Auto abgesteckt oder nicht steuerbar")
+                else:
+                    await self._auto_schreiben()
+                return
             if self._nachlauf_bis is not None:
                 await self._nachlauf_schritt()
             return
@@ -826,6 +840,101 @@ class AmbiboxController:
             self._melden()
         else:
             self._letzter_sollwert_w = watt
+
+    def _nachlauf_starten(self) -> None:
+        jetzt = time.time()
+        self._nachlauf_seit = jetzt
+        self._nachlauf_bis = jetzt + AMBIBOX_NACHLAUF_S
+        self._nachlauf_treffer = 0
+        self._nachlauf_hart = False
+
+    # -- Auto als Batterie (Beta) -----------------------------------------
+
+    @property
+    def auto_verfuegbar(self) -> bool:
+        """Angesteckt, steuerbar, mit Ladestand und ESS-Block — nur dann
+        zählt das Auto im Plan und wird geregelt."""
+        z = self._zustand
+        return (
+            self._gelesen
+            and z.verbunden
+            and z.control_mode not in (None, 0)
+            and z.soc_pct is not None
+            and self._roh_ess is not None
+        )
+
+    @property
+    def auto_aktiv(self) -> bool:
+        return self._auto_soll_kw is not None
+
+    def abfahrt(self, jetzt: datetime | None = None) -> datetime | None:
+        """Wann das Auto wegfährt: Panel-Eingabe, sonst die der Box."""
+        if self._abfahrt_manuell is not None:
+            return self._abfahrt_manuell
+        s = self._zustand.abfahrt_in_s
+        if self._gelesen and s and 0 < s < 7 * 86400:
+            return (jetzt or datetime.now(timezone.utc)) + timedelta(seconds=int(s))
+        return None
+
+    def abfahrt_setzen(self, wann: datetime | None) -> None:
+        self._abfahrt_manuell = wann
+        self._eintragen(
+            "Wallbox: Abfahrt",
+            "unbekannt" if wann is None else f"um {wann.astimezone().strftime('%d.%m. %H:%M')}",
+        )
+        self._melden()
+
+    async def async_auto_setzen(self, kw: float, modus: str, grund: str) -> None:
+        """Sollwert der Automatik übernehmen und sofort schreiben."""
+        if self._treiber is None or self.manuell_aktiv:
+            return
+        if not self.auto_verfuegbar:
+            await self.async_auto_aus("Auto nicht steuerbar oder abgesteckt")
+            return
+        if self._auto_soll_kw is None:
+            # Ein laufender Nachlauf endet: ab jetzt führt die Automatik.
+            self._nachlauf_seit = self._nachlauf_bis = None
+            await self._wecken()
+        if modus != self._auto_modus:
+            _LOGGER.info("Ambibox: Automatik %s → %s (%s) | %s",
+                         self._auto_modus, modus, grund, self._log_codes())
+            self._eintragen("Wallbox: Auto als Batterie", grund)
+        self._auto_soll_kw = float(kw)
+        self._auto_modus = modus
+        self._auto_grund = grund
+        await self._auto_schreiben()
+        self._melden()
+
+    async def _auto_schreiben(self) -> None:
+        kw = self._auto_soll_kw or 0.0
+        watt = 0 if abs(kw) < 0.05 else self._sollwert_watt(
+            "laden" if kw > 0 else "entladen", abs(kw)
+        )
+        if await self._sollwert_schreiben(watt):
+            self._letzter_sollwert_w = watt
+        else:
+            _LOGGER.debug("Ambibox: Automatik-Sollwert nicht geschrieben: %s",
+                          self._treiber.last_error)
+
+    async def async_auto_aus(self, grund: str) -> None:
+        """Automatik beenden: 0 W und Nachlauf wie nach einem Handtest."""
+        if self._auto_soll_kw is None:
+            return
+        war_laufend = abs(self._auto_soll_kw) >= 0.05
+        self._auto_soll_kw = None
+        self._auto_modus = None
+        self._auto_grund = grund
+        if self._treiber is not None and not self.manuell_aktiv:
+            try:
+                await self._treiber.async_write_ess_target_power(0)
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("Ambibox: 0 W beim Ende der Automatik fehlgeschlagen", exc_info=True)
+            self._letzter_sollwert_w = 0
+            if war_laufend or self._zustand.richtung != "aus":
+                self._nachlauf_starten()
+        _LOGGER.info("Ambibox: Automatik beendet (%s) | %s", grund, self._log_codes())
+        self._eintragen("Wallbox: Auto als Batterie beendet", grund)
+        self._melden()
 
     async def _nachlauf_schritt(self) -> None:
         """Nach dem Stopp am ESS-Block: 0 W halten, bis sidOS freigibt.
@@ -1021,6 +1130,11 @@ class AmbiboxController:
                 await self.async_manuell_stopp("Integration wird beendet")
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Ambibox: manueller Test ließ sich nicht beenden")
+        if self.auto_aktiv:
+            try:
+                await self.async_auto_aus("Integration wird beendet")
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Ambibox: Automatik ließ sich nicht beenden")
         # Läuft noch ein Nachlauf, kann ihn nach dem Entladen niemand mehr
         # zu Ende führen — dann gleich der harte Stopp an der Ladestation.
         if self._nachlauf_bis is not None and self._treiber is not None:
@@ -1117,6 +1231,15 @@ class AmbiboxController:
             "ess_state_text": z.ess_state_text,
             "ess_leistung_kw": _w_to_kw(z.ess_leistung_w),
             # Manueller Test
+            "auto_aktiv": self.auto_aktiv,
+            "auto_modus": self._auto_modus,
+            "auto_grund": self._auto_grund,
+            "auto_soll_kw": self._auto_soll_kw,
+            "abfahrt": None if self.abfahrt() is None else self.abfahrt().isoformat(),
+            "abfahrt_quelle": (
+                "panel" if self._abfahrt_manuell is not None
+                else ("box" if self.abfahrt() is not None else None)
+            ),
             "manuell_aktiv": self.manuell_aktiv,
             "manuell_richtung": self._manuell_richtung,
             "manuell_kw": self._manuell_kw or None,
