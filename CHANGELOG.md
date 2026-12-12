@@ -12,6 +12,17 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [2.1.101] - 2026-12-12
+
+### Geändert
+
+- **Der Handtest der Ambibox steuert über sidOS statt an ihm vorbei.** sidOS führt die Ambibox zweimal: als Ladestation und als Speicher (ESS). Bisher schrieb der Optimizer den Sollwert direkt an die Ladestation. Das Auto lud, aber die Box stand unter „Modus“ auf „Inactive“, und sidOS regelte mit seiner eigenen Logik daneben weiter. Jetzt geht der Sollwert an den Speicher-Block (Holding-Register 4000), so wie bei Solar Manager. Die Box zeigt dann „Externe Steuerung“ und sperrt ihre eigenen Knöpfe, solange der Test läuft. Der alte Weg bleibt als Einstellung „Steuerweg: Ladestation direkt“ (Tab Verbraucher), falls der neue an einer Box nicht funktioniert.
+
+### Neu
+
+- **Der Zustand der sidOS-Speicherebene wird gelesen** (ESS State: steuerbar, Sofort laden, Laden bis Abfahrt …). Er steht als „sidOS: …“ im Aktivitätsprotokoll und als Attribut `sidos_modus` am Sensor *Auto Status*. In den Rohregistern stehen auch die ESS-Blöcke, und jeder Wechsel bekommt einen Protokolleintrag.
+- **Telemetrie:** Ein abgebrochener Handtest meldet zusätzlich Steuerweg und ESS State.
+
 ## [2.1.100] - 2026-12-12
 
 ### Behoben
