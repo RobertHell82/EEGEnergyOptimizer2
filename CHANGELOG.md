@@ -16,6 +16,41 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 - **Wallbox hat einen eigenen Reiter** in den Einstellungen (Expertenmodus), statt mit dem Heizstab unter „Verbraucher“ zu stehen.
 - **Auto als Batterie: drei Regler auf einer Leiste.** Mindestladezustand, „Hausverbrauch decken ab“ und Ladegrenze stellt man jetzt auf einem Ladestand-Balken von 0 bis 100 % ein. Die Farben zeigen, was in welchem Bereich passiert, mit kWh bei eingetragener Kapazität, und eine Marke den aktuellen Ladestand des Autos. Die Felder erscheinen erst mit eingeschaltetem „Auto als Batterie“. „Ladeleistung aus dem Netz“ heißt jetzt „Ladeleistung unter dem Mindestladezustand“.
+- **Entladen hört am Ziel des Plans auf.** Liegt der gemessene Ladestand zwei Punkte oder mehr unter dem Ziel-SOC des laufenden Slots, gibt die Steuerung frei, statt weiter einzuspeisen. Bei Kostal, Sigenergy und SMA hat das bisher niemand überwacht.
+- **Neue Einstellungsversion 31:** Ein gespeicherter Energie-AG-Abschlag von 0 wird einmalig auf die Vorgabe (1,5 ct) zurückgesetzt, siehe unten.
+- **Energiebilanz speichert seltener.** Das Archiv der vergangenen Tage liegt jetzt in einer eigenen Datei und wird nur beim Tageswechsel geschrieben, der laufende Tag höchstens alle 5 Minuten und beim Beenden. Bisher wurden alle 30 Sekunden rund 300 kB geschrieben. Die alte Datei zieht beim ersten Start von selbst um. Wer danach auf eine ältere Version zurückgeht, sieht dort keine vergangenen Bilanztage mehr; die Daten bleiben aber erhalten.
+
+### Behoben
+
+- **Mindestladung am Abend ohne Ladebefehl.** Der Plan konnte die Mindestladung über „PV in die Batterie, Haus aus dem Netz“ erfüllen. Dafür gab es keinen Ladebefehl, und im Automatikmodus deckt der Wechselrichter zuerst das Haus: Der Plan stieg, die Batterie nicht. Seit 2.1.102 wählte das Modell diesen Weg sogar bevorzugt. Jetzt zählt jede Ladung über den PV-Überschuss hinaus als Netzladung und bekommt einen Ladebefehl. Außerhalb freigegebener Slots lädt das Modell nur noch aus dem Überschuss.
+- **Mindestladung 1,5–3 Punkte zu tief geplant.** Die Verluste beim Netzladen wurden zweimal abgezogen. Bei 80 % stand der Termin bei 76,7 %, ohne Hinweis.
+- **Netzladen ohne Zählergrenze** plante 4–10 % unter der möglichen Ladeleistung.
+- **Huawei mit mehreren Batterien:** Kapazitätssensoren in Wh wurden als kWh gelesen. Fehlt einem Gerät der Ladestand, gilt der gemeinsame Ladestand als unbekannt (bisher zählte nur die Teilkapazität). Zwei Batterien an einer Lade-Entität werden zusammengezählt, die Entladeleistung wird relativ zum Ziel verteilt.
+- **Treiber melden Fehler statt Erfolg,** wenn eine Entität nicht verfügbar ist (Huawei, Sigenergy, SolaX). Bisher blieb ein Befehl dann still im Gerät stehen. Die Telemetrie kann deshalb anfangs mehr Schreibfehler melden.
+- **Fronius:** Das Aufheben des Entladedeckels beendet keine laufende Netzladung mehr.
+- **Kostal:** Folgeslots einer Netzladung laden weiter, auch wenn sie das Ziel nur um wenig anheben.
+- **Victron:** Ein Entladedeckel gleich dem Wert des Betreibers wird nicht als eigener gemerkt und nicht auf −1 zurückgesetzt.
+- **SolaX:** Eine Freigabe setzt den Ladestrom nur noch zurück, wenn der Optimizer ihn selbst verändert hat. Die Batteriespannung wird auch bei anderem Entitätspräfix gefunden.
+- **Steuerung:** Nach einer gescheiterten Freigabe stoppt ein folgendes Ladelimit zuerst die laufende Entladung. Ein Plan-Slot mit unlesbaren Werten wird nicht mehr als Ladelimit 0 oder als Entladung mit unbekanntem Ziel ausgeführt.
+- **Energie-AG-Abschlag:** Ein leeres Feld wurde als 0 gespeichert, die Vergütung lag damit 1,5 ct zu hoch. Dasselbe gilt für weitere Felder, bei denen leer „Vorgabe“ heißt (PV-Verluste, Mindestvorteil Netzladen, Bonus netzdienlich, Auto-Netzleistung, Wallbox-Unit-ID).
+- **Gemeinschaftstarif vom Server** überschreibt beim Speichern nicht mehr die eigenen Sätze und das Nachtfenster.
+- **Assistent:** Fehler beim Fertigstellen werden angezeigt, die Steuerung geht ohne 30 Sekunden Wartezeit auf „Ein“.
+- **Telemetrie:** Nach dem Einschalten im Panel laufen Versand und Tagesbilanz sofort, nicht erst nach einem Neustart. Ein vom Server abgelehnter Eintrag blockiert den Puffer nicht mehr. Gleichzeitige Sendungen schicken nichts doppelt und verlieren nichts. Abgelehnte Bilanz- und Prognosetage werden nachgeliefert.
+- **Spitzenkappung:** Ein hängender Leistungssensor eines abgeschalteten Verbrauchers verhindert nicht mehr das Abschalten des nächsten.
+- **Bezugsspitze:** In der Nacht der Zeitumstellung nicht mehr doppelt. Ein Rücksprung der Systemuhr zählt keine Energie doppelt und schließt keinen Bilanztag ab. Nach einem Neustart fehlen die Preise des laufenden Slots nicht mehr.
+- **Wallbox-Handtest:** Ein Umstellen des Vorzeichens dreht einen laufenden Test nicht um. Nach dem Entladen der Integration bleibt kein Sollwert stehen. Das Zeitlimit hängt nicht mehr an der Systemuhr. Scheitert der Stopp, meldet das Panel nicht mehr „Gestoppt.“.
+- **OpenADR:** Ein Event mit sehr langer Dauer blockiert Home Assistant nicht mehr und bricht den Abruf nicht ab. Übergroße Antworten werden abgewiesen.
+- **Aktivitätsprotokoll für Nicht-Admins:** Das Panel versucht das Abo nicht mehr bei jeder Aktualisierung neu.
+- Die Zusammenfassung des Assistenten nennt für den WiNAP 23–5 Uhr ab 1.10.2027.
+
+### Sicherheit
+
+- Nicht-Admins sehen über die Einstellungen keine API-Schlüssel, Tokens und Adressen fremder Dienste mehr (vorher nur Hosts und Ports ausgeblendet), keine volle Installations-ID und keine Geräteadressen in den Diagnosetexten.
+- Das Fahrplan-Archiv können nur noch Admins herunterladen.
+- OpenADR folgt Weiterleitungen nur noch auf denselben Host.
+- Der Tarifblatt-Link vom Server wird nur als http(s)-Adresse übernommen.
+- Telemetrie: Diagnosetexte ohne Hostnamen, Schaltfehler der Spitzenkappung nur mit dem Fehlertyp.
+- Die PeakShare-Namensliste wird zwischengespeichert statt bei jedem Aufruf neu geholt.
 
 ## [2.1.104] - 2026-12-12
 
