@@ -942,7 +942,7 @@ the event loop is long enough for HA to flag a blocking call.
 ### Wallbox / Ambibox (read-only, step 1)
 
 `wallbox_type` selects the driver the way `inverter_type` does; currently only
-`ambibox`. Configured **exclusively in the settings** (tab "Verbraucher", expert
+`ambibox`. Configured **exclusively in the settings** (tab "Wallbox", expert
 mode only) — deliberately not in the wizard: the car is an accessory, not a
 prerequisite for the schedule.
 
@@ -1136,9 +1136,14 @@ sensors (assigned once), steps 4–6 are the parameters:
    Without it a fresh install stays on **Aus** (`select.py`) — the member guide
    promised steering that never happened
 
-Settings live in up to seven tabs (Verbraucher and Netzladen only in expert mode): **Tarife**, **Anlage** and **Prognose** are exactly the
+Settings live in up to eight tabs (Verbraucher, Wallbox and Netzladen only in expert mode): **Tarife**, **Anlage** and **Prognose** are exactly the
 parameter wizard steps (same field renderers, `settings_` prefix); **Verbraucher**
-holds the *Heizstab* and *Wallbox* cards, expert mode only — **Netzladen**
+holds the *Heizstab* card, expert mode only; **Wallbox** (own tab since
+2.1.105, expert mode) holds `_wallboxFields` with *Auto als Batterie*
+(`_autoBatterieFelder`: one 0–100 % bar with three stacked `<input
+type="range">` for min / Hausverbrauch-ab / Ladegrenze, clamped against their
+neighbours in `_autoReglerEingabe`, colours + legend + the car's SOC marker
+redrawn in place by `_autoReglerSync` — no render while dragging) — **Netzladen**
 (badged Beta on the tab, expert mode and `NETZLADEN_TREIBER` only:
 `_netzladenFeld`, i.e. the switch, meter limit, minimum advantage and the *Mindestladung am Abend*; the
 switch cannot be turned on while `bezugTarifLuecken` finds no cheaper purchase

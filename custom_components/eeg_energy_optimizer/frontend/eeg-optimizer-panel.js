@@ -878,7 +878,7 @@ class EegOptimizerPanel extends HTMLElement {
     this._statusViewVariant = "values";
     this._forecastOpen = this._loadPref("forecast_open", "1", ["0", "1"]) === "1";
     this._settingsTab = this._loadPref("settings_tab", "tarife",
-      ["tarife", "anlage", "prognose", "verbraucher", "spitzenkappung", "netzladen", "system",
+      ["tarife", "anlage", "prognose", "verbraucher", "wallbox", "spitzenkappung", "netzladen", "system",
        // Aliasse aus Vorversionen — werden in _renderSettings abgebildet
        "fahrplan", "wechselrichter", "batterie", "gemeinschaft", "advanced",
        "einspeisegrenze", "telemetry", "heizstab"]);
@@ -1400,6 +1400,12 @@ class EegOptimizerPanel extends HTMLElement {
         this._verbraucherEingabe(verbraucher);
         return;
       }
+      // Ladestand-Regler „Auto als Batterie“: klemmen und live nachziehen.
+      const autoRegler = e.target.closest("[data-auto-regler]");
+      if (autoRegler) {
+        this._autoReglerEingabe(autoRegler);
+        return;
+      }
       const target = e.target.closest("[data-field]");
       if (target) {
         const field = target.dataset.field;
@@ -1508,6 +1514,7 @@ class EegOptimizerPanel extends HTMLElement {
       // übernommen, hier nur die Weiche, damit kein data-field-Vorfahr greift.
       if (e.target.closest("[data-flaeche]")) return;
       if (e.target.closest("[data-verbraucher]")) return;
+      if (e.target.closest("[data-auto-regler]")) return;
       const target = e.target.closest("[data-field]");
       if (target) {
         const field = target.dataset.field;
@@ -4110,7 +4117,7 @@ class EegOptimizerPanel extends HTMLElement {
         const realField = el.dataset.field.replace("settings_", "");
         if (el.type === "checkbox") {
           this._settingsData[realField] = el.checked;
-        } else if (el.type === "number") {
+        } else if (el.type === "number" || el.type === "range") {
           // leseZahl, nicht parseFloat: Preisfelder stehen in Cent, die
           // Konfiguration haelt Euro. Ohne die Umrechnung landeten hier 8,2
           // als 8,20 EUR/kWh — dieser Pfad liest das DOM noch einmal
@@ -8665,7 +8672,7 @@ class EegOptimizerPanel extends HTMLElement {
           <option value="" ${typ === "" ? "selected" : ""}>Keine</option>
           <option value="ambibox" ${typ === "ambibox" ? "selected" : ""}>Ambibox (ambiCHARGE)</option>
         </select>
-        <div class="help-text">Bindet eine Wallbox per Modbus TCP an, um das angesteckte Fahrzeug anzuzeigen — Ladestand, Ladeleistung und Zustand der Ladesitzung. Gesteuert wird die Wallbox dabei nicht: Die Optimierung liest nur mit.</div>
+        <div class="help-text">Bindet eine Wallbox per Modbus TCP an, um das angesteckte Fahrzeug anzuzeigen — Ladestand, Ladeleistung und Zustand der Ladesitzung. Gesteuert wird sie nur mit „Auto als Batterie“ weiter unten.</div>
       </div>
       ${typ === "ambibox" ? `
       <div style="display:flex;gap:12px;flex-wrap:wrap">
@@ -8699,42 +8706,149 @@ class EegOptimizerPanel extends HTMLElement {
         </select>
         <div class="help-text">Welche Richtung die Wallbox als Laden versteht, steht in keiner Unterlage. Die Vorgabe folgt der einzigen bekannten fremden Umsetzung. Lädt das Auto beim Handbetrieb in die falsche Richtung oder gar nicht, hier umstellen.</div>
       </div>
-      <div class="field-group">
-        <label style="display:flex;align-items:center;gap:12px;cursor:pointer">
-          <input type="checkbox" data-field="${prefix}auto_batterie" ${d.auto_batterie ? "checked" : ""}>
-          <div>
-            <div style="font-weight:500">Auto als Batterie (Beta)</div>
-            <div class="help-text" style="margin-top:4px">Solange das Auto angesteckt ist, steuert der Optimizer die Wallbox selbst: Unter dem Mindestladezustand lädt es aus dem Netz, darüber nur mit PV-Überschuss, und über „Hausverbrauch decken ab“ zählt es im Fahrplan zur Hausbatterie dazu und versorgt das Haus. Ins Netz speist das Auto nicht.</div>
-          </div>
-        </label>
-      </div>
-      <div class="field-group">
-        <label>Kapazität des Autos (kWh)</label>
-        <input type="number" data-field="${prefix}auto_kapazitaet_kwh" value="${d.auto_kapazitaet_kwh ?? ""}" min="1" max="250" step="1">
-        <div class="help-text">Die meisten Autos melden sie der Wallbox nicht. Nutzbare Kapazität laut Datenblatt.</div>
-      </div>
-      <div class="field-group">
-        <label>Mindestladezustand (%) — darunter aus dem Netz laden</label>
-        <input type="number" data-field="${prefix}auto_min_pct" value="${d.auto_min_pct ?? 50}" min="0" max="100" step="5">
-      </div>
-      <div class="field-group">
-        <label>Hausverbrauch decken ab (%)</label>
-        <input type="number" data-field="${prefix}auto_haus_ab_pct" value="${d.auto_haus_ab_pct ?? 85}" min="0" max="100" step="5">
-        <div class="help-text">Was darüber liegt, zählt im Fahrplan zur Hausbatterie. Darunter lädt das Auto nur mit PV-Überschuss.</div>
-      </div>
-      <div class="field-group">
-        <label>Ladegrenze (%)</label>
-        <input type="number" data-field="${prefix}auto_max_pct" value="${d.auto_max_pct ?? 100}" min="0" max="100" step="5">
-      </div>
-      <div class="field-group">
-        <label>Ladeleistung aus dem Netz (kW)</label>
-        <input type="number" data-field="${prefix}auto_netz_kw" value="${d.auto_netz_kw ?? 3.7}" min="1.4" max="22" step="0.1">
-      </div>
+      ${this._autoBatterieFelder(d, prefix)}
       <button class="btn-secondary btn-tap" data-action="test-ambibox" data-prefix="${prefix}" ${this._ambiboxProbing ? "disabled" : ""} style="margin-top:4px">
         <ha-icon icon="mdi:lan-connect" style="--mdc-icon-size:16px;vertical-align:middle"></ha-icon>
         ${this._ambiboxProbing ? "Teste…" : "Verbindung testen"}
       </button>
       ${probeBox}` : ""}`;
+  }
+
+  _autoBatterieFelder(d, prefix) {
+    // Auto als Batterie: ein Ladestand-Balken 0–100 % mit drei Reglern statt
+    // drei Zahlenfeldern. Die Regler sind übereinandergelegte <input
+    // type="range"> — bedienbar mit Maus, Finger und Tastatur, gespeichert
+    // über data-field wie jedes andere Feld. Während des Ziehens wird nicht
+    // gerendert (das risse den Regler aus der Hand), _autoReglerSync zieht
+    // Farben und Beschriftung direkt im DOM nach.
+    const an = !!d.auto_batterie;
+    const kopf = `
+      <div class="field-group">
+        <label style="display:flex;align-items:center;gap:12px;cursor:pointer">
+          <input type="checkbox" data-field="${prefix}auto_batterie" ${an ? "checked" : ""}>
+          <div>
+            <div style="font-weight:500">Auto als Batterie (Beta)</div>
+            <div class="help-text" style="margin-top:4px">Solange das Auto angesteckt ist, steuert der Optimizer die Wallbox selbst. Was er mit dem Auto tut, hängt von dessen Ladestand ab — eingestellt mit den drei Reglern. Ins Netz speist das Auto nicht.</div>
+          </div>
+        </label>
+      </div>`;
+    if (!an) return kopf;
+    const w = this._autoReglerWerte(d);
+    const regler = (key, wert, titel) => `
+          <input type="range" class="auto-regler-input" data-auto-regler="${key}" data-prefix="${prefix}"
+                 data-field="${prefix}${key}" min="0" max="100" step="5" value="${wert}"
+                 aria-label="${titel}" title="${titel}">`;
+    return `${kopf}
+      <div class="field-group">
+        <label>Kapazität des Autos (kWh) *</label>
+        <input type="number" data-field="${prefix}auto_kapazitaet_kwh" value="${d.auto_kapazitaet_kwh ?? ""}" min="1" max="250" step="1">
+        <div class="help-text">Die meisten Autos melden sie der Wallbox nicht. Nutzbare Kapazität laut Datenblatt.</div>
+      </div>
+      <div class="field-group auto-regler" data-auto-regler-box="${prefix}">
+        <label>Was der Optimizer bei welchem Ladestand tut</label>
+        <div class="auto-regler-leiste">
+          <div class="auto-regler-spur" data-auto-spur></div>
+          <div class="auto-regler-soc" data-auto-soc hidden></div>
+          ${regler("auto_min_pct", w.min, "Mindestladezustand")}
+          ${regler("auto_haus_ab_pct", w.haus, "Hausverbrauch decken ab")}
+          ${regler("auto_max_pct", w.max, "Ladegrenze")}
+        </div>
+        <div class="auto-regler-skala"><span>0 %</span><span>50 %</span><span>100 %</span></div>
+        <div class="auto-regler-legende" data-auto-legende></div>
+      </div>
+      <div class="field-group">
+        <label>Ladeleistung unter dem Mindestladezustand (kW)</label>
+        <input type="number" data-field="${prefix}auto_netz_kw" value="${d.auto_netz_kw ?? 3.7}" min="1.4" max="22" step="0.1">
+        <div class="help-text">Liegt das Auto unter dem Mindestladezustand, lädt es mit dieser Leistung, auch aus dem Netz — die Hausbatterie gibt dafür nichts her. 3,7 kW entspricht einphasig 16 A, 11 kW dreiphasig 16 A.</div>
+      </div>`;
+  }
+
+  _autoReglerWerte(d) {
+    const zahl = (v, vorgabe) => {
+      const x = parseFloat(v);
+      return Number.isFinite(x) ? Math.min(100, Math.max(0, x)) : vorgabe;
+    };
+    const min = zahl(d.auto_min_pct, 50);
+    const haus = Math.max(min, zahl(d.auto_haus_ab_pct, 85));
+    const max = Math.max(haus, zahl(d.auto_max_pct, 100));
+    return { min, haus, max };
+  }
+
+  _autoReglerEingabe(el) {
+    // Ein Regler darf seine Nachbarn nicht überholen: Mindestladezustand ≤
+    // Hausverbrauch-ab ≤ Ladegrenze. Er bleibt am Nachbarn stehen, statt ihn
+    // mitzuschieben — so ändert ein Zug immer nur den Wert, den man anfasst.
+    const prefix = el.dataset.prefix || "";
+    const d = prefix === "settings_" ? this._settingsData : this._wizardData;
+    const key = el.dataset.autoRegler;
+    const w = this._autoReglerWerte(d);
+    let v = parseFloat(el.value) || 0;
+    if (key === "auto_min_pct") v = Math.min(v, w.haus);
+    if (key === "auto_haus_ab_pct") v = Math.min(Math.max(v, w.min), w.max);
+    if (key === "auto_max_pct") v = Math.max(v, w.haus);
+    if (String(v) !== el.value) el.value = String(v);
+    d[key] = v;
+    this._autoReglerSync(prefix);
+  }
+
+  _autoReglerSync(prefix) {
+    const box = this._shadow?.querySelector(`[data-auto-regler-box="${prefix}"]`);
+    if (!box) return;
+    const d = prefix === "settings_" ? this._settingsData : this._wizardData;
+    const { min, haus, max } = this._autoReglerWerte(d);
+    const FARBE = { netz: "#ef6c00", pv: "#fbc02d", haus: "#43a047", aus: "var(--divider-color,#bbb)" };
+    const spur = box.querySelector("[data-auto-spur]");
+    if (spur) {
+      spur.style.background = `linear-gradient(to right,
+        ${FARBE.netz} 0% ${min}%, ${FARBE.pv} ${min}% ${haus}%,
+        ${FARBE.haus} ${haus}% ${max}%, ${FARBE.aus} ${max}% 100%)`;
+    }
+    // Zwei Regler auf demselben Wert: der obere muss der sein, der noch
+    // wegkann — sonst klemmt z. B. „Hausverbrauch ab" unter der Ladegrenze
+    // bei 100 % fest.
+    const inputs = [...box.querySelectorAll("[data-auto-regler]")];
+    const werte = [min, haus, max];
+    inputs.forEach((el, i) => { el.style.zIndex = String(i + 2); });
+    for (let i = 0; i < 2; i++) {
+      if (werte[i] === werte[i + 1] && werte[i] > 50) inputs[i].style.zIndex = "10";
+    }
+    // Ladestand des angesteckten Autos als Marke — zeigt, in welchem Bereich
+    // es gerade steht.
+    const socEl = box.querySelector("[data-auto-soc]");
+    const soc = parseFloat(this._readState?.(this._entityIds?.auto_ladestand)?.state);
+    if (socEl) {
+      if (Number.isFinite(soc)) {
+        socEl.hidden = false;
+        socEl.style.left = `${Math.min(100, Math.max(0, soc))}%`;
+        socEl.title = `Auto jetzt: ${fmtDe(soc, 0)} %`;
+      } else {
+        socEl.hidden = true;
+      }
+    }
+    const kap = parseFloat(d.auto_kapazitaet_kwh);
+    const kwh = (von, bis) => (kap > 0 && bis > von ? ` · ${fmtDe(kap * (bis - von) / 100, 0)} kWh` : "");
+    const zeile = (farbe, von, bis, titel, text) => bis > von || (von === bis && titel === "") ? `
+      <div class="auto-regler-zeile">
+        <span class="auto-regler-punkt" style="background:${farbe}"></span>
+        <div><strong>${fmtDe(von, 0)}–${fmtDe(bis, 0)} %: ${titel}</strong>${kwh(von, bis)}<br>
+        <span class="help-text">${text}</span></div>
+      </div>` : "";
+    const legende = box.querySelector("[data-auto-legende]");
+    if (legende) {
+      const bereich = !Number.isFinite(soc) ? null
+        : soc < min ? "aus dem Netz laden" : soc < haus ? "nur mit PV-Überschuss laden"
+        : soc < max ? "Hausbatterie" : "nicht laden";
+      legende.innerHTML =
+        (bereich ? `<div class="help-text">Auto jetzt: <strong>${fmtDe(soc, 0)} %</strong> (schwarze Marke) — ${bereich}.</div>` : "") +
+        zeile(FARBE.netz, 0, min, "aus dem Netz laden",
+          "Bis zum Mindestladezustand wird sofort geladen, auch mit Netzstrom. Die Hausbatterie gibt dafür nichts her.") +
+        zeile(FARBE.pv, min, haus, "nur mit PV-Überschuss laden",
+          "Das Auto bekommt, was sonst ins Netz ginge. Die Hausbatterie lädt zuerst.") +
+        zeile(FARBE.haus, haus, max, "Hausbatterie",
+          "Zählt im Fahrplan zur Hausbatterie dazu: lädt mit Überschuss und deckt den Hausverbrauch, wenn der Plan entladen will.") +
+        zeile(FARBE.aus, max, 100, "nicht laden",
+          "Über der Ladegrenze lädt der Optimizer das Auto nicht weiter.");
+    }
   }
 
   _controlHint(inverterType) {
@@ -11094,7 +11208,7 @@ class EegOptimizerPanel extends HTMLElement {
     let activeTab = TAB_ALIAS[this._settingsTab] || this._settingsTab || "tarife";
     // Den Expertenmodus abzuschalten, während man im Verbraucher-Tab steht,
     // ließe sonst einen Inhalt ohne Reiter stehen.
-    if (activeTab === "verbraucher" && !isExpert) activeTab = "tarife";
+    if ((activeTab === "verbraucher" || activeTab === "wallbox") && !isExpert) activeTab = "tarife";
     const netzladenReiter = netzladenSichtbar(d, "settings_");
     if (activeTab === "netzladen" && !netzladenReiter) activeTab = "tarife";
 
@@ -11116,6 +11230,10 @@ class EegOptimizerPanel extends HTMLElement {
         <button class="settings-tab ${activeTab === "verbraucher" ? "active" : ""}" data-action="set-settings-tab" data-tab="verbraucher" role="tab">
           <ha-icon icon="mdi:power-plug-outline" style="--mdc-icon-size:18px"></ha-icon>
           <span>Verbrau&shy;cher</span>
+        </button>
+        <button class="settings-tab ${activeTab === "wallbox" ? "active" : ""}" data-action="set-settings-tab" data-tab="wallbox" role="tab">
+          <ha-icon icon="mdi:ev-station" style="--mdc-icon-size:18px"></ha-icon>
+          <span>Wallbox</span><sup class="tab-beta">Beta</sup>
         </button>` : ""}
         <button class="settings-tab ${activeTab === "spitzenkappung" ? "active" : ""}" data-action="set-settings-tab" data-tab="spitzenkappung" role="tab">
           <ha-icon icon="mdi:transmission-tower-import" style="--mdc-icon-size:18px"></ha-icon>
@@ -11174,12 +11292,17 @@ class EegOptimizerPanel extends HTMLElement {
         <h3 class="settings-karte-titel" style="margin:0 0 16px">Heizstab${BETA_BADGE}</h3>
         ${this._heizstabFields(d, "settings_")}
       </div>
+</div>`;
+
+    // --- Tab: Wallbox (nur Expertenmodus) ---
+    // Seit 2.1.105 ein eigener Reiter: mit „Auto als Batterie" ist die
+    // Wallbox mehr als ein Verbraucher, und die Regler brauchen Platz.
+    const wallboxTab = `
       <div class="card" style="margin-bottom:16px">
         <h3 class="settings-karte-titel" style="margin:0 0 4px">Wallbox${BETA_BADGE}</h3>
         <div class="help-text" style="margin-bottom:16px">
-          Zeigt das angesteckte Fahrzeug an. Noch ohne Steuerung — Laden und
-          Entladen des Autos folgen in einem späteren Schritt.
-          ${anleitungLink("wallbox", "Wallbox")}
+          Zeigt das angesteckte Fahrzeug an und lädt es auf Wunsch als zweite
+          Batterie. ${anleitungLink("wallbox", "Wallbox")}
         </div>
         ${this._wallboxFields(d, "settings_")}
       </div>`;
@@ -11255,6 +11378,7 @@ class EegOptimizerPanel extends HTMLElement {
       case "anlage":  tabContent = anlageTab; break;
       case "prognose": tabContent = prognoseTab; break;
       case "verbraucher": tabContent = verbraucherTab; break;
+      case "wallbox": tabContent = wallboxTab; break;
       case "spitzenkappung": tabContent = spitzenkappungTab; break;
       case "netzladen": tabContent = netzladenTab; break;
       case "system":  tabContent = systemTab; break;
@@ -14119,6 +14243,25 @@ class EegOptimizerPanel extends HTMLElement {
           background: var(--secondary-background-color, rgba(0,0,0,0.05));
           border-radius: 12px; overflow-x: auto; scrollbar-width: thin;
         }
+        .auto-regler-leiste { position: relative; height: 36px; margin: 6px 10px 0; }
+        .auto-regler-spur { position: absolute; left: 0; right: 0; top: 13px; height: 10px; border-radius: 5px; }
+        .auto-regler-soc { position: absolute; top: 4px; width: 3px; height: 28px; margin-left: -1px;
+          background: var(--primary-text-color,#212121); border-radius: 2px; pointer-events: none; }
+        .auto-regler-input { position: absolute; left: -10px; width: calc(100% + 20px); top: 0; height: 36px; margin: 0;
+          background: transparent; pointer-events: none; -webkit-appearance: none; appearance: none; }
+        .auto-regler-input::-webkit-slider-runnable-track { background: transparent; height: 36px; }
+        .auto-regler-input::-moz-range-track { background: transparent; }
+        .auto-regler-input::-webkit-slider-thumb { -webkit-appearance: none; pointer-events: auto; cursor: grab;
+          width: 22px; height: 22px; margin-top: 7px; border-radius: 50%; background: #fff;
+          border: 3px solid var(--primary-color); box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+        .auto-regler-input::-moz-range-thumb { pointer-events: auto; cursor: grab; width: 16px; height: 16px;
+          border-radius: 50%; background: #fff; border: 3px solid var(--primary-color); box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+        .auto-regler-input:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+        .auto-regler-skala { display: flex; justify-content: space-between; margin: 2px 10px 8px;
+          font-size: 11px; color: var(--secondary-text-color); }
+        .auto-regler-legende { display: grid; gap: 8px; }
+        .auto-regler-zeile { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; }
+        .auto-regler-punkt { flex: none; width: 12px; height: 12px; border-radius: 3px; margin-top: 4px; }
         .settings-tab {
           flex: 1 1 0; min-width: max-content; background: transparent; border: none; cursor: pointer;
           padding: 10px 12px; border-radius: 8px; color: var(--secondary-text-color, #666);
@@ -14542,6 +14685,8 @@ class EegOptimizerPanel extends HTMLElement {
     if ((this._view === "wizard" || this._view === "settings") && this._hass) {
       requestAnimationFrame(() => this._bindEntityPickers());
     }
+    // Ladestand-Regler „Auto als Batterie": Farben, Marke und Legende.
+    if (this._view === "settings") this._autoReglerSync("settings_");
   }
 
   // Bewegt die Punkte im Energieflussdiagramm (siehe _renderEnergyFlow).

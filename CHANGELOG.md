@@ -12,6 +12,11 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Geändert
+
+- **Wallbox hat einen eigenen Reiter** in den Einstellungen (Expertenmodus), statt mit dem Heizstab unter „Verbraucher“ zu stehen.
+- **Auto als Batterie: drei Regler auf einer Leiste.** Mindestladezustand, „Hausverbrauch decken ab“ und Ladegrenze stellt man jetzt auf einem Ladestand-Balken von 0 bis 100 % ein. Die Farben zeigen, was in welchem Bereich passiert, mit kWh bei eingetragener Kapazität, und eine Marke den aktuellen Ladestand des Autos. Die Felder erscheinen erst mit eingeschaltetem „Auto als Batterie“. „Ladeleistung aus dem Netz“ heißt jetzt „Ladeleistung unter dem Mindestladezustand“.
+
 ## [2.1.104] - 2026-12-12
 
 ### Neu

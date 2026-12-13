@@ -16,7 +16,7 @@ Mit einer **Ambibox** (ambiCHARGE) zeigt der Optimizer das angesteckte Auto in d
 
 ## Einrichtung
 
-Du findest die Wallbox unter **Einstellungen** → Tab **Verbraucher** → Karte **Wallbox**. Den Tab gibt es nur, wenn im Tab **System** der **Expertenmodus** eingeschaltet ist. Im Einrichtungsassistenten kommt sie nicht vor.
+Du findest die Wallbox unter **Einstellungen** → Tab **Wallbox**. Den Tab gibt es nur, wenn im Tab **System** der **Expertenmodus** eingeschaltet ist. Im Einrichtungsassistenten kommt sie nicht vor.
 
 | Feld | Bedeutung |
 |---|---|
@@ -82,11 +82,11 @@ Der Start wird verweigert, wenn kein Fahrzeug angesteckt ist, wenn die Wallbox e
 
 ## Auto als Batterie (Beta)
 
-Mit dem Schalter **Auto als Batterie** in den Wallbox-Einstellungen steuert der Optimizer das Auto selbst, solange es angesteckt ist und die Wallbox es als steuerbar meldet. Was er tut, hängt vom Ladestand des Autos ab:
+Mit dem Schalter **Auto als Batterie** in den Wallbox-Einstellungen steuert der Optimizer das Auto selbst, solange es angesteckt ist und die Wallbox es als steuerbar meldet. Was er tut, hängt vom Ladestand des Autos ab. Eingestellt wird das mit drei Reglern auf einer Leiste von 0 bis 100 %; die Farben zeigen die Bereiche, eine schwarze Marke den Ladestand des angesteckten Autos:
 
 | Ladestand | Was passiert |
 |---|---|
-| unter **Mindestladezustand** (Vorgabe 50 %) | Das Auto lädt aus dem Netz, mit der eingestellten Leistung. Die Hausbatterie gibt dafür nichts her, sie versorgt weiter nur das Haus. |
+| unter **Mindestladezustand** (Vorgabe 50 %) | Das Auto lädt sofort, auch aus dem Netz, mit der **Ladeleistung unter dem Mindestladezustand** (Vorgabe 3,7 kW). Die Hausbatterie gibt dafür nichts her, sie versorgt weiter nur das Haus. |
 | bis zur **Ladegrenze** (Vorgabe 100 %) | Das Auto lädt nur mit PV-Überschuss, also mit dem, was die Hausbatterie nicht nimmt und sonst ins Netz ginge. |
 | über **„Hausverbrauch decken ab“** (Vorgabe 85 %) | Der Teil über dieser Schwelle zählt im Fahrplan zur Hausbatterie dazu. Sieht der Plan eine Entladung vor, versorgt zuerst das Auto das Haus. |
 
