@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import re
@@ -538,13 +539,33 @@ _ENDPUNKT_SCHLUESSEL = frozenset({
 })
 # Dieselbe Regel für Schlüssel, die erst später dazukommen.
 _ENDPUNKT_MUSTER = re.compile(r"(?:_host|_port|_unit_id|_slave_id|_ip)$")
+# Zugänge und fremde Adressen (Sicherheits-Review M1, 13.12.2026): der
+# persönliche ``energy_agent_api_key`` und die OpenADR-Adressen gingen an
+# jeden angemeldeten Benutzer. Verglichen wird je Wortteil (``_``-getrennt,
+# klein) — so fällt jeder künftige ``…_api_key``/``…_token``/``…_url_2``/
+# ``…_passwort`` von selbst heraus, ``export`` aber nicht wegen „port“.
+_GEHEIM_WORTTEILE = frozenset({
+    "host", "port", "ip", "url", "uri", "key", "apikey", "token", "secret",
+    "passwort", "password", "pw", "pin", "user", "benutzer", "credentials",
+    "serial",
+})
+
+
+def _nur_fuer_admins(schluessel: Any) -> bool:
+    k = str(schluessel)
+    if k in _ENDPUNKT_SCHLUESSEL or _ENDPUNKT_MUSTER.search(k):
+        return True
+    return bool(_GEHEIM_WORTTEILE & set(k.lower().split("_")))
 
 
 def _ohne_endpunkte(config: dict) -> dict:
-    return {
-        k: v for k, v in config.items()
-        if k not in _ENDPUNKT_SCHLUESSEL and not _ENDPUNKT_MUSTER.search(str(k))
-    }
+    """Die Konfiguration, wie ein Nicht-Admin sie sehen darf.
+
+    Ohne Netzwerk-Endpunkte, Zugänge und Adressen fremder Dienste. Das
+    Dashboard braucht keines davon; Assistent und Einstellungen schon —
+    gespeichert wird dort aber nur von Admins (``save_config``).
+    """
+    return {k: v for k, v in config.items() if not _nur_fuer_admins(k)}
 
 
 @websocket_api.websocket_command(
@@ -2103,23 +2124,49 @@ async def ws_get_peakshare_communities(
     # energy agent statt der PeakShare-Liste (19.11.2026).
     if not isinstance(peakshare, PeakShareProvider):
         peakshare = None
-    if not peakshare:
-        # Fetch directly if no provider yet (during setup wizard)
-
-        temp = PeakShareProvider(hass, "temp")
-        api_data = await temp.async_fetch()
-        communities = [
-            c["name"]
-            for c in (api_data or {}).get("communities", [])
-            if isinstance(c, dict) and "name" in c
-        ]
-    else:
-        communities = peakshare.get_communities()
-        if not communities:
-            await peakshare.async_fetch()
-            communities = peakshare.get_communities()
+    communities = peakshare.get_communities() if peakshare else []
+    if not communities:
+        communities = await _peakshare_namen_holen(hass, peakshare)
 
     connection.send_result(msg["id"], {"communities": communities})
+
+
+# Namensliste für den Assistenten, wenn kein PeakShare-Provider läuft (oder
+# seiner leer ist). Ohne Zwischenspeicher holte jeder Aufruf — auch eines
+# Nicht-Admins in einer Schleife — frisch beim PeakShare-Server des Vereins
+# (Sicherheits-Review N3, 13.12.2026). Über alle Benutzer hinweg, denn
+# geschützt wird die Quelle; ein Fehlschlag darf nach einer Minute erneut.
+PEAKSHARE_NAMEN_FRISCH_S = 600.0
+PEAKSHARE_NAMEN_NEUVERSUCH_S = 60.0
+_peakshare_namen: dict[str, Any] = {"zeit": None, "namen": []}
+_peakshare_namen_sperre = asyncio.Lock()
+
+
+async def _peakshare_namen_holen(hass: HomeAssistant, peakshare: Any) -> list[str]:
+    async with _peakshare_namen_sperre:
+        zeit = _peakshare_namen["zeit"]
+        namen = list(_peakshare_namen["namen"])
+        if zeit is not None:
+            alter = time.monotonic() - zeit
+            if alter < (PEAKSHARE_NAMEN_FRISCH_S if namen else PEAKSHARE_NAMEN_NEUVERSUCH_S):
+                return namen
+        if peakshare is not None:
+            await peakshare.async_fetch()
+            namen = peakshare.get_communities()
+        else:
+            # Noch kein Provider (Assistent): einmalig direkt holen.
+            from .peakshare import PeakShareProvider
+
+            temp = PeakShareProvider(hass, "temp")
+            api_data = await temp.async_fetch()
+            namen = [
+                c["name"]
+                for c in (api_data or {}).get("communities", [])
+                if isinstance(c, dict) and "name" in c
+            ]
+        _peakshare_namen["zeit"] = time.monotonic()
+        _peakshare_namen["namen"] = list(namen)
+        return list(namen)
 
 
 @websocket_api.websocket_command(
@@ -3140,7 +3187,9 @@ async def ws_telemetry_get_status(
         "configured": bool(reporter and getattr(reporter, "is_configured", False)),
         "enabled": bool(config.get(CONF_TELEMETRY_ENABLED, False)),
         "registered": bool(identity),
-        "installation_id": full_id,
+        # Die volle ID ist die Kennung der Anlage beim Backend — nur für
+        # Admins; das Dashboard zeigt sonst den Präfix.
+        "installation_id": full_id if _ist_admin(connection) else None,
         "installation_id_prefix": prefix,
         "registered_at": identity.get("registered_at") if identity else None,
         "buffer_size": buf_size,
@@ -3471,9 +3520,15 @@ async def ws_get_schedule_archive(
     from .schedule_archive_view import async_signed_url
 
     status = await archiv.async_status()
-    url = async_signed_url(hass, getattr(connection, "refresh_token_id", None))
+    # Den Download gibt es nur für Admins (die View prüft es ebenfalls) —
+    # der Zustand bleibt für alle lesbar.
+    admin = _ist_admin(connection)
+    url = (
+        async_signed_url(hass, getattr(connection, "refresh_token_id", None))
+        if admin else None
+    )
     connection.send_result(
-        msg["id"], {**status, "aktiv": True, "download_url": url}
+        msg["id"], {**status, "aktiv": True, "download_url": url, "nur_admin": not admin}
     )
 
 
@@ -3851,10 +3906,19 @@ async def ws_ambibox_manual(
     aktion = msg["action"]
     try:
         if aktion == "stop":
-            await ambibox.async_manuell_stopp()
+            ok = await ambibox.async_manuell_stopp()
+            # Scheitert das 0-W-Schreiben, schreibt der Nachlauf weiter nach
+            # und stoppt notfalls hart — „Gestoppt." wäre trotzdem gelogen.
             connection.send_result(
                 msg["id"],
-                {"success": True, "message": "Gestoppt.", "status": ambibox.status()},
+                {
+                    "success": True,
+                    "message": "Gestoppt." if ok else (
+                        "Stopp gesendet, die Wallbox hat ihn noch nicht "
+                        "angenommen — wird weiter nachgeschrieben."
+                    ),
+                    "status": ambibox.status(),
+                },
             )
             return
 
@@ -3903,6 +3967,11 @@ async def ws_get_diagnose(
         return
     inverter = data.get("inverter")
     result = diagnose.status(mit_protokoll=bool(msg.get("protokoll")))
+    if not _ist_admin(connection):
+        # Fehlertexte der Treiber tragen Hosts und IPs; ein Nicht-Admin sieht
+        # das Ergebnis, nicht die Adressen im Heimnetz.
+        from .diagnose import _adressen_tilgen
+        result = _adressen_tilgen(result)
     result["verfuegbar"] = bool(
         inverter is not None and getattr(inverter, "supports_schedule_control", False)
     )

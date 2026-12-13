@@ -36,9 +36,11 @@ class ScheduleArchiveView(HomeAssistantView):
     requires_auth = True
 
     async def get(self, request):
-        """ZIP bauen und ausliefern."""
+        """ZIP bauen und ausliefern — nur für Admins."""
         from aiohttp import web
 
+        if not _anfrage_von_admin(request):
+            return web.Response(status=403, text="Nur für Administratoren")
         hass = request.app["hass"]
         entries = hass.config_entries.async_entries(DOMAIN)
         if not entries:
@@ -73,6 +75,23 @@ class ScheduleArchiveView(HomeAssistantView):
             content_type="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{name}"'},
         )
+
+
+def _anfrage_von_admin(request) -> bool:
+    """Kommt die Anfrage von einem Admin? Im Zweifel nein.
+
+    Das ZIP trägt sieben Tage Messverlauf, die Einstellungen samt
+    Entity-IDs, Tarifen und Gemeinschaftsnamen und ist zum Weitergeben
+    gedacht — der Knopf steht in den Einstellungen, die ein Nicht-Admin
+    nicht speichern darf (Sicherheits-Review N1, 13.12.2026). HA setzt
+    ``hass_user`` auch bei einem signierten Pfad: auf den Benutzer, für
+    dessen Anmeldung signiert wurde.
+    """
+    try:
+        user = request["hass_user"]
+    except (KeyError, TypeError):
+        return False
+    return bool(user is not None and getattr(user, "is_admin", False))
 
 
 def async_register_archive_view(hass) -> None:

@@ -151,3 +151,40 @@ class TestAbrufGewuenscht:
         assert not gt.abruf_gewuenscht({**BASIS, "enable_peakshare": False})
         assert not gt.abruf_gewuenscht({**BASIS, "gemeinschaftstarif_auto": False})
         assert not gt.abruf_gewuenscht({**BASIS, "peakshare_community": ""})
+
+
+class TestTarifblattLink:
+    """Review N4 (13.12.2026): das Panel setzt ``quelle`` als ``href`` —
+    nur http(s) mit Host wird übernommen, ``javascript:``/``data:`` nicht."""
+
+    @staticmethod
+    def _quelle(wert):
+        daten = gt.parse_antwort({"gemeinschaften": {"X": {"tarife": [
+            {"gueltig_ab": "2026-10-01", "einspeisung_tag": 0.098, "quelle": wert},
+        ]}}})
+        return daten["X"]["tarife"][0]["quelle"]
+
+    def test_https_bleibt(self):
+        assert self._quelle("https://www.ew-ansfelden.at/about-7") == (
+            "https://www.ew-ansfelden.at/about-7")
+        assert self._quelle("http://eeg.example.at/tarif.pdf") == "http://eeg.example.at/tarif.pdf"
+        assert DATEN["BEG"]["tarife"][1]["quelle"] == "https://www.ew-ansfelden.at/about-7"
+
+    def test_gefaehrliche_schemata_fallen_weg(self):
+        for wert in (
+            "javascript:alert(document.cookie)",
+            "JavaScript:alert(1)",
+            " javascript:alert(1)",
+            "java\tscript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "vbscript:msgbox(1)",
+            "//evil.example/x",
+            "https://",
+            "https:///pfad",
+            "file:///etc/passwd",
+            "https://ok.example/\nx",
+            "",
+            None,
+            42,
+        ):
+            assert self._quelle(wert) is None, wert

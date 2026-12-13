@@ -538,11 +538,43 @@ def fuer_telemetrie(protokoll: dict) -> dict:
     return _adressen_tilgen(aus)
 
 
-_ADRESSE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b|\[[0-9a-fA-F:]+\](?::\d+)?")
+_ADRESSE = re.compile(
+    r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b|\[[0-9a-fA-F:]+\](?::\d+)?"
+    # Hostname mit Port, wie pymodbus ihn meldet („ohmpilot.fritz.box:502“,
+    # „wechselrichter:1502“) — mindestens ein Buchstabe, kein Unterstrich
+    # (``number.set_value`` ist eine Entität, kein Host).
+    r"|\b(?=[A-Za-z0-9.-]*[A-Za-z])[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*:\d{1,5}\b"
+    # Hostname im Heimnetz ohne Port.
+    r"|\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:local|lan|home|internal|"
+    r"localdomain|intranet|fritz\.box|speedport\.ip|home\.arpa)\b"
+)
+
+# Hosts aus der Konfiguration des letzten Diagnoselaufs (``merke_hosts``) —
+# das Protokoll selbst trägt sie nicht (``einstellungen_filtern``), und
+# ``get_diagnose`` ist offen: dort dürfen sie auch nicht hin. Ein Hostname
+# ohne Port und ohne Heimnetz-Endung („nas“, „wr-keller“) fängt nur diese
+# Liste (Sicherheits-Review, 13.12.2026).
+_BEKANNTE_HOSTS: set[str] = set()
+_HOST_SCHLUESSEL = re.compile(r"(?:^|_)(?:host|ip|url)(?:_\d+)?$")
+
+
+def merke_hosts(config: Any) -> None:
+    """Adressen aus der Konfiguration für ``_adressen_tilgen`` vormerken."""
+    if not isinstance(config, dict):
+        return
+    for k, v in config.items():
+        if _HOST_SCHLUESSEL.search(str(k).lower()) and isinstance(v, str):
+            wert = v.strip()
+            if len(wert) >= 3:
+                _BEKANNTE_HOSTS.add(wert)
 
 
 def _adressen_tilgen(wert: Any) -> Any:
     if isinstance(wert, str):
+        # Längste zuerst, damit ein Host nicht als Teil eines anderen bleibt.
+        for host in sorted(_BEKANNTE_HOSTS, key=len, reverse=True):
+            if host in wert:
+                wert = wert.replace(host, "<adresse>")
         return _ADRESSE.sub("<adresse>", wert)
     if isinstance(wert, dict):
         return {k: _adressen_tilgen(v) for k, v in wert.items()}
@@ -1261,6 +1293,7 @@ class AnsteuerungsDiagnose:
         self._start_mono = self._uhr()
         gestartet = _jetzt().isoformat()
         cfg = self._config
+        merke_hosts(cfg)
         inverter = self._inverter
         modus_vorher = self._modus()
         try:

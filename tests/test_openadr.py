@@ -627,3 +627,201 @@ async def test_haralds_test_vtn(monkeypatch):
     assert p.preis("EEG Wien", "einspeisung")[v] == pytest.approx(0.13)
     assert p.preis("EEG Wien", "bezug")[v] == pytest.approx(0.15)
     assert not any("ct/kWh" in w for w in p.get_warnings("EEG Wien"))
+
+
+# ---------------------------------------------------------------------------
+# Sicherheits-Review M2/N5 (13.12.2026): ein fehlerhafter oder fremder VTN
+# darf weder die Ereignisschleife blockieren noch die Abfrage umlenken.
+# ---------------------------------------------------------------------------
+
+
+def _ein_intervall(dauer: str, werte=(0.5,), start=START, event_dauer=None) -> dict:
+    e = {
+        "programID": "ec_feedin",
+        "intervals": [{
+            "id": 0,
+            "intervalPeriod": {"start": _z(start), "duration": dauer},
+            "payloads": [{"type": "OLS", "values": list(werte)}],
+        }],
+    }
+    if event_dauer:
+        e["duration"] = event_dauer
+    return e
+
+
+@pytest.mark.parametrize("dauer", ["P30000D", "P1000000D", "P100000W"])
+def test_lange_dauer_wird_aufs_fenster_geschnitten(dauer):
+    import time
+
+    t0 = time.perf_counter()
+    reihe = oa.reihe_aus_events([_ein_intervall(dauer)], "OLS", START)
+    assert time.perf_counter() - t0 < 1.0
+    # Fenster jetzt − 1 d … jetzt + 7 d: 8 Tage Viertelstunden, nicht mehr.
+    assert len(reihe) <= 8 * 96 + 1
+    assert set(reihe.values()) == {0.5}
+    assert V0 in reihe and V0 + 7 * 96 - 1 in reihe
+
+
+def test_ueberlauf_der_dauer_wird_nicht_zur_ausnahme():
+    for dauer in ("P9999999D", "P" + "9" * 400 + "D"):
+        reihe = oa.reihe_aus_events([_ein_intervall(dauer)], "OLS", START)
+        assert len(reihe) <= 8 * 96 + 1
+    # Event-Dauer jenseits des Jahres 9999: „unbegrenzt“, keine Ausnahme.
+    reihe = oa.reihe_aus_events(
+        [_ein_intervall("P1D", [0.1 * (i % 10) for i in range(96)], event_dauer="P9999Y")],
+        "OLS", START,
+    )
+    assert len(reihe) >= 7 * 96
+
+
+def test_zu_viele_werte_je_intervall_werden_uebergangen():
+    reihe = oa.reihe_aus_events(
+        [_ein_intervall("P1D", [0.5] * (oa.WERTE_JE_INTERVALL_MAX + 1))], "OLS", START
+    )
+    assert reihe == {}
+
+
+def test_winzige_schleifenperiode_wird_nicht_ausgerollt():
+    import time
+
+    t0 = time.perf_counter()
+    reihe = oa.reihe_aus_events(
+        [_ein_intervall("PT0.001S", event_dauer="P2Y")], "OLS", START
+    )
+    assert time.perf_counter() - t0 < 1.0
+    assert len(reihe) <= 1
+
+
+def test_rasterbudget_gilt_ueber_alle_events():
+    """Viele Events mit je einer Woche — es wird nach dem Budget aufgehört."""
+    import time
+
+    events = [
+        {**_ein_intervall("P7D"), "id": f"e{i}", "priority": i}
+        for i in range(400)
+    ]
+    t0 = time.perf_counter()
+    oa.reihe_aus_events(events, "OLS", START)
+    assert time.perf_counter() - t0 < 2.0
+
+
+async def test_ausnahme_der_auswertung_wird_openadr_fehler(monkeypatch):
+    p = oa.OpenAdrProvider(None, "temp", [("EEG Wien", "https://vtn.example")])
+    p._get, _ = _static_vtn([_ein_intervall("PT15M")])  # type: ignore[method-assign]
+
+    def kaputt(*args, **kwargs):
+        raise OverflowError("date value out of range")
+
+    monkeypatch.setattr(oa, "reihe_aus_events", kaputt)
+    with pytest.raises(oa.OpenAdrFehler) as info:
+        await p.abrufen_einzeln("https://vtn.example", START)
+    assert "OverflowError" in info.value.grund
+    # async_fetch behält dann den Cache und meldet den Grund.
+    await p.async_fetch()
+    assert "OverflowError" in (p.letzter_fehler or "")
+
+
+@pytest.mark.parametrize("von,location,erwartet", [
+    ("https://vtn.example/OpenADR/3.1/events", "/OpenADR/3.1/events/",
+     "https://vtn.example/OpenADR/3.1/events/"),
+    ("https://vtn.example/a/events", "events/", "https://vtn.example/a/events/"),
+    ("http://vtn.example/events", "https://vtn.example/events",
+     "https://vtn.example/events"),
+    ("https://vtn.example/events", "https://VTN.example/events/",
+     "https://VTN.example/events/"),
+    ("https://vtn.example/events", "http://192.168.1.1/admin", None),
+    ("https://vtn.example/events", "http://localhost:8123/api/", None),
+    ("https://vtn.example/events", "https://vtn.example:8443/events", None),
+    # Derselbe Host über http (Webserver hinter Proxy): erlaubt, kein Ausbruch.
+    ("https://vtn.example/events", "http://vtn.example/events/", "http://vtn.example/events/"),
+    ("https://vtn.example/events", "http://vtn.example:8080/events", None),
+    ("https://vtn.example/events", "https://evil@169.254.169.254/", None),
+    ("https://vtn.example/events", "//supervisor/core", None),
+    ("https://vtn.example/events", "file:///etc/passwd", None),
+    ("https://vtn.example/events", "https://vtn.example:99999/x", None),
+    ("https://vtn.example/events", "", None),
+    ("https://vtn.example/events", None, None),
+])
+def test_weiterleitung_nur_auf_denselben_host(von, location, erwartet):
+    assert oa.weiterleitung_erlaubt(von, location) == erwartet
+
+
+class _Antwort:
+    def __init__(self, status=200, body=b"[]", headers=None):
+        self.status = status
+        self.headers = headers or {}
+        self._body = body
+
+        class _Inhalt:
+            async def iter_chunked(_self, n):
+                for i in range(0, len(body), n):
+                    yield body[i:i + n]
+
+        self.content = _Inhalt()
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+
+class _Sitzung:
+    def __init__(self, antworten):
+        self.antworten = list(antworten)
+        self.aufrufe = []
+
+    def get(self, url, **kwargs):
+        self.aufrufe.append((url, kwargs))
+        return self.antworten.pop(0)
+
+
+def _mit_sitzung(monkeypatch, antworten):
+    sitzung = _Sitzung(antworten)
+    monkeypatch.setattr(oa, "async_get_clientsession", lambda hass: sitzung)
+    return oa.OpenAdrProvider(None, "temp", []), sitzung
+
+
+async def test_get_folgt_keiner_weiterleitung_ins_heimnetz(monkeypatch):
+    p, sitzung = _mit_sitzung(monkeypatch, [
+        _Antwort(302, headers={"Location": "http://192.168.1.1/"}),
+    ])
+    with pytest.raises(oa.OpenAdrFehler) as info:
+        await p._get("https://vtn.example/events", {"programID": "ec_feedin"})
+    assert "Weiterleitung" in info.value.grund
+    assert len(sitzung.aufrufe) == 1
+    assert sitzung.aufrufe[0][1]["allow_redirects"] is False
+
+
+async def test_get_folgt_weiterleitung_auf_demselben_host(monkeypatch):
+    p, sitzung = _mit_sitzung(monkeypatch, [
+        _Antwort(301, headers={"Location": "/events/"}),
+        _Antwort(200, body=b'[{"id": 1}]'),
+    ])
+    assert await p._get("https://vtn.example/events", {"programID": "x"}) == [{"id": 1}]
+    assert sitzung.aufrufe[1][0] == "https://vtn.example/events/"
+    # Das Ziel trägt keine eigene Abfrage: die Parameter gehen mit.
+    assert sitzung.aufrufe[1][1]["params"] == {"programID": "x"}
+
+
+async def test_get_hoert_nach_zu_vielen_weiterleitungen_auf(monkeypatch):
+    p, sitzung = _mit_sitzung(monkeypatch, [
+        _Antwort(302, headers={"Location": f"/r{i}"}) for i in range(oa.WEITERLEITUNG_MAX + 1)
+    ])
+    with pytest.raises(oa.OpenAdrFehler):
+        await p._get("https://vtn.example/events")
+    assert len(sitzung.aufrufe) == oa.WEITERLEITUNG_MAX + 1
+
+
+async def test_get_begrenzt_die_antwortgroesse(monkeypatch):
+    gross = b"[" + b"0," * (oa.ANTWORT_MAX_BYTES // 2) + b"0]"
+    p, _ = _mit_sitzung(monkeypatch, [_Antwort(200, body=gross)])
+    with pytest.raises(oa.OpenAdrFehler) as info:
+        await p._get("https://vtn.example/events")
+    assert "zu groß" in info.value.grund
+    # Schon die angekündigte Länge genügt zum Abbruch.
+    p, _ = _mit_sitzung(monkeypatch, [
+        _Antwort(200, body=b"[]", headers={"Content-Length": str(oa.ANTWORT_MAX_BYTES + 1)}),
+    ])
+    with pytest.raises(oa.OpenAdrFehler):
+        await p._get("https://vtn.example/events")

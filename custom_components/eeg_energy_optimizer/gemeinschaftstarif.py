@@ -30,6 +30,7 @@ import math
 import re
 from datetime import date, datetime, timezone
 from typing import Any
+from urllib.parse import urlsplit
 
 from .const import DOMAIN, TELEMETRY_BACKEND_URL
 
@@ -105,6 +106,25 @@ def _nacht(wert: Any) -> str | None:
     return None
 
 
+def _link(wert: Any) -> str | None:
+    """Tarifblatt-Link nur als http(s)-Adresse mit Host — sonst None.
+
+    Das Panel setzt ihn als ``href``; ``javascript:``/``data:`` aus einer
+    gefälschten oder verschmutzten Tariftabelle liefe dort im HA-Frontend
+    (Sicherheits-Review N4, 13.12.2026). Escaping hilft dagegen nicht.
+    """
+    text = str(wert or "").strip()
+    if not text or any(ord(z) < 0x21 for z in text):
+        return None
+    try:
+        teile = urlsplit(text)
+    except ValueError:
+        return None
+    if teile.scheme.lower() not in ("http", "https") or not teile.hostname:
+        return None
+    return text
+
+
 def parse_antwort(daten: Any) -> dict[str, dict[str, Any]]:
     """Serverantwort → {Name: {verband_name, tarife: [...]}}, geprüft.
 
@@ -134,7 +154,7 @@ def parse_antwort(daten: Any) -> dict[str, dict[str, Any]]:
                 "einspeisung_nacht": _preis(t.get("einspeisung_nacht")),
                 "nacht": _nacht(t.get("nacht")),
                 "bezug": _preis(t.get("bezug")),
-                "quelle": str(t.get("quelle") or "") or None,
+                "quelle": _link(t.get("quelle")),
                 "hinweis": str(t.get("hinweis") or "") or None,
             })
         if tarife:
