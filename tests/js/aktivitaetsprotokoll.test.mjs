@@ -169,12 +169,18 @@ test("späte Ablehnung eines alten Abos hebt die Sperre der laufenden Anmeldung 
 
 // ── Fehlgeschlagene und hängende Anmeldungen ────────────────
 
-test("abgelehnte Anmeldung: der nächste hass-Update versucht es erneut", async () => {
+test("abgelehnte Anmeldung: neuer Versuch erst nach der Wartezeit, nicht beim nächsten hass-Update", async () => {
   const { p, conn, hass } = await gestartet();
   conn.ablehnen();
   await warten();
   assert.equal(p._activitySubPending, false);
   assert.equal(p._activityUnsub, null);
+  // Sofort danach: kein neuer Versuch (vorher: einer je hass-Update)
+  p.hass = hass.kopie();
+  await warten();
+  assert.equal(conn.abos.length, 1);
+  // Wartezeit vorbei → neuer Versuch
+  p._activityAboNaechsterVersuch = Date.now() - 1;
   p.hass = hass.kopie();
   await warten();
   assert.equal(conn.abos.length, 2);

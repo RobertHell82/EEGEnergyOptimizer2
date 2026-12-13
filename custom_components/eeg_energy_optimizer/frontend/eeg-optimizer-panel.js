@@ -562,10 +562,26 @@ const euroAus = (ct) => Math.round(Number(ct || 0) * 1000) / 100000;
 // kW-Angabe für Fließtext; "—" ohne Wert.
 const kwOhne = (x) => (x == null || !Number.isFinite(Number(x)) ? "—" : `${fmtDe(Number(x), 2)} kW`);
 
+// Steht ein Wert in der Konfiguration? "" und null heißen „Vorgabe“ — eine 0
+// dagegen ist bei manchen Feldern eine Aussage (Energie AG: kein Abschlag).
+const zahlGesetzt = (x) => x != null && String(x).trim() !== "" && Number.isFinite(Number(x));
+
+// Ablehnung von save_config als Klartext. „unauthorized“ kommt von
+// require_admin — HA schickt dazu nur „Unauthorized“.
+const speicherFehlerText = (err) => (err?.code === "unauthorized"
+  ? "nur für Administratoren"
+  : (err?.message || String(err ?? "unbekannter Fehler")));
+
+// WiNAP-Fenster nach der SNE-G-V (§ 7 Abs. 4, § 32 Abs. 4): 23–5 Uhr, erst ab
+// 1.10.2027 — wie schedule.py rechnet. Der Begutachtungsentwurf hatte 22–4 Uhr.
+const WINAP_FENSTER = "Okt–Mär, 23–5 Uhr, ab Oktober 2027";
+
 const leseZahl = (el) => {
   // data-leer="vorgabe": ein geleertes Feld bleibt leer und das Backend nimmt
   // die Vorgabe. Sonst würde aus einer gelöschten Maximalreserve eine 0 —
-  // und 0 schaltet die Reserve ab.
+  // und 0 schaltet die Reserve ab. Gilt für jedes Feld, bei dem 0 etwas
+  // anderes heißt als „nichts eingetragen“ (Energie-AG-Abschlag: 0 = kein
+  // Abschlag, leer = 1,5 ct; Systemverluste; Mindestvorteil; Bonus; …).
   if (el.dataset?.leer === "vorgabe" && String(el.value ?? "").trim() === "") return "";
   const roh = parseFloat(el.value) || 0;
   return el.dataset?.unit === "ct" ? euroAus(roh) : roh;
@@ -717,7 +733,7 @@ const netzgebuehrDetails = (d, netze) => {
     rechnung += zeile("im SNAP-Fenster (Sommer 10–16 Uhr)", ct(netz.snap));
   }
   if (netz.winap != null && netz.winap < netz.ap) {
-    rechnung += zeile("im WiNAP-Fenster (ab Oktober 2027, Winter 23–5 Uhr)", ct(netz.winap));
+    rechnung += zeile(`im WiNAP-Fenster (${WINAP_FENSTER})`, ct(netz.winap));
   }
 
   // Herkunft je Posten — ein Satz aus der eingebauten Kopie ist nicht falsch,
@@ -1827,6 +1843,13 @@ class EegOptimizerPanel extends HTMLElement {
     if (!this._hass) return;
     const zeitraum = this[`_${art}Zeitraum`];
     const datum = this[`_${art}Datum`];
+    // Nur die jüngste Anfrage zählt — für Antwort, Fehler UND das Ende:
+    // Eine ältere, die nach der neueren scheitert, überschrieb sonst deren
+    // Daten; eine ältere, die vorher endet, gab Busy frei, und _ensureKarte
+    // schickte eine dritte, doppelte Anfrage hinterher.
+    const nr = (this[`_${art}Anfrage`] || 0) + 1;
+    this[`_${art}Anfrage`] = nr;
+    const juengste = () => nr === this[`_${art}Anfrage`];
     this[`_${art}Busy`] = true;
     try {
       const r = await this._hass.callWS({
@@ -1836,16 +1859,18 @@ class EegOptimizerPanel extends HTMLElement {
       // zeitraum aus der Anfrage, nicht aus der Antwort: {verfuegbar: false}
       // trägt keinen, und _ensureKarte hielte die Antwort sonst für veraltet
       // und fragte bei jedem Render neu.
-      if (zeitraum === this[`_${art}Zeitraum`] && datum === this[`_${art}Datum`]) {
+      if (juengste() && zeitraum === this[`_${art}Zeitraum`] && datum === this[`_${art}Datum`]) {
         this[`_${art}`] = { ...r, zeitraum, angefragt: datum };
       }
     } catch (e) {
       console.warn(`${art} nicht abrufbar:`, e);
-      this[`_${art}`] = { verfuegbar: false, zeitraum, angefragt: datum };
+      if (juengste()) this[`_${art}`] = { verfuegbar: false, zeitraum, angefragt: datum };
     } finally {
-      this[`_${art}Busy`] = false;
-      this[`_${art}Geholt`] = Date.now();
-      this._render();
+      if (juengste()) {
+        this[`_${art}Busy`] = false;
+        this[`_${art}Geholt`] = Date.now();
+        this._render();
+      }
     }
   }
 
@@ -1998,8 +2023,11 @@ class EegOptimizerPanel extends HTMLElement {
       ? `, ${t.nacht === "sonne" ? "nach Sonnenuntergang" : "nachts"} ${ct(t.einspeisung_nacht)}`
       : "";
     const bezug = t.bezug != null ? ` · Bezug ${ct(t.bezug)} brutto` : "";
-    const quelle = t.quelle
-      ? ` · <a href="${this._escapeHtml(t.quelle)}" target="_blank" rel="noopener">Tarifblatt</a>` : "";
+    // Der Link kommt vom Telemetrie-Server: nur http(s) wird ein Link,
+    // javascript:/data: liefen sonst im Kontext des HA-Frontends.
+    const quelleUrl = sichereUrl(t.quelle);
+    const quelle = quelleUrl
+      ? ` · <a href="${quelleUrl}" target="_blank" rel="noopener noreferrer">Tarifblatt</a>` : "";
     const naechster = g.naechster
       ? `<br>Ab ${datum(g.naechster.gueltig_ab)}: ${ct(g.naechster.einspeisung_tag)}${
           g.naechster.einspeisung_nacht != null ? ` / ${ct(g.naechster.einspeisung_nacht)}` : ""} — wechselt von selbst.`
@@ -2280,7 +2308,9 @@ class EegOptimizerPanel extends HTMLElement {
     const knopf = a?.aktiv && a.eintraege && a.download_url
       ? `<a href="${this._escapeHtml(a.download_url)}" download
             style="display:inline-block;margin-top:10px;padding:8px 16px;border-radius:8px;background:var(--primary-color);color:#fff;text-decoration:none;font-size:14px">Archiv herunterladen</a>`
-      : "";
+      : (a?.aktiv && a.eintraege && a.nur_admin
+        ? `<div class="help-text" style="margin-top:8px">Herunterladen können nur Administratoren — das Archiv enthält Einstellungen und Messverlauf.</div>`
+        : "");
     return `
       <div class="card" style="margin-bottom:16px">
         <h3 class="settings-karte-titel" style="margin:0 0 8px">Fahrplan-Archiv</h3>
@@ -2384,11 +2414,19 @@ class EegOptimizerPanel extends HTMLElement {
     this._modusSetzen("Ein");
   }
 
-  _modusSetzen(modus) {
-    this._hass.callService("select", "select_option", {
-      entity_id: this._entityIds?.select || "select.eeg_energy_optimizer_optimizer",
-      option: modus,
-    });
+  // Lehnt HA ab (keine Rechte an der Entität, Integration lädt gerade neu),
+  // springt der Schalter sonst einfach nicht um — ohne Hinweis und mit einer
+  // unbehandelten Promise-Ablehnung.
+  async _modusSetzen(modus) {
+    try {
+      await this._hass.callService("select", "select_option", {
+        entity_id: this._entityIds?.select || "select.eeg_energy_optimizer_optimizer",
+        option: modus,
+      });
+    } catch (e) {
+      console.warn("Modus nicht setzbar:", e);
+      this._showToast(`Modus „${modus}“ ließ sich nicht setzen: ${e?.message || e}`);
+    }
   }
 
   _diagnoseErgebnisChip(ergebnis, { ohneIcon = false } = {}) {
@@ -4005,6 +4043,8 @@ class EegOptimizerPanel extends HTMLElement {
       console.error("Failed to save config:", err);
       this._wizardData.setup_complete = false;
       this._wizardLoading = false;
+      // Sonst tut „Fertigstellen“ sichtbar nichts — beliebig oft.
+      this._showToast(`Speichern fehlgeschlagen: ${speicherFehlerText(err)}`);
       this._render();
     }
   }
@@ -4070,6 +4110,20 @@ class EegOptimizerPanel extends HTMLElement {
     if (d.wallbox_type === "ambibox" && !String(d.ambibox_host || "").trim()) {
       fehlt.push("Adresse der Ambibox");
     }
+    // Unit-ID 0 (Modbus-Broadcast) machte das Backend stumm zur 1 — lieber
+    // am Feld sagen. Leer heißt Vorgabe 1.
+    if (d.wallbox_type === "ambibox" && zahlGesetzt(d.ambibox_unit_id)) {
+      const uid = Number(d.ambibox_unit_id);
+      if (!(Number.isInteger(uid) && uid >= 1 && uid <= 247)) fehlt.push("Modbus-Unit-ID der Ambibox (1 bis 247)");
+    }
+    // Rückblick des Verbrauchsprofils: 0 Wochen hieße „keine Statistik“ —
+    // leeres Profil, Fahrplan ohne Hausverbrauch. Das Feld zeigt danach
+    // wieder 4 (`|| 4`), der Fehler wäre unsichtbar.
+    // Nur im Expertenmodus — nur dort gibt es das Feld.
+    if (d.expert_mode && d.lookback_weeks != null) {
+      const w = Number(d.lookback_weeks);
+      if (!(Number.isFinite(w) && w >= 1 && w <= 52)) fehlt.push("Rückblick des Verbrauchsprofils (1 bis 52 Wochen)");
+    }
     if ((d.schedule_feedin_source || "manual") === "manual"
         && !(Number(d.schedule_feedin_price) > 0)) fehlt.push("Standardvergütung");
     if (!(Number(d.schedule_energy_price) > 0)) fehlt.push("Arbeitspreis");
@@ -4111,9 +4165,21 @@ class EegOptimizerPanel extends HTMLElement {
   }
 
   async _saveSettings() {
+    // save_config ist nur für Administratoren. Sonst verlangte die Prüfung
+    // unten Felder, die get_config einem Nicht-Admin gar nicht schickt
+    // (Adressen, API-Schlüssel), bevor das eigentliche Nein käme.
+    if (this._hass?.user?.is_admin === false) {
+      this._showToast("Einstellungen speichern dürfen nur Administratoren.");
+      return;
+    }
     try {
       // Re-read all settings inputs to catch values not yet captured by events
       for (const el of this._shadow.querySelectorAll("[data-field^='settings_']")) {
+        // Gesperrte Felder zeigen fremde Werte (Tarif der Gemeinschaft vom
+        // Server, Nachtfenster nach dem heutigen Sonnenstand). Nachgelesen
+        // überschrieben sie die eigenen Werte des Mitglieds — die gelten
+        // wieder, sobald der Server-Tarif wegfällt.
+        if (el.disabled) continue;
         const realField = el.dataset.field.replace("settings_", "");
         if (el.type === "checkbox") {
           this._settingsData[realField] = el.checked;
@@ -4142,6 +4208,12 @@ class EegOptimizerPanel extends HTMLElement {
       for (const [k, v] of Object.entries(this._settingsData)) {
         if (JSON.stringify(v) !== JSON.stringify(cfg[k])) changed[k] = v;
       }
+      // Kam der API-Schlüssel nicht mit der Konfiguration (get_config lässt
+      // Geheimnisse für manche Nutzer weg), steht das Feld leer — ein leerer
+      // Wert hieße dann „Schlüssel löschen“, ohne dass ihn jemand angefasst hat.
+      if (changed.energy_agent_api_key === "" && cfg.energy_agent_api_key === undefined) {
+        delete changed.energy_agent_api_key;
+      }
       if (Object.keys(changed).length === 0) {
         this._view = "dashboard"; this._render(); return;
       }
@@ -4166,18 +4238,22 @@ class EegOptimizerPanel extends HTMLElement {
       this._render();
     } catch (err) {
       console.error("Settings save error:", err);
-      alert("Fehler beim Speichern: " + err.message);
+      alert("Fehler beim Speichern: " + speicherFehlerText(err));
     }
   }
 
   /* ── localStorage persistence ─────────────────── */
 
   _saveWizardProgress() {
+    // Der API-Schlüssel bleibt nicht im Browser liegen: Der 24-h-Ablauf greift
+    // erst beim nächsten Laden, ein abgebrochener Assistent ließe ihn sonst
+    // unbegrenzt im localStorage. Nach einem Neuladen ist er neu einzutragen.
+    const { energy_agent_api_key: _schluessel, ...data } = this._wizardData || {};
     localStorage.setItem(
       WIZARD_KEY,
       JSON.stringify({
         step: this._wizardStep,
-        data: this._wizardData,
+        data,
         ts: Date.now(),
       })
     );
@@ -4220,7 +4296,18 @@ class EegOptimizerPanel extends HTMLElement {
     }
     try {
       const res = await this._hass.callWS({ type: "eeg_optimizer/get_config" });
-      if (res?.config?.setup_complete) {
+      // get_config antwortet flach (wie in _loadConfig), nicht unter `config`.
+      // setup_complete steht schon direkt nach dem Speichern drin; bereit
+      // ist die Integration erst, wenn ihre Modus-Entität wieder einen
+      // Zustand hat — sonst liefen Entitätsauflösung und „Ein“ ins Leere.
+      let bereit = false;
+      if (res?.setup_complete) {
+        const ids = await this._hass.callWS({ type: "eeg_optimizer/get_entity_ids" });
+        const select = ids?.entity_ids?.[SELECT_SUFFIX];
+        const zustand = select ? this._hass.states?.[select]?.state : null;
+        bereit = !!zustand && zustand !== "unavailable";
+      }
+      if (bereit) {
         await this._loadConfig();
         this._loadActivityLog();
         this._subscribeActivityEvents();
@@ -7055,9 +7142,23 @@ class EegOptimizerPanel extends HTMLElement {
   // erst nach seiner Ablösung bestätigt wird, meldet sich selbst wieder ab.
   // set hass ruft das bei jeder Zustandsänderung auf, solange _activityUnsub
   // leer ist — die Sperre _activitySubPending hält das bis zur Antwort auf.
+  // Darf jetzt (wieder) angemeldet werden? Nein für Nicht-Admins: HA erlaubt
+  // ihnen subscribe_events nur für die Ereignisse seiner SUBSCRIBE_ALLOWLIST,
+  // lehnt mit „unauthorized“ ab und schreibt je Versuch eine ERROR-Zeile ins
+  // HA-Log. Eine Ablehnung gilt je Verbindung; andere Fehler warten mit
+  // Verdopplung, statt beim nächsten hass-Update (mehrmals pro Sekunde)
+  // gleich wieder zu fragen.
+  _aktivitaetAboMoeglich() {
+    if (this._hass?.user?.is_admin === false) return false;
+    const conn = this._hass?.connection;
+    if (conn && this._activityAboVerweigert === conn) return false;
+    return Date.now() >= (this._activityAboNaechsterVersuch || 0);
+  }
+
   _subscribeActivityEvents() {
     // Abgehängtes Panel: connectedCallback lädt neu und meldet dann an
     if (!this.isConnected) return;
+    if (!this._aktivitaetAboMoeglich()) return;
     if (this._activitySubPending
         && Date.now() - this._activitySubSeit < AKTIVITAET_ABO_TIMEOUT_MS) return;
     // Hängt eine Anmeldung zu lange (Socket weg, Antwort kommt nie), wird sie
@@ -7083,10 +7184,21 @@ class EegOptimizerPanel extends HTMLElement {
         }
         this._activitySubPending = false;
         this._activityUnsub = unsub;
+        this._activityAboWartezeit = 0;
+        this._activityAboNaechsterVersuch = 0;
       }).catch((err) => {
         if (gen !== this._activitySubGen) return;
-        console.warn("EEG: activity subscription failed, will retry on next hass update:", err);
         this._activitySubPending = false;
+        if (err?.code === "unauthorized") {
+          // Nicht noch einmal fragen, solange diese Verbindung lebt.
+          this._activityAboVerweigert = conn;
+          console.info("EEG: activity subscription refused (no admin), no live entries");
+          return;
+        }
+        const warte = Math.min(Math.max(5000, (this._activityAboWartezeit || 0) * 2), 300000);
+        this._activityAboWartezeit = warte;
+        this._activityAboNaechsterVersuch = Date.now() + warte;
+        console.warn(`EEG: activity subscription failed, retry in ${Math.round(warte / 1000)} s:`, err);
       });
     } catch (err) {
       console.warn("EEG: could not subscribe to activity events:", err);
@@ -7358,7 +7470,8 @@ class EegOptimizerPanel extends HTMLElement {
     }
 
     // Recover silently-dead activity subscription
-    if (this._setupComplete && !this._activityUnsub && this._initialized) {
+    if (this._setupComplete && !this._activityUnsub && this._initialized
+        && this._aktivitaetAboMoeglich()) {
       console.info("EEG Energy Optimizer: activity subscription missing, re-subscribing");
       this._subscribeActivityEvents();
     }
@@ -8689,7 +8802,7 @@ class EegOptimizerPanel extends HTMLElement {
       <div style="display:flex;gap:12px;flex-wrap:wrap">
       <div class="field-group" style="flex:1;min-width:220px">
         <label>Modbus-Unit-ID</label>
-        <input type="number" data-field="${prefix}ambibox_unit_id" value="${d.ambibox_unit_id ?? 1}" min="0" max="247" step="1">
+        <input type="number" data-field="${prefix}ambibox_unit_id" data-leer="vorgabe" value="${zahlGesetzt(d.ambibox_unit_id) ? d.ambibox_unit_id : 1}" min="1" max="247" step="1" placeholder="1">
         <div class="help-text">Bleibt üblicherweise auf 1. Nur ändern, wenn die Ambibox hinter einem Gateway hängt, das die Geräte durchnummeriert.</div>
       </div>
       <div class="field-group" style="flex:1;min-width:220px">
@@ -8758,7 +8871,7 @@ class EegOptimizerPanel extends HTMLElement {
       </div>
       <div class="field-group">
         <label>Ladeleistung unter dem Mindestladezustand (kW)</label>
-        <input type="number" data-field="${prefix}auto_netz_kw" value="${d.auto_netz_kw ?? 3.7}" min="1.4" max="22" step="0.1">
+        <input type="number" data-field="${prefix}auto_netz_kw" data-leer="vorgabe" value="${zahlGesetzt(d.auto_netz_kw) ? d.auto_netz_kw : 3.7}" min="1.4" max="22" step="0.1" placeholder="3,7">
         <div class="help-text">Liegt das Auto unter dem Mindestladezustand, lädt es mit dieser Leistung, auch aus dem Netz — die Hausbatterie gibt dafür nichts her. 3,7 kW entspricht einphasig 16 A, 11 kW dreiphasig 16 A.</div>
       </div>`;
   }
@@ -9093,8 +9206,8 @@ class EegOptimizerPanel extends HTMLElement {
       </div>
       <div class="field-group">
         <label>Abschlag (ct/kWh)</label>
-        <input type="number" data-field="${prefix}energie_ag_abschlag" data-unit="ct"
-               value="${Number(d.energie_ag_abschlag) > 0 ? ctAus(d.energie_ag_abschlag) : ""}"
+        <input type="number" data-field="${prefix}energie_ag_abschlag" data-unit="ct" data-leer="vorgabe"
+               value="${zahlGesetzt(d.energie_ag_abschlag) ? ctAus(d.energie_ag_abschlag) : ""}"
                min="0" max="20" step="0.1" placeholder="1,5 — laut Preisblatt">
         <div class="help-text">Was die Energie AG vom Referenzmarktwert abzieht. Laut Preisblatt 1,5 ct/kWh, aber VPI-wertgesichert — steigt der Wert, trägst du ihn hier ein. Leer heißt 1,5 ct.</div>
       </div>
@@ -9295,7 +9408,7 @@ class EegOptimizerPanel extends HTMLElement {
       </div>
       <div class="field-group">
         <label>Mindestvorteil (ct/kWh)</label>
-        <input type="number" data-field="${prefix}schedule_netzladen_vorteil" data-unit="ct"
+        <input type="number" data-field="${prefix}schedule_netzladen_vorteil" data-unit="ct" data-leer="vorgabe"
                value="${ctAus(vorteil)}" min="0" max="20" step="0.5">
         <div class="help-text">Um so viel muss Netzstrom billiger sein als der Strom, den er später ersetzt. Vorgabe 2 ct. Die PV-Prognose ist unsicher: Ein Kauf um einen Zehntelcent Vorteil, den die Sonne dann doch geliefert hätte, ist ein Verlust.</div>
       </div>
@@ -9534,7 +9647,7 @@ class EegOptimizerPanel extends HTMLElement {
       </div>
       <div class="field-group">
         <label>Bonus für die Einspeisung am Vormittag (ct/kWh)</label>
-        <input type="number" data-field="${prefix}schedule_netzdienlich_bonus" data-unit="ct"
+        <input type="number" data-field="${prefix}schedule_netzdienlich_bonus" data-unit="ct" data-leer="vorgabe"
                value="${ctAus(bonus)}" min="0" max="20" step="0.5">
         <div class="help-text">Um so viel wertet der Fahrplan eine Kilowattstunde aus der PV am Vormittag auf, wenn er rechnet. Ausgezahlt wird der Bonus nicht, er dient nur der Steuerung. Vorgabe 5 ct. Ein kleiner Wert verschiebt kaum etwas, denn langsames Laden spart im Modell Batterieverluste. Die Batterie selbst bekommt den Bonus nie: In diesen Stunden speist der Fahrplan nur Sonnenstrom ein und entlädt nicht ins Netz.</div>
         <div class="help-text">Die Option kostet wenig: Schnelleres Laden bringt etwas mehr Verlust, und an einem Tag, an dem es mittags zuzieht, ist die Batterie abends weniger voll. Das Ladeziel fängt das zum Teil ab. Was die Option kostet, steht ehrlich in der Bilanz.</div>
@@ -10081,8 +10194,8 @@ class EegOptimizerPanel extends HTMLElement {
       </div>
       <div class="field-group">
         <label>Systemverluste (%)</label>
-        <input type="number" data-field="${prefix}pv_verluste_pct"
-               value="${d.pv_verluste_pct ?? 14}" min="0" max="60" step="1" placeholder="14">
+        <input type="number" data-field="${prefix}pv_verluste_pct" data-leer="vorgabe"
+               value="${zahlGesetzt(d.pv_verluste_pct) ? d.pv_verluste_pct : 14}" min="0" max="60" step="1" placeholder="14">
         <div class="help-text">Was zwischen Modul und Netz verloren geht: Verschmutzung, Kabel, ungleiche Module, Wechselrichter und Alterung. 14 % ist der übliche Richtwert. Neue, saubere Anlage eher 10 %, ältere oder verschattete eher 18 %. Liegt die Prognose im Vergleich dauerhaft zu hoch oder zu niedrig, lässt sich hier nachjustieren.</div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
@@ -11062,7 +11175,7 @@ class EegOptimizerPanel extends HTMLElement {
               f.name || `Fläche ${i + 1}`,
               `${fmtDe(Number(f.kwp) || 0, 2)} kWp, ${fmtDe(Number(f.neigung) || 0, 0)}° Neigung, Azimut ${fmtDe(Number(f.azimut) || 0, 0)}° (${himmelsrichtung(f.azimut)})`
             )).join("")
-            + row("Systemverluste", fmtDe(Number(d.pv_verluste_pct ?? 14), 0) + " %")
+            + row("Systemverluste", fmtDe(zahlGesetzt(d.pv_verluste_pct) ? Number(d.pv_verluste_pct) : 14, 0) + " %")
           : row("Verbleibend heute", d.forecast_remaining_entity || "—")
             + row("Morgen", d.forecast_tomorrow_entity || "—")}
         ${row("Prognosevergleich", d.pv_prognose_vergleich
@@ -11159,7 +11272,7 @@ class EegOptimizerPanel extends HTMLElement {
       const snap = bezugspreisFenster(d, netze, "snap");
       if (snap != null) zeile("bezug", "Bezugspreis Sommer mittags", `${preis(snap, 0)} (Apr–Sep, 10:00–16:00)`);
       const winap = bezugspreisFenster(d, netze, "winap");
-      if (winap != null) zeile("bezug", "Bezugspreis Winter nachts", `${preis(winap, 0)} (Okt–Mär, 22:00–04:00)`);
+      if (winap != null) zeile("bezug", "Bezugspreis Winter nachts", `${preis(winap, 0)} (${WINAP_FENSTER})`);
     }
 
     const quote = (d.eeg_demand_source || "peakshare") === "quote";
