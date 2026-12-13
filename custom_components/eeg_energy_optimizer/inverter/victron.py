@@ -585,9 +585,23 @@ class VictronStateStore:
         return float(wert) if wert is not None else None
 
     async def async_sichern(self, key: str, wert: float) -> None:
+        vorher = self._data.get(key)
         self._data[key] = float(wert)
-        if self._store is not None:
+        if self._store is None:
+            return
+        try:
             await self._store.async_save(self._data)
+        except Exception:
+            # Nur im RAM wäre schlimmer als gar nicht: Der nächste Versuch
+            # fände den Vorwert vor, speicherte nicht noch einmal und schriebe
+            # den Eingriff — nach einem Neustart wüsste die Startfreigabe
+            # nichts von ihm (kein Geräte-Watchdog). Also zurück auf den
+            # alten Stand; der Befehl scheitert und wird wiederholt.
+            if vorher is None:
+                self._data.pop(key, None)
+            else:
+                self._data[key] = vorher
+            raise
 
     async def async_loeschen(self, key: str) -> None:
         if self._data.pop(key, None) is not None and self._store is not None:
@@ -932,9 +946,10 @@ class VictronInverter(InverterBase):
             if self._am_ziel():
                 await self._ziel_erreicht()
 
-    async def _ziel_erreicht(self) -> None:
+    async def _ziel_erreicht(self) -> bool:
+        """Am Ziel zurücknehmen; False, wenn das Zurückschreiben scheiterte."""
         if self._ziel_soc is None:
-            return
+            return True
         ziel = self._ziel_soc
         laden = self._ziel_laden
         try:
@@ -952,9 +967,10 @@ class VictronInverter(InverterBase):
                 "Victron: Netzsollwert am Ziel-SOC nicht zurücknehmbar — "
                 "wird wiederholt", exc_info=True,
             )
-            return
+            return False
         self._beobachtung_beenden()
         _LOGGER.info("Victron: Ziel-SOC %.0f %% erreicht — Netzsollwert zurückgenommen", ziel)
+        return True
 
     # ------------------------------------------------------------------
     # InverterBase
@@ -1020,7 +1036,11 @@ class VictronInverter(InverterBase):
             deckel_fehler = await self._deckel_aufheben_versuchen()
             self._beobachte_ziel_soc(target_soc)
             if self._am_ziel():
-                await self._ziel_erreicht()
+                if not await self._ziel_erreicht():
+                    # Der alte Sollwert steht weiter; ändert sich der SOC
+                    # nicht, versuchte es sonst niemand erneut, und der
+                    # Executor schriebe im Totband nichts (Review 3, Befund 18).
+                    return self._fehler("Zielrücknahme fehlgeschlagen")
                 # Ein gescheitertes Aufheben des Deckels bleibt gemeldet.
                 return self._erfolg_ausser(deckel_fehler)
             watt = -round(max(0.0, abs(float(power_kw))) * 1000.0 / NETZSOLLWERT_TOLERANZ_W) * NETZSOLLWERT_TOLERANZ_W
@@ -1079,7 +1099,8 @@ class VictronInverter(InverterBase):
                 return self._erfolg()
             self._beobachte_ziel_soc(ziel, laden=True)
             if self._am_ziel():
-                await self._ziel_erreicht()
+                if not await self._ziel_erreicht():
+                    return self._fehler("Zielrücknahme fehlgeschlagen")
                 return self._erfolg()
             spannung = self._batteriespannung()
             if spannung is None:
@@ -1586,7 +1607,18 @@ class VictronInverter(InverterBase):
         self._senken_takte = 0
         # Vor dem Schreiben sichern: Auch ein Schreiben, dessen Antwort
         # ausbleibt, kann im Gerät angekommen sein.
-        if self._state_store.vorwert(DECKEL_EIGEN_KEY) != float(watt):
+        # Gleicht der Deckel der Grenze des Betreibers (Vorwert ≥ 0, an dem
+        # ``_deckel_w`` kappt), ist der Wert im Gerät nicht unserer: nicht als
+        # „eigen" merken. Sonst blieb nach dem Aufheben (es schreibt nichts,
+        # die Grenze steht ja) genau dieser Wert als „eigen" im Store, der
+        # Executor sah ihn als fremden Deckel, hob einmal auf — und
+        # ``_alten_deckel_aufheben`` überschrieb die Grenze des Betreibers
+        # mit −1 (Review 3, Befund 8). Der Merker überlebt ein Aufheben sonst
+        # bewusst: Er fängt nach einem Neustart ein ausstehendes Echo.
+        vorwert = self._state_store.vorwert("entladedeckel")
+        if vorwert is not None and vorwert >= 0 and abs(float(watt) - vorwert) < 1.0:
+            await self._state_store.async_loeschen(DECKEL_EIGEN_KEY)
+        elif self._state_store.vorwert(DECKEL_EIGEN_KEY) != float(watt):
             await self._state_store.async_sichern(DECKEL_EIGEN_KEY, watt)
         await self._schreibe("entladedeckel", watt)
 

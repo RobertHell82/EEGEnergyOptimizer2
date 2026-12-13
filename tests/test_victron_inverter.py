@@ -1311,3 +1311,62 @@ class TestNetzladung:
         assert anlage.wert(SOLLWERT) == 0.0
         assert anlage.wert(LADESTROM) == 125.0
         soc_beobachter.takt_abmelder.assert_called_once()
+
+
+# ----------------------------------------------------------------------
+# Review 3 (Steuerung): Befunde 8, 18, 19
+# ----------------------------------------------------------------------
+class TestReview3Steuerung:
+    async def test_grenze_des_betreibers_wird_nicht_eigen(self, mock_hass, anlage, soc_beobachter):
+        """Befund 8: Der Betreiber hat 3000 W eingestellt; unser Deckel wird
+        mit steigender DC-PV genau dort gekappt. Nach dem Aufheben steht
+        seine Grenze — sie darf beim nächsten Aufheben (fremder Deckel)
+        nicht als „eigen" auf −1 gehen."""
+        store = _Store()
+        anlage.setze(WR_GRENZE, 3000)
+        inv = _treiber(mock_hass, store=store)
+        assert await inv.async_set_discharge_limit(1.0) is True
+        assert anlage.wert(WR_GRENZE) == 1100.0
+        anlage.setze(DC_PV, 5000)
+        assert await inv.async_set_discharge_limit(1.0) is True
+        assert anlage.wert(WR_GRENZE) == 3000.0
+        assert await inv.async_set_discharge_limit(None) is True
+        assert anlage.wert(WR_GRENZE) == 3000.0
+        inv._echos_pruefen()
+        assert inv.entladedeckel_fremd_w == 3000.0
+        # Der Executor hebt einen fremden Deckel einmal auf — ist es keiner
+        # von uns, bleibt er.
+        assert await inv.async_set_discharge_limit(None) is True
+        assert anlage.wert(WR_GRENZE) == 3000.0
+        assert "entladedeckel_eigen" not in (store.data or {})
+
+    async def test_entladung_am_ziel_mit_gescheiterter_ruecknahme(
+        self, mock_hass, anlage, soc_beobachter
+    ):
+        """Befund 18: Am Ziel nimmt der Treiber den Sollwert zurück. Scheitert
+        das, darf der Befehl nicht ``True`` melden — der alte Sollwert stünde
+        weiter, und im Totband schriebe der Executor nichts."""
+        inv = _treiber(mock_hass)
+        assert await inv.async_set_discharge(2.0, target_soc=50.0) is True
+        assert anlage.wert(SOLLWERT) == -2000.0
+        anlage.setze(SOC, 49.0)
+        anlage.schreibfehler = True
+        assert await inv.async_set_discharge(2.0, target_soc=50.0) is False
+        assert inv.last_write_error == "Zielrücknahme fehlgeschlagen"
+        anlage.schreibfehler = False
+        assert await inv.async_set_discharge(2.0, target_soc=50.0) is True
+        assert anlage.wert(SOLLWERT) == 0.0
+
+    async def test_vorwert_nicht_nur_im_ram(self, mock_hass, anlage, soc_beobachter):
+        """Befund 19: Scheitert das Speichern, darf der Vorwert nicht im RAM
+        stehen bleiben — der nächste Versuch speicherte sonst nicht mehr."""
+        store = _Store()
+        store.async_save = AsyncMock(side_effect=OSError("voll"))
+        inv = _treiber(mock_hass, store=store)
+        assert await inv.async_set_discharge(2.0, target_soc=50.0) is False
+        assert inv._state_store.vorwert("netzsollwert") is None
+        assert anlage.wert(SOLLWERT) == 0.0
+        store.async_save = AsyncMock(return_value=None)
+        assert await inv.async_set_discharge(2.0, target_soc=50.0) is True
+        store.async_save.assert_awaited()
+        assert anlage.wert(SOLLWERT) == -2000.0

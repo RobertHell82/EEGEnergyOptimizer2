@@ -114,6 +114,7 @@ SOLAX_ENTITY_DEFAULTS = {
     "battery_charge_max_current": "number.solax_inverter_battery_charge_max_current",
     "battery_discharge_max_current": "number.solax_inverter_battery_discharge_max_current",
     "selfuse_discharge_min_soc": "number.solax_inverter_selfuse_discharge_min_soc",
+    "battery_voltage_charge": "sensor.solax_inverter_battery_voltage_charge",
 }
 
 # Suffix-Muster je Steuer-Entity. Neuere solax_modbus-Versionen (≥2025.x)
@@ -132,7 +133,16 @@ SOLAX_CONTROL_ENTITY_PATTERNS: dict[str, tuple[str, re.Pattern]] = {
     "battery_charge_max_current": ("number", re.compile(r"battery_charge_max_current$")),
     "battery_discharge_max_current": ("number", re.compile(r"battery_discharge_max_current$")),
     "selfuse_discharge_min_soc": ("number", re.compile(r"selfuse_discharge_min_soc$")),
+    # Kein Steuer-, sondern ein Messwert — aber mit demselben Präfixproblem:
+    # An einer fest verdrahteten ID rechnete der Treiber bei anderem Präfix
+    # still mit 400 V (Review 3, Befund 10).
+    "battery_voltage_charge": ("sensor", re.compile(r"battery_voltage_charge$")),
 }
+
+# Ersatzspannung, wenn die Batteriespannung nicht lesbar ist (typischer
+# SolaX-Hochvolt-Bereich). Bei einer Niedervolt-Batterie liegt jeder Strom
+# dann um den Faktor Ersatz/echt zu niedrig — darum wird einmal gewarnt.
+BATTERIESPANNUNG_ERSATZ_V = 400.0
 
 
 def find_solax_control_entity(hass: Any, config_key: str) -> str | None:
@@ -154,6 +164,20 @@ def find_solax_control_entity(hass: Any, config_key: str) -> str | None:
     if not matches:
         return None
     return min(matches, key=len)
+
+
+class SolaXNichtVerfuegbar(Exception):
+    """Eine Steuer-Entität ist ``unavailable`` — der Schreibvorgang hätte keine Wirkung."""
+
+    def __str__(self) -> str:
+        return "Entität nicht verfügbar"
+
+
+def _grund(exc: Exception) -> str:
+    """Kurzer Grund für ``last_write_error`` (Telemetrie-``message_hash``)."""
+    if isinstance(exc, SolaXNichtVerfuegbar):
+        return str(exc)
+    return type(exc).__name__
 
 
 class SolaXStateStore:
@@ -193,6 +217,11 @@ class SolaXStateStore:
         self._data["battery_charge_max_current_original"] = float(amps)
         if self._store is not None:
             await self._store.async_save(self._data)
+
+    async def async_clear_original_current(self) -> None:
+        if self._data.pop("battery_charge_max_current_original", None) is not None:
+            if self._store is not None:
+                await self._store.async_save(self._data)
 
     @property
     def original_current(self) -> float | None:
@@ -264,6 +293,11 @@ class SolaXInverter(InverterBase):
         # Mode 1 danach wieder einschalten — unbeobachtet, bis der Rückfall im
         # Gerät greift.
         self._sperre = asyncio.Lock()
+        # Zuletzt selbst als Ladelimit geschriebener Strom (A): Zeigt die
+        # Entität ihn beim nächsten Eingriff noch (verspäteter Zustand), ist
+        # er nicht der Wert des Betreibers und wird nicht als Vorwert gesichert.
+        self._eigener_ladestrom: float | None = None
+        self._spannung_gewarnt = False
 
     def _resolve_entity(self, config_key: str) -> str:
         """Löse die Steuer-Entity auf: Config → Suffix-Scan → Default.
@@ -280,27 +314,43 @@ class SolaXInverter(InverterBase):
             return found
         return configured or SOLAX_ENTITY_DEFAULTS[config_key]
 
+    def _verfuegbar_pruefen(self, entity_id: str) -> None:
+        """HA überspringt einen Dienstaufruf an eine ``unavailable``-Entität
+        still — der Aufruf käme ohne Wirkung „erfolgreich" zurück, und der
+        Treiber löschte danach womöglich einen gesicherten Vorwert (Review 3,
+        Befund 9). Ein fehlender Zustand (None) bleibt erlaubt: Dann greift
+        die Standard-ID, und die Testumgebung kennt viele Zustände nicht."""
+        state = self._hass.states.get(entity_id)
+        if state is not None and getattr(state, "state", None) == "unavailable":
+            raise SolaXNichtVerfuegbar(entity_id)
+
     async def _set_number(self, config_key: str, value: float) -> None:
         """Set a number entity value. Resolves entity from config, scan or defaults."""
+        entity_id = self._resolve_entity(config_key)
+        self._verfuegbar_pruefen(entity_id)
         await self._hass.services.async_call(
             "number", "set_value",
-            {"entity_id": self._resolve_entity(config_key), "value": value},
+            {"entity_id": entity_id, "value": value},
             blocking=True,
         )
 
     async def _set_select(self, config_key: str, option: str) -> None:
         """Set a select entity option. Resolves entity from config, scan or defaults."""
+        entity_id = self._resolve_entity(config_key)
+        self._verfuegbar_pruefen(entity_id)
         await self._hass.services.async_call(
             "select", "select_option",
-            {"entity_id": self._resolve_entity(config_key), "option": option},
+            {"entity_id": entity_id, "option": option},
             blocking=True,
         )
 
     async def _press_trigger(self) -> None:
         """Press the remote control trigger button to execute Modbus write."""
+        entity_id = self._resolve_entity("remotecontrol_trigger")
+        self._verfuegbar_pruefen(entity_id)
         await self._hass.services.async_call(
             "button", "press",
-            {"entity_id": self._resolve_entity("remotecontrol_trigger")},
+            {"entity_id": entity_id},
             blocking=True,
         )
 
@@ -329,12 +379,13 @@ class SolaXInverter(InverterBase):
             await self._ensure_original_cached()
 
             if power_kw == 0:
-                await self._set_number("battery_charge_max_current", 0)
+                amps = 0.0
             else:
                 voltage = self._read_battery_voltage_or_default()
                 max_a = self._read_max_charge_current_attribute() or 30.0
                 amps = max(0.0, min(power_kw * 1000.0 / voltage, max_a))
-                await self._set_number("battery_charge_max_current", amps)
+            self._eigener_ladestrom = float(amps)
+            await self._set_number("battery_charge_max_current", amps)
 
             # Sicherstellen, dass Mode 1 NICHT aktiv ist (Migration für
             # Bestands-Setups, die noch im alten Mode-1-Idle stehen).
@@ -344,7 +395,7 @@ class SolaXInverter(InverterBase):
             return self._erfolg()
         except Exception as exc:
             _LOGGER.exception("SolaX: Failed to set charge limit")
-            return self._fehler(type(exc).__name__)
+            return self._fehler(_grund(exc))
 
     async def _ensure_original_cached(self) -> None:
         """Cache aktuellen battery_charge_max_current in Store, falls > 0 und noch nicht gespeichert."""
@@ -354,8 +405,11 @@ class SolaXInverter(InverterBase):
         if self._state_store.original_current is not None:
             return
         current = self._read_current_charge_max_current()
-        if current is not None and current > 0:
-            await self._state_store.async_save_original_current(current)
+        if current is None or current <= 0:
+            return
+        if self._eigener_ladestrom is not None and abs(current - self._eigener_ladestrom) < 0.05:
+            return
+        await self._state_store.async_save_original_current(current)
 
     def _read_current_charge_max_current(self) -> float | None:
         """Liest aktuellen State von battery_charge_max_current Entity. Liefert None wenn nicht verfügbar."""
@@ -379,16 +433,28 @@ class SolaXInverter(InverterBase):
             return None
 
     def _read_battery_voltage_or_default(self) -> float:
-        """Liest aktuelle Batteriespannung. Fallback: 400 V (typischer SolaX-Hochvolt-Bereich)."""
-        state = self._hass.states.get("sensor.solax_inverter_battery_voltage_charge")
+        """Liest aktuelle Batteriespannung. Fallback: 400 V (typischer SolaX-Hochvolt-Bereich).
+
+        Die Entität wird aufgelöst wie die Steuer-Entitäten (Config →
+        Suffix-Scan → Standard-ID). Der Ersatzwert wird einmal je Sitzung
+        gewarnt: Bei einer Niedervolt-Batterie macht er jeden Strom zu klein.
+        """
+        state = self._hass.states.get(self._resolve_entity("battery_voltage_charge"))
         if state is not None:
             try:
                 v = float(state.state)
                 if v > 50:
+                    self._spannung_gewarnt = False
                     return v
             except (TypeError, ValueError):
                 pass
-        return 400.0
+        if not self._spannung_gewarnt:
+            self._spannung_gewarnt = True
+            _LOGGER.warning(
+                "SolaX: Batteriespannung nicht lesbar — Ladelimit und "
+                "Entladedeckel rechnen mit %.0f V", BATTERIESPANNUNG_ERSATZ_V,
+            )
+        return BATTERIESPANNUNG_ERSATZ_V
 
     async def async_set_discharge(
         self, power_kw: float, target_soc: float | None = None
@@ -447,7 +513,7 @@ class SolaXInverter(InverterBase):
             except Exception:  # noqa: BLE001 — der Fehlerpfad darf nie werfen
                 _LOGGER.debug("SolaX: Entladeboden nach Fehlschlag nicht "
                               "zurücksetzbar", exc_info=True)
-            return self._fehler(type(exc).__name__)
+            return self._fehler(_grund(exc))
 
     async def async_stop_forcible(self) -> bool:
         """Stop forced charge/discharge, return to automatic mode.
@@ -480,9 +546,7 @@ class SolaXInverter(InverterBase):
             await self._set_number("remotecontrol_autorepeat_duration", 0)
             await self._press_trigger()
 
-            original = await self._resolve_original_charge_current()
-            if original is not None:
-                await self._set_number("battery_charge_max_current", original)
+            await self._ladestrom_zuruecksetzen()
 
             await self._restauriere_entladeboden()
             self._discharge_active = False
@@ -498,7 +562,7 @@ class SolaXInverter(InverterBase):
                 )
             else:
                 _LOGGER.exception("SolaX: Failed to stop forcible mode")
-            return self._fehler(type(exc).__name__)
+            return self._fehler(_grund(exc))
 
     # ------------------------------------------------------------------
     # Mode 1 schreiben und wachhalten
@@ -598,6 +662,29 @@ class SolaXInverter(InverterBase):
             if original is not None:
                 return original
         return self._read_max_charge_current_attribute()
+
+    async def _ladestrom_zuruecksetzen(self) -> None:
+        """Den Ladestrom der Freigabe — nur, wenn er unserer ist.
+
+        Bis 2.1.104 schrieb jede Freigabe den Ladestrom: ohne Vorwert das
+        Maximum der Entität (ein bewusst auf 20 von 30 A gestellter Wert
+        sprang bei der Startfreigabe auf 30 A), mit Vorwert immer denselben,
+        auch wenn der Betreiber ihn seither geändert hatte (Review 3,
+        Befund 12). Jetzt: Vorwert im Store → zurück und löschen; ohne
+        Vorwert nur 0 A (unser Sperren, Store verloren) → Maximum; ein Wert
+        über 0 ohne Vorwert ist der des Betreibers und bleibt.
+        """
+        await self._state_store.async_load()
+        original = self._state_store.original_current
+        if original is None:
+            aktuell = self._read_current_charge_max_current()
+            if aktuell is None or aktuell > 0:
+                return
+            original = self._read_max_charge_current_attribute()
+            if original is None:
+                return
+        await self._set_number("battery_charge_max_current", original)
+        await self._state_store.async_clear_original_current()
 
     # ------------------------------------------------------------------
     # Entladeboden (selfuse_discharge_min_soc)
@@ -761,7 +848,7 @@ class SolaXInverter(InverterBase):
                 await self._stopp_schreiben()
             except Exception:  # noqa: BLE001 — der Fehlerpfad darf nie werfen
                 _LOGGER.debug("SolaX: Stopp nach gescheiterter Netzladung", exc_info=True)
-            return self._fehler(f"Netzladung: {type(exc).__name__}")
+            return self._fehler(f"Netzladung: {_grund(exc)}")
         self._discharge_active = False
         self._beobachte_ziel_soc(ziel)
         self._starte_keepalive(power_w)
@@ -1031,7 +1118,7 @@ class SolaXInverter(InverterBase):
             return self._erfolg()
         except Exception as exc:
             _LOGGER.exception("SolaX: Entladedeckel fehlgeschlagen")
-            return self._fehler(type(exc).__name__)
+            return self._fehler(_grund(exc))
 
     async def async_get_charge_limit_kw(self) -> float | None:
         """Aktuell gesetztes Ladelimit in kW (Ampere × Batteriespannung).

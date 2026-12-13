@@ -470,7 +470,12 @@ class SMAInverter(InverterBase):
                             "SMA: keepalive write skipped — not connected"
                         )
                         continue
+                    # Der Grund eines Keepalive-Fehlschlags gehört nicht in
+                    # ``last_write_error``: Der Executor liest ihn nach SEINEM
+                    # nächsten Fehlschlag, und der letzte Befehl gelang.
+                    grund = self.last_write_error
                     if not await self._write_block(active):
+                        self.last_write_error = grund
                         _LOGGER.warning(
                             "SMA: keepalive rewrite failed (%s) — will retry "
                             "next interval; watchdog may fall back to "
@@ -501,7 +506,7 @@ class SMAInverter(InverterBase):
             watts = int(max(power_kw, 0.0) * 1000.0)
             block = _block_charge_limit(watts, self._dsch_max_w())
             if not await self._ensure_connected():
-                return False
+                return self._fehler("Modbus nicht verbunden")
             if not await self._write_block(block):
                 return False
             self._netzladung_vergessen()
@@ -511,7 +516,7 @@ class SMAInverter(InverterBase):
             _LOGGER.info(
                 "SMA: charge limit set (%.2f kW) — keepalive active", power_kw
             )
-            return True
+            return self._erfolg()
 
     async def async_set_discharge(
         self, power_kw: float, target_soc: float | None = None
@@ -522,8 +527,10 @@ class SMAInverter(InverterBase):
         exported power is directly the EEG-effective power, house
         consumption is compensated on top by the inverter (up to
         BatDschMaxW). SMA has no hardware target-SOC: `target_soc` is
-        accepted for interface compatibility; enforcement happens in the
-        optimizer (30 s cycle), the watchdog covers the HA-crash case.
+        accepted for interface compatibility only. The plan re-solves every
+        minute from the measured SOC, and the executor releases once the
+        measured SOC lies ``EXECUTOR_ZIEL_SOC_UNTERSCHRITTEN_PCT`` below the
+        target; the watchdog covers the HA-crash case.
         """
         if self._nicht_endlich(power_kw, target_soc):
             return False
@@ -531,7 +538,7 @@ class SMAInverter(InverterBase):
             watts = int(max(power_kw, 0.0) * 1000.0)
             block = _block_discharge(watts)
             if not await self._ensure_connected():
-                return False
+                return self._fehler("Modbus nicht verbunden")
             if not await self._write_block(block):
                 return False
             # BatDschMaxW gehört jetzt der Einspeisung — kein Deckel mehr.
@@ -544,7 +551,7 @@ class SMAInverter(InverterBase):
                 "SMA: grid feed-in setpoint set (%.2f kW) — keepalive active",
                 power_kw,
             )
-            return True
+            return self._erfolg()
 
     async def async_stop_forcible(self) -> bool:
         """Stop forced control, return to automatic mode.
@@ -634,7 +641,7 @@ class SMAInverter(InverterBase):
             if aktiv is not None and (
                 aktiv.grid_w_spt > 0 or aktiv.op_mod == OPMOD_CHARGE
             ):
-                return True
+                return self._erfolg()
             if aktiv is not None and self._ladelimit_w is not None:
                 block = _block_charge_limit(self._ladelimit_w, self._dsch_max_w())
             elif self._entladedeckel_w is not None:
@@ -650,7 +657,7 @@ class SMAInverter(InverterBase):
                 if not await self._write_block(_block_normal()):
                     self._entladedeckel_w = vorher
                     return False
-                return True
+                return self._erfolg()
             if not await self._write_block(block):
                 self._entladedeckel_w = vorher
                 return False
@@ -660,7 +667,7 @@ class SMAInverter(InverterBase):
                 "SMA: Entladedeckel %s — keepalive active",
                 "aufgehoben" if power_kw is None else f"{power_kw:.2f} kW",
             )
-            return True
+            return self._erfolg()
 
     # ------------------------------------------------------------------
     # Netzladung (Beta): Batterie aus PV und Netz laden

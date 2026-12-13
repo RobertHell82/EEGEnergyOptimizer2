@@ -315,7 +315,7 @@ _REG_ENTRIES = [
 
 # SOC: Master 80 % / Slave 40 %; Kapazität 10 / 5 kWh; max Entladeleistung 5 kW.
 _STATES = {
-    _CHARGE_M: _state(max_attr=5000), _CHARGE_S: _state(max_attr=5000),
+    _CHARGE_M: _state("5000", max_attr=5000), _CHARGE_S: _state("5000", max_attr=5000),
     _DISCHARGE_M: _state(max_attr=5000), _DISCHARGE_S: _state(max_attr=5000),
     _SOC_M: _state("80"), _SOC_S: _state("40"),
     _CAP_M: _state("10"), _CAP_S: _state("5"),
@@ -390,15 +390,17 @@ class TestMultiDevice:
         assert soc == pytest.approx((80 + 40) / 2)  # ungewichtet
         assert cap is None  # keine Kapazität gemeldet → Optimizer nutzt Fallback
 
-    def test_combined_soc_uses_available_soc_when_one_device_missing(self, mock_hass):
-        """Fehlt ein SOC, zählt nur das verfügbare Gerät (SOC geht nicht verloren)."""
+    def test_combined_state_unknown_when_one_device_soc_missing(self, mock_hass):
+        """Fehlt der SOC eines Geräts (Review 3, Befund 3), ist der Zustand
+        unbekannt — nicht SOC und Kapazität des anderen Geräts allein (der
+        Plan rechnete sonst still mit einer halben Batterie)."""
         states = dict(_STATES)
         states[_SOC_S] = _state("unknown")
         mock_hass.states.get = MagicMock(side_effect=lambda eid: states.get(eid))
         with _registry():
             inv = HuaweiInverter(mock_hass, {"huawei_device_ids": ["M", "S"]})
             soc, cap = inv.get_combined_battery_state()
-        assert soc == pytest.approx(80.0)  # nur Master
+        assert (soc, cap) == (None, None)
 
     def test_combined_state_none_when_all_soc_missing(self, mock_hass):
         """Erst wenn KEIN Gerät einen SOC liefert → (None, None)."""
@@ -721,8 +723,8 @@ class TestChargeLimitOnParentInverter:
 
     def _build(self, mock_hass):
         states = {
-            _CHARGE_WRM: _state(max_attr=5000),
-            _CHARGE_WRS: _state(max_attr=5000),
+            _CHARGE_WRM: _state("5000", max_attr=5000),
+            _CHARGE_WRS: _state("5000", max_attr=5000),
         }
         mock_hass.states.get = MagicMock(side_effect=lambda eid: states.get(eid))
         entries = [
@@ -761,8 +763,8 @@ class TestDischargeLimitOnParentInverter:
 
     def _build(self, mock_hass):
         states = {
-            _CHARGE_WRM: _state(max_attr=5000),
-            _CHARGE_WRS: _state(max_attr=5000),
+            _CHARGE_WRM: _state("5000", max_attr=5000),
+            _CHARGE_WRS: _state("5000", max_attr=5000),
             _DISCHARGE_WRM: _state(max_attr=5000),
             _DISCHARGE_WRS: _state(max_attr=5000),
             # SOC + Kapazität sitzen an den Batterie-Geräten
@@ -875,3 +877,159 @@ class TestGetControlEntities:
                 return True
 
         assert Dummy(MagicMock(), {}).get_control_entities() == []
+
+
+class TestReview3Steuerung:
+    """Befunde aus Review 3 (Steuerung): Einheiten, Verfügbarkeit,
+    gemeinsame Entität, Verteilung relativ zum Ziel."""
+
+    def _inv(self, mock_hass, states):
+        mock_hass.states.get = MagicMock(side_effect=lambda eid: states.get(eid))
+        with _registry():
+            return HuaweiInverter(mock_hass, {"huawei_device_ids": ["M", "S"]})
+
+    @pytest.mark.parametrize("wert, einheit", [("10000", "Wh"), ("10000", None)])
+    def test_kapazitaet_in_wh_wird_kwh(self, mock_hass, wert, einheit):
+        """Befund 2: huawei_solar liefert die Kapazität in Wh — dieselbe Regel
+        wie power_readings.resolve_battery_capacity_kwh."""
+        states = dict(_STATES)
+        cap_m = _state(wert)
+        cap_s = _state("5000")
+        if einheit:
+            cap_m.attributes = {"unit_of_measurement": einheit}
+            cap_s.attributes = {"unit_of_measurement": einheit}
+        states[_CAP_M] = cap_m
+        states[_CAP_S] = cap_s
+        inv = self._inv(mock_hass, states)
+        with _registry():
+            soc, cap = inv.get_combined_battery_state()
+        assert cap == pytest.approx(15.0)
+        assert soc == pytest.approx(1000 / 15)
+
+    def test_kapazitaet_in_kwh_bleibt(self, mock_hass):
+        states = dict(_STATES)
+        cap = _state("10")
+        cap.attributes = {"unit_of_measurement": "kWh"}
+        states[_CAP_M] = cap
+        inv = self._inv(mock_hass, states)
+        with _registry():
+            assert inv._read_battery_capacity_kwh("M") == pytest.approx(10.0)
+
+    @pytest.mark.parametrize("zustand", ["unavailable", "unknown"])
+    async def test_ladelimit_auf_nicht_verfuegbarer_entitaet_ist_fehlschlag(
+        self, mock_hass, zustand
+    ):
+        """Befund 4: number.set_value auf eine unavailable-Entität schreibt
+        nichts — ein True danach wäre eines ohne Wirkung."""
+        states = dict(_STATES)
+        states[_CHARGE_S] = _state(zustand, max_attr=5000)
+        inv = self._inv(mock_hass, states)
+        with _registry():
+            assert await inv.async_set_charge_limit(0.0) is False
+        assert inv.last_write_error == "Ladeleistungs-Entität nicht verfügbar"
+        geschrieben = [
+            c.args[2]["entity_id"] for c in mock_hass.services.async_call.call_args_list
+            if c.args[0] == "number"
+        ]
+        assert geschrieben == [_CHARGE_M]
+
+    async def test_freigabe_mit_nicht_verfuegbarem_ladelimit_ist_fehlschlag(self, mock_hass):
+        states = dict(_STATES)
+        states[_CHARGE_M] = _state("unavailable", max_attr=5000)
+        inv = self._inv(mock_hass, states)
+        with _registry():
+            assert await inv.async_stop_forcible() is False
+        assert inv.last_write_error == "Ladeleistungs-Entität nicht verfügbar"
+        stopps = [
+            c for c in mock_hass.services.async_call.call_args_list
+            if c.args[1] == "stop_forcible_charge"
+        ]
+        assert len(stopps) == 2  # der Stopp selbst geht an beide Geräte
+
+    async def test_netzladung_mit_nicht_verfuegbarem_ladelimit_ist_fehlschlag(self, mock_hass):
+        states = dict(_STATES)
+        states[_CHARGE_S] = _state("unavailable", max_attr=5000)
+        inv = self._inv(mock_hass, states)
+        with _registry():
+            assert await inv.async_set_grid_charge(3.0, target_soc=90) is False
+        assert inv.last_write_error == "Ladeleistungs-Entität nicht verfügbar"
+
+    async def test_ruecklesen_mit_unlesbarem_geraet_ist_unbekannt(self, mock_hass):
+        """Eine Teilsumme ließe Guard 1 von der halben Basis rechnen."""
+        states = dict(_STATES)
+        states[_CHARGE_S] = _state("unavailable", max_attr=5000)
+        inv = self._inv(mock_hass, states)
+        with _registry():
+            assert await inv.async_get_charge_limit_kw() is None
+
+    def _gemeinsam(self, mock_hass, wert="2000"):
+        """Zwei Batterien (BM, BS) an EINEM Wechselrichter (WR)."""
+        states = {
+            _CHARGE_WRM: _state(wert, max_attr=5000),
+            "sensor.bm_batterieladung": _state("50"),
+            "sensor.bs_batterieladung": _state("50"),
+            "sensor.bm_akkukapazitat": _state("10"),
+            "sensor.bs_akkukapazitat": _state("10"),
+        }
+        mock_hass.states.get = MagicMock(side_effect=lambda eid: states.get(eid))
+        entries = [
+            _reg_entry(_CHARGE_WRM, "WR"),
+            _reg_entry("sensor.bm_batterieladung", "BM"),
+            _reg_entry("sensor.bs_batterieladung", "BS"),
+            _reg_entry("sensor.bm_akkukapazitat", "BM"),
+            _reg_entry("sensor.bs_akkukapazitat", "BS"),
+        ]
+        return entries, {"BM": "WR", "BS": "WR"}
+
+    async def test_gemeinsame_ladeentitaet_bekommt_die_summe_einmal(self, mock_hass):
+        """Befund 5: zweimal geschrieben gälte nur der letzte Anteil (2 kW
+        statt 4 kW), und das Rücklesen zählte doppelt."""
+        entries, parents = self._gemeinsam(mock_hass, wert="4000")
+        with _registry(entries), _device_registry(parents):
+            inv = HuaweiInverter(mock_hass, {"huawei_device_ids": ["BM", "BS"]})
+            assert await inv.async_set_charge_limit(4.0) is True
+            gelesen = await inv.async_get_charge_limit_kw()
+            maximum = inv.get_charge_limit_max_kw()
+        schreibe = [
+            c.args[2] for c in mock_hass.services.async_call.call_args_list
+            if c.args[0] == "number"
+        ]
+        assert schreibe == [{"entity_id": _CHARGE_WRM, "value": 4000}]
+        assert gelesen == pytest.approx(4.0)
+        assert maximum == pytest.approx(5.0)
+
+    async def test_gemeinsame_ladeentitaet_am_maximum_geklemmt(self, mock_hass):
+        entries, parents = self._gemeinsam(mock_hass)
+        with _registry(entries), _device_registry(parents):
+            inv = HuaweiInverter(mock_hass, {"huawei_device_ids": ["BM", "BS"]})
+            assert await inv.async_set_charge_limit(9.0) is True
+        werte = [
+            c.args[2]["value"] for c in mock_hass.services.async_call.call_args_list
+            if c.args[0] == "number"
+        ]
+        assert werte == [5000]
+
+    async def test_entladung_verteilt_relativ_zum_ziel(self, mock_hass):
+        """Befund 20: A 80 %, B 40 %, Ziel 50 % — B liegt unter dem Ziel und
+        entlädt nicht; die ganze Leistung geht an A."""
+        inv = self._inv(mock_hass, dict(_STATES))
+        with _registry():
+            assert await inv.async_set_discharge(3.0, target_soc=50) is True
+        leistung = {
+            c.args[2]["device_id"]: c.args[2]["power"]
+            for c in mock_hass.services.async_call.call_args_list
+            if c.args[1] == "forcible_discharge_soc"
+        }
+        assert leistung == {"M": "3000", "S": "0"}
+
+    async def test_netzladung_verteilt_bis_zum_ziel(self, mock_hass):
+        """Spiegelbildlich: A 80 %, B 40 %, Ziel 70 % — A liegt darüber."""
+        inv = self._inv(mock_hass, dict(_STATES))
+        with _registry():
+            assert await inv.async_set_grid_charge(2.0, target_soc=70) is True
+        leistung = {
+            c.args[2]["device_id"]: c.args[2]["power"]
+            for c in mock_hass.services.async_call.call_args_list
+            if c.args[1] == "forcible_charge_soc"
+        }
+        assert leistung == {"M": "0", "S": "2000"}

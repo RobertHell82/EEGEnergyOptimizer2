@@ -164,7 +164,7 @@ class TestLadelimit:
         Zahl-Entität — das Gerät beschneidet es selbst auf seine Nennleistung."""
         mock_hass.states.async_all.return_value = []
         mock_hass.states.get.side_effect = _states(
-            {SWITCH: "on", MODE: MODE_SELF_CONSUMPTION, DISCHARGE_LIMIT: "3.0"},
+            {SWITCH: "on", MODE: MODE_SELF_CONSUMPTION, CHARGE_LIMIT: "20.0", DISCHARGE_LIMIT: "3.0"},
             {DISCHARGE_LIMIT: {"max": 100.0}},
         )
         assert await SigenergyInverter(mock_hass, {}).async_set_charge_limit(1.0) is True
@@ -175,7 +175,9 @@ class TestLadelimit:
         Folgeschritt. Laut bleibt es über ``last_write_error``, nachgeholt
         wird bei der Freigabe."""
         mock_hass.states.async_all.return_value = []
-        mock_hass.states.get.side_effect = _states({SWITCH: "on", MODE: MODE_SELF_CONSUMPTION})
+        mock_hass.states.get.side_effect = _states(
+            {SWITCH: "on", MODE: MODE_SELF_CONSUMPTION, CHARGE_LIMIT: "20.0", DISCHARGE_LIMIT: "3.0"}
+        )
         inv = SigenergyInverter(mock_hass, {})
         assert await inv.async_set_charge_limit(1.0) is True
         assert inv.last_write_error == "Limit nicht auf Nennleistung: Nennleistung unbekannt"
@@ -353,7 +355,10 @@ class TestFreigabe:
     async def test_auswahl_nicht_verfuegbar_trotzdem_ausschalten(self, mock_hass):
         """Schalter an, Auswahl (noch) nicht verfügbar → kein select_option
         (ginge ins Leere), aber das Ausschalten muss passieren."""
-        mock_hass.states.get.side_effect = _states({SWITCH: "on", MODE: "unavailable", **NENN}, NENN_ATTR)
+        mock_hass.states.get.side_effect = _states(
+            {SWITCH: "on", MODE: "unavailable", CHARGE_LIMIT: "0", DISCHARGE_LIMIT: "21.6", **NENN},
+            NENN_ATTR,
+        )
         mock_hass.states.async_all.return_value = []
         inv = SigenergyInverter(mock_hass, {})
         assert await inv.async_stop_forcible() is True
@@ -508,7 +513,10 @@ def soc_beobachter():
 
 
 def _netzlader(mock_hass, soc="50", **zustand):
-    werte = {SWITCH: "on", MODE: MODE_SELF_CONSUMPTION, SOC: soc, **NENN, **zustand}
+    werte = {
+        SWITCH: "on", MODE: MODE_SELF_CONSUMPTION, SOC: soc,
+        CHARGE_LIMIT: "20.0", DISCHARGE_LIMIT: "21.6", **NENN, **zustand,
+    }
     mock_hass.states.get.side_effect = _states(werte, NENN_ATTR)
     mock_hass.states.async_all.return_value = []
     return SigenergyInverter(mock_hass, {CONF_BATTERY_SOC_SENSOR: SOC}), werte
@@ -1000,3 +1008,84 @@ class TestEntlademodusPvFirst:
         mock_hass.services.async_call = _wechselnd(zustand)
         assert await inv.async_set_discharge(3.0, 30.0) is True
         assert zustand[MODE] == MODE_COMMAND_DISCHARGING_ESS_FIRST
+
+
+class TestReview3Steuerung:
+    """Review 3: Befunde 1 (nicht verfügbare Entitäten) und 17 (Ladelimit
+    am Ziel der Netzladung)."""
+
+    @pytest.mark.parametrize("zustand", ["unavailable", "unknown"])
+    async def test_freigabe_mit_nicht_verfuegbarem_schalter_ist_fehlschlag(
+        self, mock_hass, zustand
+    ):
+        """HA überspringt Service-Aufrufe an nicht verfügbaren Entitäten
+        still — die Freigabe darf dann keinen Erfolg melden."""
+        mock_hass.states.get.side_effect = _states(
+            {SWITCH: zustand, MODE: "unavailable", CHARGE_LIMIT: "0",
+             DISCHARGE_LIMIT: "21.6", **NENN},
+            NENN_ATTR,
+        )
+        mock_hass.states.async_all.return_value = []
+        inv = SigenergyInverter(mock_hass, {})
+        inv._befehl = "netzladung"
+        assert await inv.async_stop_forcible() is False
+        assert inv.last_write_error == "Remote-EMS-Schalter nicht verfügbar"
+        assert inv._befehl == "netzladung"
+        assert all(c[0] != "switch" for c in _calls(mock_hass))
+
+    async def test_freigabe_mit_nicht_verfuegbarem_limit_ist_fehlschlag(self, mock_hass):
+        mock_hass.states.get.side_effect = _states(
+            {SWITCH: "on", MODE: MODE_COMMAND_CHARGING_PV_FIRST, CHARGE_LIMIT: "unavailable",
+             DISCHARGE_LIMIT: "21.6", **NENN},
+            NENN_ATTR,
+        )
+        mock_hass.states.async_all.return_value = []
+        inv = SigenergyInverter(mock_hass, {})
+        assert await inv.async_stop_forcible() is False
+        assert inv.last_write_error == "Limit-Entität nicht verfügbar"
+        # Remote EMS bleibt an: Aus brächte bei stehendem Limit nichts.
+        assert all(c[0] != "switch" for c in _calls(mock_hass))
+
+    async def test_ladelimit_auf_nicht_verfuegbarer_entitaet_ist_fehlschlag(
+        self, mock_hass
+    ):
+        mock_hass.states.get.side_effect = _states(
+            {SWITCH: "on", MODE: MODE_SELF_CONSUMPTION, CHARGE_LIMIT: "unavailable",
+             DISCHARGE_LIMIT: "21.6", **NENN},
+            NENN_ATTR,
+        )
+        mock_hass.states.async_all.return_value = []
+        inv = SigenergyInverter(mock_hass, {})
+        assert await inv.async_set_charge_limit(0.0) is False
+        assert inv.last_write_error == "Limit-Entität nicht verfügbar"
+        assert _calls(mock_hass) == []
+
+    async def test_modus_auswahl_bleibt_aus_befehl_scheitert_laut(self, mock_hass):
+        """Kommt die Auswahl nach dem Einschalten nicht, scheitert der
+        Befehl mit Grund — kein stilles ``True`` ohne Moduswechsel."""
+        mock_hass.states.get.side_effect = _states(
+            {SWITCH: "on", MODE: "unavailable", CHARGE_LIMIT: "20.0",
+             DISCHARGE_LIMIT: "21.6", **NENN},
+            NENN_ATTR,
+        )
+        mock_hass.states.async_all.return_value = []
+        inv = SigenergyInverter(mock_hass, {})
+        with patch(
+            "custom_components.eeg_energy_optimizer.inverter.sigenergy.asyncio.sleep",
+            new=AsyncMock(),
+        ):
+            assert await inv.async_set_discharge(3.0, 20.0) is False
+        assert inv.last_write_error == "Modus-Auswahl nicht verfügbar"
+        assert all(c[1] != "select_option" for c in _calls(mock_hass))
+
+    async def test_netzladung_am_ziel_nach_ladelimit_gibt_frei(
+        self, mock_hass, soc_beobachter
+    ):
+        """Befund 17: Vom Ladelimit 0 direkt in eine Netzladung, deren Ziel
+        schon erreicht ist — das Limit darf nicht stehen bleiben."""
+        inv, werte = _netzlader(mock_hass, soc="80")
+        assert await inv.async_set_charge_limit(0.0) is True
+        mock_hass.services.async_call.reset_mock()
+        assert await inv.async_set_grid_charge(3.0, 80.0) is True
+        assert _calls(mock_hass) == FREIGABE
+        assert inv._ladelimit_kw is None

@@ -501,6 +501,7 @@ SIGEN_NENN_ENTLADEN = SIGEN_ENTITY_DEFAULTS["ess_rated_discharging_power"]
 def _sigen(mock_hass, **zustand):
     werte = {
         SIGEN_SWITCH: "on", SIGEN_MODE: SIGEN_SC,
+        SIGEN_LADEN: "20.0", SIGEN_ENTLADEN: "21.6",
         SIGEN_NENN_LADEN: "20.0", SIGEN_NENN_ENTLADEN: "21.6", **zustand,
     }
     kw = {"unit_of_measurement": "kW"}

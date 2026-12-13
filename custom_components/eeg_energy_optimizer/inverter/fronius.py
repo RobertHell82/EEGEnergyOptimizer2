@@ -241,7 +241,8 @@ _KEEPALIVE_INTERVAL_SECONDS = 60
 
 # Sicherheitsabstand zwischen dem als MinRsvPct geschriebenen SOC-Floor und
 # dem Ziel-SOC des Optimizers. Der Optimizer beendet die Entladung erst bei
-# Ziel-SOC − RESERVE_EXIT_HYSTERESIS_PCT (2 %, Schmitt-Trigger). Läge der
+# Ziel-SOC − 2 % (schedule_executor.EXECUTOR_ZIEL_SOC_UNTERSCHRITTEN_PCT;
+# bis Review 3 stand das nur hier, der Executor tat es nicht). Läge der
 # Floor exakt auf dem Ziel-SOC, stoppt der Fronius die Entladung selbst
 # (Anzeige "Minimum SOC"), der SOC kann die Austrittsschwelle nie erreichen
 # und der erzwungene Entlademodus bleibt stehen — Batterie eingefroren, das
@@ -1016,8 +1017,13 @@ class FroniusInverter(InverterBase):
         Läuft ein Ladelimit, wird es mit dem Deckel neu geschrieben
         (StorCtl_Mod 3 ↔ 1). Läuft nichts, ist der Deckel ein eigener Modus
         mit Keepalive — der Watchdog (RvrtTms) gibt die Batterie frei, falls
-        Home Assistant ausfällt. Während einer erzwungenen Entladung wird der
-        Wert nur gemerkt; der Executor hebt den Deckel vor jeder Entladung auf.
+        Home Assistant ausfällt. Während einer erzwungenen Entladung oder
+        einer Netzladung wird der Wert nur gemerkt; der Executor hebt den
+        Deckel vor jeder Entladung und Netzladung auf. Bis Review 3 lief das
+        Aufheben während einer Netzladung in den Zweig „ohne anderen Modus"
+        und STOPPTE sie (StorCtl_Mod 0, ChaGriSet zurück) mit ``True`` — der
+        Executor schrieb sie im Totband nicht neu, die Batterie stand bis zum
+        Slotwechsel im Automatikbetrieb.
         """
         if power_kw is not None and self._nicht_endlich(power_kw):
             return False
@@ -1027,7 +1033,7 @@ class FroniusInverter(InverterBase):
             kommando = self._active_command
             if kommando is not None and kommando.get("kind") == "charge_limit":
                 ok = await self._write_charge_limit(kommando["power_kw"])
-            elif kommando is not None and kommando.get("kind") == "discharge":
+            elif kommando is not None and kommando.get("kind") in ("discharge", "grid_charge"):
                 ok = True
             elif self._entladedeckel_kw is not None:
                 ok = await self._write_entladedeckel()
@@ -1441,7 +1447,7 @@ class FroniusInverter(InverterBase):
             self._cancel_keepalive()
         try:
             if not await self._ensure_model124():
-                return False
+                return self._fehler("Model 124 nicht erreichbar")
 
             # The 100 % rates below are encoded with InOutWRte_SF, which may
             # not have been read yet — a stop can be the very first command
@@ -1498,12 +1504,12 @@ class FroniusInverter(InverterBase):
                 return False
 
             _LOGGER.info("Fronius: stopped forcible mode — automatic operation restored")
-            return True
+            return self._erfolg()
 
         except Exception:
             _LOGGER.exception("Fronius: failed to stop forcible mode")
             self._close_client()
-            return False
+            return self._fehler("Ausnahme beim Stoppen")
 
     def _note_idle_minrsvpct(self, raw: int) -> None:
         """Gelesenen MinRsvPct als Ruhewert merken — nur ohne Entladung.

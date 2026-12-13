@@ -270,6 +270,15 @@ class HuaweiInverter(InverterBase):
         except (ValueError, TypeError):
             return None
 
+    def _entity_verfuegbar(self, entity_id: str | None) -> bool:
+        """Steht die Entität mit einem Wert da? ``number.set_value`` auf eine
+        ``unavailable``-Entität kommt ohne Ausnahme zurück und schreibt nichts
+        — ein ``True`` danach wäre eines ohne Wirkung."""
+        if not entity_id:
+            return False
+        state = self._hass.states.get(entity_id)
+        return state is not None and state.state not in ("unavailable", "unknown", None)
+
     def _get_max_charge_power(self, entity_id: str) -> float:
         """Read the hardware max of the charge power number entity."""
         state = self._hass.states.get(entity_id)
@@ -310,7 +319,21 @@ class HuaweiInverter(InverterBase):
         where huawei_solar exposes no akkukapazitat value.
         """
         eid = self._device_entity_by_suffix(device_id, "sensor", CAPACITY_SUFFIXES)
-        cap = self._read_sensor_float(eid)
+        cap = None
+        if eid:
+            # Dieselbe Regel wie der Fahrplan für den Kapazitäts-Sensor
+            # (power_readings): Einheit Wh — oder ohne Einheit über 1000 —
+            # heißt Wh. huawei_solar liefert die Kapazität in Wh (15000 für
+            # 15 kWh); ungeprüft übernommen rechnete der Plan bei
+            # Master/Slave mit einer 25-MWh-Batterie, und im Mischfall
+            # (Sensor + manueller Wert) hing die Verteilung fast ganz an
+            # einem Gerät.
+            from ..const import CONF_BATTERY_CAPACITY_SENSOR
+            from ..power_readings import resolve_battery_capacity_kwh
+
+            cap = resolve_battery_capacity_kwh(
+                self._hass, {CONF_BATTERY_CAPACITY_SENSOR: eid}
+            )
         if cap is not None and cap > 0:
             return cap
         manual = (self._config.get("huawei_battery_capacities") or {}).get(device_id)
@@ -358,8 +381,14 @@ class HuaweiInverter(InverterBase):
         Kapazität (manche Huawei-Anlagen liefern keinen akkukapazitat-Wert),
         wird auf den ungewichteten SOC-Mittelwert zurückgegriffen und keine
         Kapazität gemeldet (Optimizer nutzt dann battery_capacity_kwh). So geht
-        der SOC nie verloren, nur weil die Kapazität fehlt. (None, None) erst,
-        wenn KEIN Gerät einen SOC liefert.
+        der SOC nie verloren, nur weil die Kapazität fehlt.
+
+        Fehlt dagegen der SOC eines Geräts (auch nach dem SOC-Puffer von
+        ``SOC_CACHE_MAX_AGE_S``), gilt der ganze Zustand als unbekannt:
+        (None, None). Sonst plante der Fahrplan mit der Kapazität und dem
+        SOC des anderen Geräts allein — einer halben Batterie, ohne dass es
+        jemand merkt. Unbekannt dagegen greift der 5-Minuten-Puffer des
+        Fahrplans und danach sein lauter Abbruch.
         """
         if len(self._device_ids) < 2:
             return (None, None)
@@ -370,8 +399,10 @@ class HuaweiInverter(InverterBase):
         for did in self._device_ids:
             soc = self._read_battery_soc_pct(did)
             if soc is None:
-                _LOGGER.debug("Huawei: kein SOC für %s", did)
-                continue
+                _LOGGER.debug(
+                    "Huawei: kein SOC für %s — kombinierter Zustand unbekannt", did
+                )
+                return (None, None)
             socs.append(soc)
             cap = self._read_battery_capacity_kwh(did)
             if cap is not None and cap > 0:
@@ -399,13 +430,19 @@ class HuaweiInverter(InverterBase):
         """
         return len(self._device_ids) >= 2
 
-    def _compute_discharge_distribution(self, total_kw: float) -> dict | None:
+    def _compute_discharge_distribution(
+        self, total_kw: float, ziel_soc: float | None = None
+    ) -> dict | None:
         """Per-device discharge power proportional to usable energy.
 
-        usable_kwh = soc% × capacity (Reserve 0 — der Optimizer steuert das
-        Min-SOC-Stop selbst; relevant ist nur das Verhältnis der Batterien).
+        usable_kwh = (soc% − Ziel-SOC) × capacity. Ohne Ziel (Entladedeckel)
+        ist die Reserve 0 — relevant ist nur das Verhältnis der Batterien.
+        Mit Ziel zählt nur, was über ihm liegt: Jedes Gerät bekommt denselben
+        Ziel-SOC, und ein Gerät, das schon darunter liegt, entlädt nicht —
+        sein Anteil fehlte an der Einspeisung (A 80 %, B 30 %, Ziel 50 %).
         Returns None, wenn ein Sensor fehlt → Aufrufer nutzt Gleichverteilung.
         """
+        boden = float(ziel_soc) if ziel_soc is not None else 0.0
         units = []
         for did in self._device_ids:
             soc = self._read_battery_soc_pct(did)
@@ -420,12 +457,14 @@ class HuaweiInverter(InverterBase):
                 return None
             units.append({
                 "device_id": did,
-                "usable_kwh": max(0.0, cap * soc / 100.0),
+                "usable_kwh": max(0.0, cap * (soc - boden) / 100.0),
                 "max_kw": max_w / 1000.0,
             })
         return distribute_proportional(total_kw, units, id_key="device_id")
 
-    def _compute_charge_distribution(self, total_kw: float) -> dict | None:
+    def _compute_charge_distribution(
+        self, total_kw: float, ziel_soc: float | None = None
+    ) -> dict | None:
         """Per-device charge limit proportional to free room, capped at its max.
 
         Das Ladelimit ist ein Deckel je Gerät, kein Systemwert: Derselbe Wert
@@ -435,8 +474,12 @@ class HuaweiInverter(InverterBase):
         fast volle Batterie ihren Anteil an die andere abgibt, statt ihn
         ungenutzt zu binden.
 
+        Mit Ziel-SOC (Netzladung) zählt der Platz bis zum Ziel statt bis 100:
+        Ein Gerät, das schon darüber liegt, nimmt nichts mehr auf.
+
         Returns None, wenn ein Sensor fehlt → Aufrufer nutzt Gleichverteilung.
         """
+        decke = float(ziel_soc) if ziel_soc is not None else 100.0
         units = []
         for did in self._device_ids:
             soc = self._read_battery_soc_pct(did)
@@ -451,7 +494,7 @@ class HuaweiInverter(InverterBase):
                 return None
             units.append({
                 "device_id": did,
-                "usable_kwh": max(0.0, cap * (100.0 - soc) / 100.0),
+                "usable_kwh": max(0.0, cap * (decke - soc) / 100.0),
                 "max_kw": self._get_max_charge_power(eid) / 1000.0,
             })
         return distribute_proportional(total_kw, units, id_key="device_id")
@@ -534,13 +577,21 @@ class HuaweiInverter(InverterBase):
         eigenen Limit, das System also bis zur Summe. async_set_charge_limit
         teilt den Systemwert auf die Geräte auf — der gelesene Systemstand,
         von dem Guard 1 weiterrechnet, ist entsprechend die Summe.
+
+        Hängen zwei Batterien an DERSELBEN Entität, zählt sie einmal. Ist
+        eine Entität nicht lesbar, ist der Systemstand unbekannt (None) — eine
+        Teilsumme ließe Guard 1 von der halben Basis weiterrechnen.
         """
-        values: list[float] = []
+        values: dict[str, float] = {}
         for did in self._device_ids:
-            val = self._read_sensor_float(self._ensure_charge_entity(did))
-            if val is not None:
-                values.append(val / 1000.0)
-        return sum(values) if values else None
+            eid = self._ensure_charge_entity(did)
+            if eid in values:
+                continue
+            val = self._read_sensor_float(eid)
+            if val is None:
+                return None
+            values[eid] = val / 1000.0
+        return sum(values.values()) if values else None
 
     def get_charge_limit_max_kw(self) -> float | None:
         """Hardware-Maximum des Ladelimits in kW — SUMME über alle Geräte.
@@ -549,13 +600,15 @@ class HuaweiInverter(InverterBase):
         also ist die Systemgrenze die Summe der Einzelmaxima — analog zu
         get_max_discharge_power_kw.
         """
-        values: list[float] = []
+        values: dict[str, float] = {}
         for did in self._device_ids:
             eid = self._ensure_charge_entity(did)
-            if eid is None or self._hass.states.get(eid) is None:
+            if eid is None or eid in values or self._hass.states.get(eid) is None:
+                # Eine gemeinsame Entität zählt einmal (sonst hob Guard 1
+                # über das Doppelte des Geräts hinaus).
                 continue
-            values.append(self._get_max_charge_power(eid) / 1000.0)
-        return sum(values) if values else None
+            values[eid] = self._get_max_charge_power(eid) / 1000.0
+        return sum(values.values()) if values else None
 
     def get_max_discharge_power_kw(self) -> float | None:
         """Maximale Entladeleistung in kW — SUMME über alle Batteriegeräte.
@@ -640,8 +693,13 @@ class HuaweiInverter(InverterBase):
         self._last_charge_split = dict(distribution)
         any_ok = False
         all_ok = True
+        # Je ENTITÄT einmal schreiben: Hängen zwei Batterien an derselben
+        # (ein Wechselrichter, zwei Pakete), bekommt sie die Summe ihrer
+        # Anteile, geklemmt an ihr Maximum — zweimal geschrieben gälte nur
+        # der letzte Anteil, und das Rücklesen zählte doppelt (wie beim
+        # Entladedeckel).
+        ziele: dict[str, float] = {}
         for did in self._device_ids:
-            power_w = int(distribution.get(did, 0.0) * 1000)
             entity_id = self._ensure_charge_entity(did)
             if entity_id is None:
                 _LOGGER.warning(
@@ -652,6 +710,15 @@ class HuaweiInverter(InverterBase):
                 all_ok = False
                 self._fehler("Ladeleistungs-Entität nicht auflösbar")
                 continue
+            if not self._entity_verfuegbar(entity_id):
+                # Ein Limit, das nicht ankam, darf nicht als geschrieben
+                # gelten — schon gar nicht „Laden blockiert".
+                all_ok = False
+                self._fehler("Ladeleistungs-Entität nicht verfügbar")
+                continue
+            ziele[entity_id] = ziele.get(entity_id, 0.0) + distribution.get(did, 0.0) * 1000
+        for entity_id, watt in ziele.items():
+            power_w = int(min(watt, self._get_max_charge_power(entity_id)))
             try:
                 await self._hass.services.async_call(
                     "number",
@@ -680,7 +747,7 @@ class HuaweiInverter(InverterBase):
         if self._nicht_endlich(power_kw, target_soc):
             return False
         soc = max(int(target_soc) if target_soc is not None else 12, 12)
-        distribution = self._compute_discharge_distribution(power_kw)
+        distribution = self._compute_discharge_distribution(power_kw, target_soc)
         if distribution is None:
             per = power_kw / len(self._device_ids)
             distribution = {did: per for did in self._device_ids}
@@ -748,7 +815,7 @@ class HuaweiInverter(InverterBase):
             return await self.async_stop_forcible()
         soc = 100 if target_soc is None else int(math.ceil(float(target_soc)))
         soc = max(12, min(100, soc))
-        distribution = self._compute_charge_distribution(power_kw)
+        distribution = self._compute_charge_distribution(power_kw, soc)
         if distribution is None:
             per = power_kw / len(self._device_ids)
             distribution = {did: per for did in self._device_ids}
@@ -760,6 +827,12 @@ class HuaweiInverter(InverterBase):
         all_ok = True
         for did in self._device_ids:
             eid = self._ensure_charge_entity(did)
+            if eid is not None and not self._entity_verfuegbar(eid):
+                # Das Ladelimit (womöglich 0 vom vorigen Slot) lässt sich
+                # gerade nicht aufheben — die Zwangsladung liefe dagegen.
+                all_ok = False
+                self._fehler("Ladeleistungs-Entität nicht verfügbar")
+                continue
             if eid is not None:
                 try:
                     await self._hass.services.async_call(
@@ -829,6 +902,14 @@ class HuaweiInverter(InverterBase):
                 )
                 all_ok = False
                 self._fehler("Ladeleistungs-Entität nicht auflösbar")
+                continue
+            if not self._entity_verfuegbar(entity_id):
+                # Das Zurücksetzen ginge ins Leere: Ein „Laden begrenzt auf
+                # 0 kW" bliebe stehen, und der Executor hielte „freigegeben"
+                # fest, ohne je zurückzulesen. Als Fehlschlag wird die
+                # Freigabe wiederholt.
+                all_ok = False
+                self._fehler("Ladeleistungs-Entität nicht verfügbar")
                 continue
             try:
                 max_power = self._get_max_charge_power(entity_id)

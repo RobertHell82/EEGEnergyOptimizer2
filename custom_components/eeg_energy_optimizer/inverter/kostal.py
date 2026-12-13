@@ -154,6 +154,16 @@ NETZLADEN_MIN_KW = 0.05
 # diesen Betrag unter dem schon einmal erreichten Ziel liegt.
 NETZLADEN_ZIEL_HYSTERESE_PCT = 2.0
 
+# Ab wann ein hoeheres Ziel ein NEUER Befehl ist (und der Merker
+# „erreicht" faellt). Bis Review 3 galt dafuer dieselbe Hysterese von 2
+# Punkten: Brachte der naechste Slot ein Ziel bis 2 Punkte ueber dem
+# erreichten, galt er mit dem Ladestand am alten Ziel als erledigt — unter 2
+# Punkten je Slot (0,8 kW an 10 kWh) lud die Batterie nur jeden zweiten
+# Slot, gerade bei der gedrosselten Mindestladung. 1 Punkt ist das Totband,
+# mit dem der Executor ein neues Ziel ueberhaupt erst schreibt — Zehntel aus
+# der Neuplanung kommen hier gar nicht an.
+NETZLADEN_ZIEL_NEU_PCT = 1.0
+
 # Hoechstdauer des letzten Rueckholversuchs beim Entladen der Integration —
 # ein haengender Modbus darf das Entladen nicht aufhalten.
 DISCONNECT_RUECKNAHME_S = 10.0
@@ -714,7 +724,7 @@ class KostalInverter(InverterBase):
     async def _set_charge_limit_locked(self, power_kw: float) -> bool:
         try:
             if not await self._ensure_connected():
-                return False
+                return self._fehler("Modbus nicht erreichbar")
 
             # Stuck-register guard: when switching from a discharge, reset
             # the setpoint explicitly instead of trusting the watchdog
@@ -769,7 +779,7 @@ class KostalInverter(InverterBase):
         except Exception:
             _LOGGER.exception("Kostal: failed to set charge limit")
             self._close_client()
-            return False
+            return self._fehler("Ausnahme beim Setzen des Ladelimits")
 
     async def async_set_discharge(
         self, power_kw: float, target_soc: float | None = None
@@ -777,9 +787,11 @@ class KostalInverter(InverterBase):
         """Force battery discharge at the given power (register 1034, positive).
 
         Kostal has no hardware target-SOC register: `target_soc` is accepted
-        for interface compatibility but enforcement happens in the optimizer,
-        which re-evaluates the SOC every 30 s and calls async_stop_forcible().
-        The watchdog fallback to internal automatic covers the HA-crash case.
+        for interface compatibility only. The plan re-solves every minute
+        from the measured SOC, and the executor releases once the measured
+        SOC lies ``EXECUTOR_ZIEL_SOC_UNTERSCHRITTEN_PCT`` below the target
+        (schedule_executor._apply_discharge). The watchdog fallback to
+        internal automatic covers the HA-crash case.
         """
         if self._nicht_endlich(power_kw, target_soc):
             return False
@@ -789,7 +801,7 @@ class KostalInverter(InverterBase):
     async def _set_discharge_locked(self, power_kw: float) -> bool:
         try:
             if not await self._ensure_connected():
-                return False
+                return self._fehler("Modbus nicht erreichbar")
 
             # Stuck-register guard: leaving a charge block behind while
             # discharging is functionally harmless (charging is not wanted
@@ -833,7 +845,7 @@ class KostalInverter(InverterBase):
         except Exception:
             _LOGGER.exception("Kostal: failed to set discharge")
             self._close_client()
-            return False
+            return self._fehler("Ausnahme beim Setzen der Entladung")
 
     async def async_stop_forcible(self) -> bool:
         """Stop forced charge/discharge, return to automatic mode.
@@ -869,7 +881,7 @@ class KostalInverter(InverterBase):
             self._cancel_keepalive()
         try:
             if not await self._ensure_connected():
-                return False
+                return self._fehler("Modbus nicht erreichbar")
 
             # 1034 nur zuruecksetzen, wenn wirklich entladen oder aus dem
             # Netz geladen wurde. Ein 0-W-Sollwert "zur Sicherheit" ist kein
@@ -924,7 +936,7 @@ class KostalInverter(InverterBase):
         except Exception:
             _LOGGER.exception("Kostal: failed to stop forcible mode")
             self._close_client()
-            return False
+            return self._fehler("Ausnahme beim Stoppen")
 
     # ------------------------------------------------------------------
     # Entladedeckel (Spitzenkappung, Beta)
@@ -1155,14 +1167,14 @@ class KostalInverter(InverterBase):
         Neustart ohne Messung waere genau das Pendeln, das hier verhindert
         werden soll.
 
-        Erst ein Ziel, das mehr als NETZLADEN_ZIEL_HYSTERESE_PCT ueber dem
+        Erst ein Ziel, das mehr als NETZLADEN_ZIEL_NEU_PCT ueber dem
         erreichten liegt, ist ein neuer Befehl. Der Slot-End-SOC des Plans
         aendert sich bei jeder Neuplanung um Zehntel; bis zur Review-Runde 2
         fiel der Merker schon bei 0,05 Prozentpunkten, und die Hysterese
         griff kaum. Gemessen wird dann gegen das neue Ziel.
         """
         erreicht = self._netz_ziel_erreicht_pct
-        if erreicht is not None and ziel > erreicht + NETZLADEN_ZIEL_HYSTERESE_PCT:
+        if erreicht is not None and ziel > erreicht + NETZLADEN_ZIEL_NEU_PCT:
             self._netz_ziel_erreicht_pct = erreicht = None
         if soc is not None and soc >= ziel:
             return True

@@ -467,6 +467,16 @@ class SigenergyInverter(InverterBase):
     def _ist_verfuegbar(raw: str | None) -> bool:
         return raw is not None and raw not in ("unavailable", "unknown", "")
 
+    def _verfuegbar_pruefen(self, entity_id: str, was: str) -> None:
+        """Vor jedem Schreiben: Home Assistant überspringt Service-Aufrufe an
+        nicht verfügbare Entitäten STILL (Modulkopf, Punkt 2). Ohne diese
+        Prüfung meldete etwa die Freigabe bei einem Modbus-Aussetzer der
+        ``sigen``-Integration Erfolg, ohne etwas geschrieben zu haben — das
+        Gerät stand danach weiter in „Command Charging" mit Remote EMS an,
+        ohne Watchdog und ohne SOC-Beobachter (Review 3, Befund 1)."""
+        if not self._ist_verfuegbar(self._state_str(entity_id)):
+            raise SigenFehler(f"{was} nicht verfügbar")
+
     async def _set_number(self, config_key: str, value: float, *, eigen: bool = True) -> None:
         """Eine Zahl schreiben; ein beschränkendes Limit wird gemerkt.
 
@@ -476,27 +486,33 @@ class SigenergyInverter(InverterBase):
         trotzdem an, soll die Freigabe ihn noch als unseren erkennen.
         """
         wert = round(float(value), 3)
+        entity_id = self._resolve_entity(config_key)
+        self._verfuegbar_pruefen(entity_id, "Limit-Entität")
         if eigen and config_key in NENNWERT_ZU_LIMIT:
             self._frisch_freigegeben = False
             await self._limit_store.async_load()
             await self._limit_store.async_merken(config_key, wert)
         await self._hass.services.async_call(
             "number", "set_value",
-            {"entity_id": self._resolve_entity(config_key), "value": wert},
+            {"entity_id": entity_id, "value": wert},
             blocking=True,
         )
 
     async def _set_mode(self, option: str) -> None:
+        entity_id = self._resolve_entity("remote_ems_mode")
+        self._verfuegbar_pruefen(entity_id, "Modus-Auswahl")
         await self._hass.services.async_call(
             "select", "select_option",
-            {"entity_id": self._resolve_entity("remote_ems_mode"), "option": option},
+            {"entity_id": entity_id, "option": option},
             blocking=True,
         )
 
     async def _switch(self, on: bool) -> None:
+        entity_id = self._resolve_entity("remote_ems_switch")
+        self._verfuegbar_pruefen(entity_id, "Remote-EMS-Schalter")
         await self._hass.services.async_call(
             "switch", "turn_on" if on else "turn_off",
-            {"entity_id": self._resolve_entity("remote_ems_switch")},
+            {"entity_id": entity_id},
             blocking=True,
         )
 
@@ -686,9 +702,9 @@ class SigenergyInverter(InverterBase):
             gewartet += REMOTE_EMS_POLL_INTERVAL_S
             if self._ist_verfuegbar(self._state_str(select_id)):
                 return
-        # Nicht abbrechen: der Aufruf danach schlägt sichtbar fehl oder wird
-        # übersprungen — beides landet im Log, und der Executor zählt den
-        # Schreibfehler.
+        # Nicht abbrechen: der Moduswechsel danach scheitert an der
+        # Verfügbarkeitsprüfung (_set_mode) laut, der Befehl liefert False
+        # mit Grund, und der Executor zählt den Schreibfehler.
         _LOGGER.warning(
             "Sigenergy: Modus-Auswahl %s nach %.0f s noch nicht verfügbar — "
             "ist der Schalter „Remote EMS“ aktiviert und das Gerät erreichbar?",
@@ -957,7 +973,9 @@ class SigenergyInverter(InverterBase):
     ) -> bool:
         """Erzwungene Entladung mit ``power_kw``.
 
-        ``target_soc`` setzt der Executor selbst durch (er stoppt am Ziel);
+        ``target_soc`` setzt der Executor durch: Er gibt frei, sobald der
+        gemessene Ladestand 2 Punkte unter dem Ziel liegt
+        (``EXECUTOR_ZIEL_SOC_UNTERSCHRITTEN_PCT``);
         das Gerät bekommt keinen SOC — den Cut-Off (40048) schreiben wir
         bewusst nicht, solange sein Verhalten am Gerät nicht geprüft ist.
 
@@ -1083,7 +1101,11 @@ class SigenergyInverter(InverterBase):
                 # Nur ein wirklich erreichtes Ziel wird der neue Merker —
                 # sonst wanderte er mit jedem Zehntel des Plans nach oben.
                 self._ziel_erreicht_pct = ziel
-            if laeuft:
+            if laeuft or self._ladelimit_kw is not None or self._befehl is not None:
+                # Auch ohne laufende Netzladung: Kam der Executor direkt aus
+                # einem Ladelimit (oft 0), stünde es sonst weiter im Gerät,
+                # während er „Netzladung" führt und im Totband nichts mehr
+                # schreibt — das Laden aus PV bliebe gesperrt.
                 return await self._freigeben()
             return self._erfolg()
         # Vor dem Schreiben anmelden: Ein Moduswechsel kann in der Integration

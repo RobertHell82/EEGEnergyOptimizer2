@@ -172,7 +172,7 @@ async def test_vor_einer_erzwungenen_entladung_ist_der_deckel_weg(mock_hass, inv
     manager = MagicMock()
     manager.attach_mock(inverter.async_set_discharge_limit, "deckel")
     manager.attach_mock(inverter.async_set_discharge, "entladen")
-    entladung = _state(_slot(battery_p=3.0, grid_p=2.0, soc=35.0))
+    entladung = _state(_slot(battery_p=3.0, grid_p=2.0, soc=20.0))
     with _messung(export=-1.0, batt=0.0):
         await ex.async_guard_cycle(entladung, MODE_EIN, now=NOW + timedelta(seconds=30))
     namen = [c[0] for c in manager.mock_calls]
@@ -188,7 +188,7 @@ async def test_scheitert_das_aufheben_wird_trotzdem_entladen(mock_hass, inverter
     ex = _executor(_hass(mock_hass, soc=25.0), inverter)
     ex._written_entladedeckel_kw = 0.0
     inverter.async_set_discharge_limit = AsyncMock(return_value=False)
-    entladung = _state(_slot(battery_p=3.0, grid_p=2.0, soc=35.0))
+    entladung = _state(_slot(battery_p=3.0, grid_p=2.0, soc=20.0))
     with _messung():
         await ex.async_guard_cycle(entladung, MODE_EIN, now=NOW)
     inverter.async_set_discharge.assert_awaited_once()
@@ -578,7 +578,7 @@ async def test_stilllegen_waehrend_des_aufhebens_entlaedt_nicht(mock_hass, inver
         return True
 
     inverter.async_set_discharge_limit = AsyncMock(side_effect=aufheben)
-    entladung = _state(_slot(battery_p=3.0, grid_p=2.0, soc=35.0))
+    entladung = _state(_slot(battery_p=3.0, grid_p=2.0, soc=20.0))
     with _messung():
         await ex.async_guard_cycle(entladung, MODE_EIN, now=NOW)
     inverter.async_set_discharge_limit.assert_awaited_once_with(None)

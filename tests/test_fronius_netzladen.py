@@ -254,3 +254,37 @@ async def test_transparenz_zeigt_chagriset():
     zeilen = await inv.async_get_control_values()
     zeile = next(z for z in zeilen if z["role"] == "grid_charge")
     assert zeile["value"] == "nur PV"
+
+
+# ---------------------------------------------------------------------------
+# Review 3 (Steuerung)
+# ---------------------------------------------------------------------------
+
+
+async def test_deckel_aufheben_waehrend_der_netzladung_stoppt_sie_nicht():
+    """Befund 6: Der Executor hebt den Deckel vor jeder Netzladung auf —
+    nach einem gescheiterten Aufheben auch bei laufender Netzladung. Das
+    darf sie nicht stoppen (der Executor schriebe sie im Totband nicht neu)."""
+    g = _Gen24()
+    inv = _inverter(g)
+    assert await inv.async_set_grid_charge(2.0, target_soc=90.0) is True
+    vorher = list(g.schreibungen)
+    assert await inv.async_set_discharge_limit(None) is True
+    inv._cancel_keepalive()
+    assert g.schreibungen == vorher
+    assert g.reg[_OFFSET_STORCTL_MOD] == 3
+    assert g.reg[_OFFSET_CHAGRISET] == _CHAGRISET_GRID
+    assert inv._active_command["kind"] == "grid_charge"
+
+
+async def test_stopp_ohne_verbindung_nennt_den_grund():
+    """Befund 21: ohne Verbindung kein blankes False, ein alter Grund
+    bleibt nicht stehen; ein gelungener Stopp löscht ihn."""
+    g = _Gen24()
+    inv = _inverter(g)
+    inv.last_write_error = "alter Grund"
+    with patch.object(inv, "_ensure_model124", AsyncMock(return_value=False)):
+        assert await inv.async_stop_forcible() is False
+    assert inv.last_write_error == "Model 124 nicht erreichbar"
+    assert await inv.async_stop_forcible() is True
+    assert inv.last_write_error is None

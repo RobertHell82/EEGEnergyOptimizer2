@@ -144,6 +144,15 @@ GERAETE_RESERVE_TOLERANZ_PCT = 0.5
 # übernimmt (siehe ``_start_release_pending``).
 START_RELEASE_MAX_VERSUCHE = 3
 
+# Erzwungene Entladung: Liegt der gemessene Ladestand so weit UNTER dem
+# Ziel-SOC des Slots, gibt der Executor frei. Kostal, Sigenergy und SMA
+# werten den Ziel-SOC nicht aus, Fronius hält erst bei Ziel − 5 % an; ohne
+# frischen Plan („letzter Zustand bleibt") liefe die Entladung bis zum
+# Failsafe weiter. Der Abstand, weil der Plan jede Minute neu rechnet und
+# das Ziel dabei mit dem Ladestand nachrückt — am Ziel selbst freizugeben,
+# schaltete im Minutentakt zwischen Freigabe und Entladung.
+EXECUTOR_ZIEL_SOC_UNTERSCHRITTEN_PCT = 2.0
+
 
 @dataclass
 class PlanAction:
@@ -233,6 +242,23 @@ def _ohne_ueberschuss(slot: dict, grid_p: float) -> bool:
         return False
 
 
+def _ziel_soc(slot: dict) -> float | None:
+    """Slot-End-SOC als Ziel eines Befehls — None, wenn er nicht endlich ist.
+
+    Ein NaN ginge sonst als ``target_soc`` an den Treiber, und weil
+    ``abs(NaN − NaN) < 1`` nie gilt, griffe das SOC-Totband nie: die
+    Entladung würde in jedem Guard-Lauf neu geschrieben.
+    """
+    soc = slot.get("soc")
+    if soc is None:
+        return None
+    try:
+        wert = float(soc)
+    except (TypeError, ValueError):
+        return None
+    return wert if math.isfinite(wert) else None
+
+
 def plan_action(result: dict | None, now: datetime) -> PlanAction | None:
     """Übersetzt den laufenden Slot in eine Absicht. None = kein Slot.
 
@@ -246,6 +272,11 @@ def plan_action(result: dict | None, now: datetime) -> PlanAction | None:
         battery_p = float(slot.get("battery_p") or 0.0)
         grid_p = float(slot.get("grid_p") or 0.0)
     except (TypeError, ValueError):
+        return None
+    if not math.isfinite(battery_p):
+        # NaN fiele durch jeden Vergleich in den Zweig „battery_p ≈ 0" und
+        # würde zum Ladelimit 0 — ein kaputter Slot sperrte das Laden für die
+        # ganze Viertelstunde. Wie ein unlesbarer Wert: kein Slot.
         return None
     slot_t = slot.get("t")
     consumption = slot.get("consumption")
@@ -266,7 +297,7 @@ def plan_action(result: dict | None, now: datetime) -> PlanAction | None:
         return PlanAction(
             "grid_charge",
             power_kw=-battery_p,
-            target_soc=slot.get("soc"),
+            target_soc=_ziel_soc(slot),
             slot_t=slot_t,
             consumption_kw=consumption,
             reason=grund,
@@ -297,7 +328,7 @@ def plan_action(result: dict | None, now: datetime) -> PlanAction | None:
         return PlanAction(
             "discharge",
             power_kw=grid_p,
-            target_soc=slot.get("soc"),
+            target_soc=_ziel_soc(slot),
             slot_t=slot_t,
             consumption_kw=consumption,
             reason=grund,
@@ -1203,7 +1234,18 @@ class ScheduleExecutor:
         # soll nicht die ganze Steuerung lahmlegen (jeder Fehlschlag ist
         # über async_release gemeldet).
         if self._start_release_pending:
-            if await self.async_release():
+            # Den Deckel überlässt die Startfreigabe dem Schritt der
+            # Spitzenkappung, wenn der Plan im selben Lauf als Freigabe oder
+            # Ladelimit übernimmt (``_entladedeckel_offen`` steht seit dem
+            # Start, der Schritt hebt ihn auf oder deckelt neu). Aufheben und
+            # gleich wieder deckeln schrieb dasselbe Register zweimal in einer
+            # Sekunde — das Muster, das ``deckel_folgt`` vermeidet (Werenka
+            # 10.11.2026). Vor Entladung/Netzladung und ohne Plan wird er wie
+            # bisher hier aufgehoben.
+            deckel_folgt = action is not None and action.kind in (
+                "release", "charge_limit"
+            )
+            if await self.async_release(deckel_aufheben=not deckel_folgt):
                 self._start_release_pending = False
                 _LOGGER.info(
                     "Executor: Start im Modus Ein — Steuerwerte der Vorsession "
@@ -2242,7 +2284,15 @@ class ScheduleExecutor:
         if self._active_kind == "grid_charge":
             if not await self._netzladung_beenden("Ladelimit"):
                 return
-        if self._active_kind == "discharge":
+        # Nach einer GESCHEITERTEN Freigabe (Guard 3, Failsafe, Not-Aus,
+        # Fremdeingriff) steht ``_active_kind`` auf None und
+        # ``_release_pending`` auf True — eine Zwangsentladung oder
+        # -ladung kann noch laufen. Ein Ladelimit stoppt sie nicht, und
+        # mit ``_active_kind = "charge_limit"`` fielen Not-Aus und Guard 3
+        # aus. Also auch dann zuerst stoppen.
+        if self._active_kind == "discharge" or (
+            self._active_kind is None and self._release_pending
+        ):
             gestoppt = await self._inverter.async_stop_forcible()
             self._deckel_nach_stopp(gestoppt)
             if not gestoppt:
@@ -2266,6 +2316,13 @@ class ScheduleExecutor:
                 return
             self._written_discharge_kw = None
             self._written_target_soc = None
+            # Gestoppt ist gestoppt — auch wenn das Ladelimit gleich an der
+            # Bremse hängt oder scheitert. Sonst stoppte jeder Folgelauf
+            # erneut (Huawei: Ladelimit jedes Mal auf Maximum), der Not-Aus
+            # überwachte eine Entladung, die es nicht mehr gibt, und der
+            # Heizstab bliebe wegen „Entladung" auf 0.
+            self._active_kind = "release"
+            self._release_pending = False
 
         ziel, grund = await self._resolve_charge_limit(action.power_kw)
 
@@ -2315,6 +2372,11 @@ class ScheduleExecutor:
             self._deckel_nach_stopp(True)
             self._written_grid_charge_kw = None
             self._written_target_soc = None
+            # Gestoppt — scheitert der folgende Befehl, darf der Zustand
+            # nicht auf „Netzladung" stehen bleiben (Heizstab: „Netzladung —
+            # kein Überschuss", jeder Folgelauf stoppte erneut).
+            self._active_kind = "release"
+            self._release_pending = False
             return True
         self.write_failures += 1
         self.last_write_ok = False
@@ -2369,6 +2431,8 @@ class ScheduleExecutor:
                 return
             self._written_discharge_kw = None
             self._written_target_soc = None
+            self._active_kind = "release"
+            self._release_pending = False
 
         cap = self._inverter.get_charge_limit_max_kw()
         if cap is None:
@@ -2427,11 +2491,18 @@ class ScheduleExecutor:
         self.last_write_ok = ok
         self._write_quittieren(ok, "grid_charge")
         if ok:
+            # Neuer Befehl (Artwechsel oder neues Ziel): das Gerät braucht
+            # wieder seine Anlaufzeit, und ein „am Ziel" gilt nicht mehr. Eine
+            # bloße Nachführung der Leistung (Netzgrenze, Spitzenkappung —
+            # sie folgt der gemessenen Hauslast) ist kein neuer Befehl: Sonst
+            # setzte jede Laständerung über 0,2 kW den Anlauf zurück, und die
+            # Kontrolle käme genau dort nie zum Zählen, wo die Grenze bindet.
+            if kind_change or not soc_same:
+                self._netzladung_ziel_erreicht = False
+                self._netzladung_anlauf = 0
             self._active_kind = "grid_charge"
             self._written_grid_charge_kw = power
             self._written_target_soc = ziel_soc
-            self._netzladung_ziel_erreicht = False
-            self._netzladung_anlauf = 0
             self.last_status = f"Netzladung {power:.2f} kW{soc_text} (Plan aus PV und Netz{grenz_text})"
         else:
             self.write_failures += 1
@@ -2534,6 +2605,17 @@ class ScheduleExecutor:
         if self._active_kind == "grid_charge":
             if not await self._netzladung_beenden("Entladung"):
                 return
+        ziel_soc = action.target_soc
+        soc_jetzt = self._batterie_soc_pct() if ziel_soc is not None else None
+        if (
+            soc_jetzt is not None
+            and math.isfinite(soc_jetzt)
+            and soc_jetzt <= ziel_soc - EXECUTOR_ZIEL_SOC_UNTERSCHRITTEN_PCT
+        ):
+            # Das Ziel ist unterschritten — mehr Entladung wollte der Plan
+            # nicht. Freigeben statt weiter einspeisen (siehe Konstante).
+            await self._apply_release(f"Ziel-SOC {ziel_soc:.0f} % erreicht")
+            return
         haus = compute_house_load_kw(self._hass, self._config)
         haus_quelle = "gemessen"
         if haus is None:

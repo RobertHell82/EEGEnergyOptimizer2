@@ -1447,3 +1447,100 @@ async def test_aufheben_ohne_entitaet_mit_vorwert_scheitert(mock_hass, inverter)
     assert inverter.supports_discharge_limit is True
     assert await inverter.async_set_discharge_limit(None) is False
     assert "nicht verfügbar" in (inverter.last_write_error or "")
+
+
+# ----------------------------------------------------------------------
+# Review 3 (Steuerung): Befunde 9, 10, 12
+# ----------------------------------------------------------------------
+DSCH_ENTITY = SOLAX_ENTITY_DEFAULTS["battery_discharge_max_current"]
+
+
+def _werte_setzen(mock_hass, werte, attribute=None):
+    mock_hass.states.get = MagicMock(side_effect=_states(werte, attribute))
+    mock_hass.states.async_all = MagicMock(
+        side_effect=lambda domain: [
+            SimpleNamespace(entity_id=e) for e in werte if e.startswith(domain + ".")
+        ]
+    )
+
+
+def _geschrieben(mock_hass, entity_id):
+    return [
+        c.args[2]["value"] for c in mock_hass.services.async_call.call_args_list
+        if c.args[2].get("entity_id") == entity_id and "value" in c.args[2]
+    ]
+
+
+class TestReview3Steuerung:
+    async def test_deckel_aufheben_auf_nicht_verfuegbarer_entitaet(self, inverter, mock_hass):
+        """Befund 9: HA überspringt den Aufruf still — der gesicherte Vorwert
+        darf nicht gelöscht werden, und der Befehl meldet keinen Erfolg."""
+        werte = {DSCH_ENTITY: "25.0", "sensor.solax_inverter_battery_voltage_charge": "400"}
+        attr = {DSCH_ENTITY: {"max": 30}}
+        _werte_setzen(mock_hass, werte, attr)
+        assert await inverter.async_set_discharge_limit(0.0) is True
+        assert inverter._state_store.original_discharge_current == 25.0
+        werte[DSCH_ENTITY] = "unavailable"
+        mock_hass.services.async_call.reset_mock()
+        assert await inverter.async_set_discharge_limit(None) is False
+        assert inverter.last_write_error == "Entität nicht verfügbar"
+        assert _geschrieben(mock_hass, DSCH_ENTITY) == []
+        assert inverter._state_store.original_discharge_current == 25.0
+
+    async def test_spannung_mit_anderem_praefix(self, inverter, mock_hass):
+        """Befund 10: Die Spannung wird aufgelöst wie die Steuer-Entitäten —
+        bei anderem Präfix rechnete der Treiber still mit 400 V."""
+        werte = {
+            "sensor.solax_lv_battery_voltage_charge": "100.0",
+            MAX_CURRENT_ENTITY: "50.0",
+        }
+        _werte_setzen(mock_hass, werte, {MAX_CURRENT_ENTITY: {"max": 50}})
+        assert await inverter.async_set_charge_limit(2.0) is True
+        assert _geschrieben(mock_hass, MAX_CURRENT_ENTITY) == [20.0]
+
+    async def test_ersatzspannung_warnt_einmal(self, inverter, mock_hass, caplog):
+        _werte_setzen(mock_hass, {MAX_CURRENT_ENTITY: "50.0"}, {MAX_CURRENT_ENTITY: {"max": 50}})
+        assert await inverter.async_set_charge_limit(2.0) is True
+        assert await inverter.async_set_charge_limit(1.0) is True
+        assert sum("Batteriespannung nicht lesbar" in r.message for r in caplog.records) == 1
+
+    async def test_freigabe_ohne_eigenes_ladelimit_laesst_den_ladestrom(self, inverter, mock_hass):
+        """Befund 12: Der Betreiber hat 20 von 30 A eingestellt; die
+        Startfreigabe darf das nicht auf das Maximum stellen."""
+        _werte_setzen(mock_hass, {MAX_CURRENT_ENTITY: "20.0"}, {MAX_CURRENT_ENTITY: {"max": 30}})
+        assert await inverter.async_stop_forcible() is True
+        assert _geschrieben(mock_hass, MAX_CURRENT_ENTITY) == []
+
+    async def test_freigabe_nach_eigenem_ladelimit_stellt_zurueck_und_vergisst(
+        self, inverter, mock_hass
+    ):
+        werte = {MAX_CURRENT_ENTITY: "20.0", "sensor.solax_inverter_battery_voltage_charge": "400"}
+        _werte_setzen(mock_hass, werte, {MAX_CURRENT_ENTITY: {"max": 30}})
+        assert await inverter.async_set_charge_limit(0.0) is True
+        werte[MAX_CURRENT_ENTITY] = "0.0"
+        assert await inverter.async_stop_forcible() is True
+        assert _geschrieben(mock_hass, MAX_CURRENT_ENTITY) == [0, 20.0]
+        assert inverter._state_store.original_current is None
+        # Der Betreiber stellt danach 25 A ein — die nächste Freigabe lässt es.
+        werte[MAX_CURRENT_ENTITY] = "25.0"
+        mock_hass.services.async_call.reset_mock()
+        assert await inverter.async_stop_forcible() is True
+        assert _geschrieben(mock_hass, MAX_CURRENT_ENTITY) == []
+
+    async def test_verspaeteter_eigener_wert_wird_kein_vorwert(self, inverter, mock_hass):
+        """Nach dem Löschen des Vorwerts zeigt die Entität womöglich noch
+        unser Limit (5 A) — der nächste Eingriff darf es nicht sichern."""
+        werte = {MAX_CURRENT_ENTITY: "20.0", "sensor.solax_inverter_battery_voltage_charge": "400"}
+        _werte_setzen(mock_hass, werte, {MAX_CURRENT_ENTITY: {"max": 30}})
+        assert await inverter.async_set_charge_limit(2.0) is True
+        werte[MAX_CURRENT_ENTITY] = "5.0"
+        assert await inverter.async_stop_forcible() is True
+        werte[MAX_CURRENT_ENTITY] = "5.0"  # Zustand hinkt nach
+        assert await inverter.async_set_charge_limit(2.0) is True
+        assert inverter._state_store.original_current is None
+
+    async def test_ladestrom_zuruecksetzen_ohne_vorwert_bei_null(self, inverter, mock_hass):
+        """0 A ohne Vorwert (Store verloren, Neustart im Sperren) → Maximum."""
+        _werte_setzen(mock_hass, {MAX_CURRENT_ENTITY: "0"}, {MAX_CURRENT_ENTITY: {"max": 30}})
+        assert await inverter.async_stop_forcible() is True
+        assert _geschrieben(mock_hass, MAX_CURRENT_ENTITY) == [30.0]

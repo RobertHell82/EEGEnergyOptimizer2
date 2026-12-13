@@ -10,7 +10,7 @@ Focus areas mirror the driver's architecture decisions:
 
 import asyncio
 import struct
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -1204,6 +1204,41 @@ class TestNetzladungZielHysterese:
         assert _written(mock_modbus_client, REG_BATTERY_SETPOINT) == []
         assert inv._netz_ziel_erreicht_pct == pytest.approx(80.0)
         assert inv.netzladung_am_ziel is True
+        await inv.async_disconnect()
+
+    async def test_folgeslot_mit_kleinem_zuwachs_laedt_weiter(
+        self, inv, register, mock_modbus_client
+    ):
+        """Review 3, Befund 7: Ziel 80 erreicht, der nächste Slot will 81,5.
+        Mit der alten Schwelle (2 Punkte) galt er als erledigt — die Batterie
+        lud nur jeden zweiten Slot. Ab 1 Punkt (Totband des Executors) ist
+        es ein neuer Befehl."""
+        await inv.async_set_grid_charge(2.0, target_soc=80.0)
+        register[REG_SOC] = 80.0
+        await inv.async_set_grid_charge(2.0, target_soc=80.0)
+        assert inv.netzladung_am_ziel is True
+        mock_modbus_client.write_registers.reset_mock()
+        assert await inv.async_set_grid_charge(2.0, target_soc=81.5) is True
+        assert _werte(mock_modbus_client, REG_BATTERY_SETPOINT) == [-2000]
+        assert inv._active == ("grid_charge", 2000.0)
+        assert inv.netzladung_am_ziel is False
+        await inv.async_disconnect()
+
+    async def test_ohne_verbindung_kein_blankes_false(
+        self, inv, register, mock_modbus_client
+    ):
+        """Befund 21: der häufigste Fehlschlag (keine Verbindung) mit Grund,
+        ein alter Grund bleibt nicht stehen."""
+        inv.last_write_error = "alter Grund"
+        with patch.object(inv, "_ensure_connected", AsyncMock(return_value=False)):
+            assert await inv.async_set_charge_limit(1.0) is False
+            assert inv.last_write_error == "Modbus nicht erreichbar"
+            inv.last_write_error = "alter Grund"
+            assert await inv.async_set_discharge(1.0) is False
+            assert inv.last_write_error == "Modbus nicht erreichbar"
+            inv.last_write_error = "alter Grund"
+            assert await inv.async_stop_forcible() is False
+            assert inv.last_write_error == "Modbus nicht erreichbar"
         await inv.async_disconnect()
 
     async def test_stopp_und_ladelimit_loeschen_das_ziel(

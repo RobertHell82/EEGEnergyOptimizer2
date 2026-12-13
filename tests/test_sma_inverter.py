@@ -821,3 +821,40 @@ class TestNetzladung:
         assert _writes(mock_modbus_client) == []
 
 
+
+
+class TestReview3LetzterFehler:
+    """Review 3, Befund 21: ``last_write_error`` passt zum Rückgabewert."""
+
+    async def test_ohne_verbindung_mit_grund(self, inverter):
+        inverter.last_write_error = "alter Grund"
+        with patch.object(inverter, "_ensure_connected", AsyncMock(return_value=False)):
+            assert await inverter.async_set_charge_limit(1.0) is False
+            assert inverter.last_write_error == "Modbus nicht verbunden"
+            inverter.last_write_error = "alter Grund"
+            assert await inverter.async_set_discharge(1.0) is False
+            assert inverter.last_write_error == "Modbus nicht verbunden"
+
+    async def test_erfolg_loescht_den_alten_grund(self, inverter):
+        for befehl in (
+            lambda: inverter.async_set_charge_limit(1.0),
+            lambda: inverter.async_set_discharge(1.0),
+            lambda: inverter.async_set_discharge_limit(0.5),
+            lambda: inverter.async_set_discharge_limit(None),
+        ):
+            inverter.last_write_error = "alter Grund"
+            assert await befehl() is True
+            assert inverter.last_write_error is None
+        await inverter.async_stop_forcible()
+
+    async def test_keepalive_fehler_ueberschreibt_den_grund_nicht(
+        self, inverter, mock_modbus_client, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "custom_components.eeg_energy_optimizer.inverter.sma.KEEPALIVE_INTERVAL", 0.01
+        )
+        assert await inverter.async_set_charge_limit(1.0) is True
+        mock_modbus_client.write_registers = AsyncMock(return_value=_err_response())
+        await asyncio.sleep(0.1)
+        assert inverter.last_write_error is None
+        inverter._cancel_keepalive()
