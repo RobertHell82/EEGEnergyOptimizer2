@@ -190,6 +190,25 @@ def test_regel_netzgrenze(basis):
                      grid_p=-(mit.netzladen_netzgrenze_kw + 1))))
 
 
+def test_regel_ladung_ueber_ueberschuss_ohne_ladebefehl(basis):
+    """Review 13.12.2026 (Fund 2): PV in die Batterie, Haus aus dem Netz,
+    aber keine ``netzladung`` — der Executor gäbe frei, real lüde nichts."""
+    inputs, plan = basis
+    mit = rk.VARIANTEN["netzladen"](inputs)
+    kaputt = _kaputt(plan, PV=0.44, discard=0.0, consumption=0.49, battery_p=-0.44,
+                     grid_p=-0.49, netzladung=0.0)
+    # Die Regel liest die Spalte über ``netzladung_kw`` — hier mit der Formel
+    # von bis 2.1.104, die nur Ladung über die PV hinaus zählte.
+    alt = sched.netzladung_kw
+    try:
+        sched.netzladung_kw = lambda slot, eta: max(
+            0.0, -float(slot["battery_p"]) - float(slot["PV"])) / eta
+        assert any("ohne Ladebefehl" in v for v in rk.verstoesse(mit, kaputt))
+    finally:
+        sched.netzladung_kw = alt
+    assert not any("ohne Ladebefehl" in v for v in rk.verstoesse(mit, kaputt))
+
+
 def test_regel_heizstab_ohne_ueberschuss(basis):
     inputs, plan = basis
     mit = rk.VARIANTEN["heizstab"](inputs)

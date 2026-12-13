@@ -301,8 +301,16 @@ def test_mindestvorteil_verhindert_knappe_kaeufe(lp):
 
 
 def test_netzladung_hoechstens_die_eingestellte_leistung(lp):
+    """``max_kw`` begrenzt, was durch den Wechselrichter aus dem Netz in die
+    Batterie geht (Ladung über die PV hinaus, AC). Die Spalte ``netzladung``
+    zählt seit 2.1.105 auch die Hauslast, die die PV nicht mehr deckt, weil
+    sie in die Batterie geht — die liegt nicht unter dieser Grenze."""
     plan = sched.solve(_inputs(pv=0.1, max_kw=1.0))
-    assert max(s.get("netzladung", 0.0) for s in plan["slots"]) <= 1.0 + 1e-6
+    eta = sched.HAConfig.ac_efficiency
+    ueber_pv = [
+        max(0.0, -float(s["battery_p"]) - float(s["PV"])) / eta for s in plan["slots"]
+    ]
+    assert max(ueber_pv) <= 1.0 + 1e-6
     assert _netzladung_kwh(plan) > 0
 
 
@@ -751,3 +759,42 @@ async def test_nach_dem_ziel_sinkender_ladestand_ist_kein_fehlalarm(mock_hass, m
             with _messwerte(haus=0.6, pv=0.5, batt=-0.5):
                 ex._netzladung_pruefen()
     assert ex._netzladung_wirkungslos is False
+
+
+def test_netzladung_zaehlt_pv_in_die_batterie_bei_hausbezug():
+    """Review 13.12.2026, Slot 05.10. 10:00: PV 0,44 kW, Haus 0,49 kW, die
+    Batterie lädt die ganze PV, das Haus lebt aus dem Netz. Der
+    Automatikmodus deckte das Haus und lüde nichts — die Spalte muss einen
+    Ladebefehl auslösen (≥ 0,1 kW). Bis 2.1.104 war sie hier 0."""
+    eta = sched.HAConfig.ac_efficiency
+    slot = {"battery_p": -0.44, "PV": 0.44, "consumption": 0.49, "discard": 0.0}
+    assert sched.netzladung_kw(slot, eta) == pytest.approx(0.44 * eta, abs=1e-3)
+    # Laden aus reinem Überschuss braucht keinen Befehl ...
+    assert sched.netzladung_kw(
+        {"battery_p": -1.0, "PV": 3.0, "consumption": 0.5, "discard": 0.0}, eta) == 0.0
+    # ... Laden ohne PV ist Netzladen durch den Wechselrichter ...
+    assert sched.netzladung_kw(
+        {"battery_p": -2.0, "PV": 0.0, "consumption": 0.5, "discard": 0.0}, eta
+    ) == pytest.approx(2.0 / eta, abs=1e-3)
+    # ... und beides zusammen: 1 kW über die PV plus das Haus, das die PV
+    # sonst gedeckt hätte.
+    assert sched.netzladung_kw(
+        {"battery_p": -3.0, "PV": 2.0, "consumption": 0.5, "discard": 0.0}, eta
+    ) == pytest.approx(1.0 / eta + 0.5, abs=1e-3)
+    # Entladen nie.
+    assert sched.netzladung_kw({"battery_p": 1.0, "PV": 0.0, "consumption": 0.5}, eta) == 0.0
+
+
+@pytest.mark.parametrize("mittag", [0.17, 0.19, 0.24])
+def test_ohne_freien_slot_laedt_die_batterie_nur_den_ueberschuss(lp, mittag):
+    """chamo § 5a: Außerhalb der freigegebenen Slots lädt die Batterie nur den
+    Überschuss. Sonst kaufte das LP über „PV in die Batterie, Haus aus dem
+    Netz" auch dort, wo das Netzladen nichts freigibt — vorbei an Freigabe
+    und Mindestvorteil (19 ct gegen 20,1 ct: 5,5 kWh), und seit die Spalte
+    ``netzladung`` diesen Weg zählt, hätte der Executor ihn ausgeführt."""
+    eta = sched.HAConfig.ac_efficiency
+    plan = sched.solve(_inputs(pv=0.1, mittag=mittag))
+    assert _netzladung_kwh(plan) == 0.0
+    for s in plan["slots"]:
+        ueberschuss = max(0.0, float(s["PV"]) - float(s["consumption"]) / eta)
+        assert -float(s["battery_p"]) <= ueberschuss + 1e-4, s

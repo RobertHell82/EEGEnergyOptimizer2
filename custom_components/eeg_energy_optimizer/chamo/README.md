@@ -16,8 +16,8 @@ dieses Repos unverändert und unter seiner Autorschaft vor — eingespielt per
 | Datei | Zustand |
 |-------|---------|
 | `opt.py` | Haralds `opt.py` (Stand `rh_review` 4af69c7) mit Abweichungen (`LOCAL CHANGE`): Paketimport (§ 0), die beiden Hooks (§ 3, 5), Ausgabe `heater` und ungeclipptes `battery_ub` |
-| `blackoutreserve.py` | Haralds Reserve-Rechnung; seine Lösbarkeitsschranke ersetzt durch unsere (§ 2–2c, 4, Ladeziel § 3, Netzladen § 5) |
-| `model_lp_highs.py` | Haralds LP auf highspy (Stand `rh_review` 4af69c7); Heizstab (§ 1), Netzladen je Slot (§ 5) |
+| `blackoutreserve.py` | Haralds Reserve-Rechnung; seine Lösbarkeitsschranke ersetzt durch unsere (§ 2–2c, 4, Ladeziel § 3, Netzladen § 5, 5a) |
+| `model_lp_highs.py` | Haralds LP auf highspy (Stand `rh_review` 4af69c7); Heizstab (§ 1), Netzladen je Slot (§ 5), nur Überschuss ohne Freigabe (§ 5a) |
 | `config_dummy.py` | unverändert (Stand `rh_review` 4af69c7) |
 | `opt_test.py` | unverändert (Stand `rh_review`) |
 | `timetableopt` | unverändert (Stand `rh_review`) |
@@ -59,7 +59,8 @@ Was sich in der Physik geändert hat und wie `HAConfig` es auffängt:
   Sonst lag der Bezug um die Verluste über der Grenze (bis 0,14 kW).
   Netzladen lohnt sich jetzt erst, wenn der Strom nach Wandlung und
   Verluststufe billiger ist. Bei knappem Preisabstand lädt der Plan lieber
-  aus der PV und kauft dafür das Haus zu.
+  aus der PV und kauft dafür das Haus zu — seit 2.1.105 nur noch in den
+  freigegebenen Slots (§ 5a).
 * Die Preise in `parameters` sind €/kWh, nicht mehr € je Slot.
   `HAConfig._lage` teilt deshalb nicht mehr durch `p2e`.
 
@@ -394,7 +395,52 @@ rechnete `dc_p · η` auch für negatives `dc_p`: aus 0,95 kWh Netzbezug wurden
 (39a5f6b, korrigiert in 77cb5f6 nach unserem Hinweis auf #4): 1 kWh in der
 Batterie kostet jetzt 1/0,95 kWh Netzbezug.
 
-Tests: `tests/test_netzladen.py`.
+Die Grenze des Hooks ist **netto**: `forderungen.netz_dc_kw` rechnet die
+Verluste der ganzen Ladung schon heraus, wo eine Zählergrenze bindet (der
+Zähler zahlt sie, `ac_constr`), sonst gilt nur der Wandler (`max_kw · acdc`).
+Das Modell lädt in so einem Slot also genau `pv − lb`. Die eigene
+Erreichbarkeit des Ladeziels (`blackoutreserve.py`) rechnet deshalb
+`step = (pv − lb) · p2e` ohne zweiten Abzug — bis 2.1.104 stand dort
+`charge_from(pv − lb)`, und die Mindestladung landete im Plan 1,5–3,3
+Punkte unter der Forderung, ohne `abgesenkt` (Review 13.12.2026: 76,7 statt
+80 %). `Forderungen.erreichbar` rechnet genauso.
+
+Tests: `tests/test_netzladen.py`, `tests/test_netzladen_abend.py`
+(`test_mindestladung_steht_am_termin_ganz`).
+
+### 5a. Außerhalb der freigegebenen Slots nur Überschuss (13.12.2026)
+
+Seit Haralds `ac_to_battery` (2.1.102) gibt es zwei Wege, die Batterie mit
+Netzstrom zu füllen: durch den Wechselrichter (`ac_to_battery`, ÷ 0,95)
+oder „PV in die Batterie, Haus aus dem Netz“ — die PV bleibt auf dem DC-Bus,
+das ist um 5 % billiger und physikalisch das, was ein Hybrid-Wechselrichter
+beim Zwangsladen tut. Der zweite Weg war in **jedem** Slot offen, auch ohne
+Freigabe und an der Mindestvorteils-Schwelle vorbei (19 ct gegen 20,1 ct:
+5,5 kWh), und der Executor führte ihn nie aus: Die Spalte `netzladung`
+zählte nur Ladung über die PV hinaus, der Slot wurde zur Freigabe, und der
+Automatikmodus deckt zuerst das Haus. Der Plan stieg von 25 auf 50 %, die
+Batterie nicht.
+
+Darum, nur wenn der Hook eine Grenze liefert (`ac_to_battery_ub` gesetzt):
+In jedem Slot **ohne** Freigabe (`ub ≤ 0`) gilt
+`battery_neg + heater ≤ max(0, dc_production − consumption / ac_efficiency)`
+— Batterie und Heizstab nehmen dort nur den Überschuss, wie der
+Automatikmodus. In freigegebenen Slots bleibt beides offen. `HAConfig`
+liefert bei eingeschaltetem Netzladen ohne freien Slot eine Grenze aus
+Nullen statt `None`, damit die Schranke auch dann gilt; `blackoutreserve`
+behandelt eine Grenze ohne negativen Wert wie keine. Ohne Netzladen (Hook
+`None`) bleibt das Modell Haralds — dort ist der Weg weiter offen (an Harald
+gemeldet, siehe unten im Bericht 13.12.2026) und wird einfach nicht
+ausgeführt.
+
+Ausführungsseite: `schedule.netzladung_kw` zählt seit 2.1.105 alles, was
+der Plan über den Überschuss hinaus lädt (Ladung über die PV ÷ η plus die
+Hauslast, die die PV wegen der Ladung nicht mehr deckt). Ab 0,1 kW gibt der
+Executor den Ladebefehl mit der ganzen Ladeleistung.
+
+Tests: `test_ohne_freien_slot_laedt_die_batterie_nur_den_ueberschuss`
+(`tests/test_netzladen.py`), `test_mindestladung_wird_mit_ladebefehl_geplant`
+(`tests/test_netzladen_abend.py`), Replay-Regel „ohne Ladebefehl“.
 
 ### 6. Solver-Status nach dem Lösen — von Harald übernommen
 

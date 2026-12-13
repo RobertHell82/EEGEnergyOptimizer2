@@ -383,6 +383,12 @@ def verstoesse(inputs: sched.ScheduleInputs, plan: dict[str, Any]) -> list[str]:
         bat = float(slot.get("battery_p") or 0.0)
         heiz = float(slot.get("heizstab") or 0.0)
         laden_netz = sched.netzladung_kw(slot, _ETA)
+        abgeregelt = float(slot.get("discard") or 0.0)
+        # Ladung über die PV hinaus, durch den Wechselrichter (AC) — das, was
+        # ``netzladen_max_kw`` begrenzt. ``netzladung`` zählt seit 2.1.105
+        # auch die Hauslast, die die PV wegen der Ladung nicht mehr deckt.
+        ueber_pv = max(0.0, -bat - pv + abgeregelt) / _ETA
+        ueberschuss = max(0.0, pv - abgeregelt - haus / _ETA)
 
         # Grundregel: der Ladestand bleibt im Band.
         if not boden <= soc <= deckel:
@@ -395,11 +401,20 @@ def verstoesse(inputs: sched.ScheduleInputs, plan: dict[str, Any]) -> list[str]:
             melde(slot, f"Batterie {bat:.2f} kW über {inputs.battery_power_limit_kw} kW")
         # Ansfelden 21.09.2026: Reserve und Ladeziel dürfen nie einen Zukauf
         # in die Batterie erzwingen, solange Netzladen aus ist.
-        if not netz_frei and laden_netz > _TOL_KW:
-            melde(slot, f"lädt {laden_netz:.2f} kW aus dem Netz ohne Freigabe")
+        if not netz_frei and ueber_pv > _TOL_KW:
+            melde(slot, f"lädt {ueber_pv:.2f} kW aus dem Netz ohne Freigabe")
+        # Review 13.12.2026 (Fund 2): Ladung über dem PV-Überschuss gibt es
+        # real nur mit Ladebefehl — der Automatikmodus deckt zuerst das
+        # Haus. Der Executor befiehlt ihn erst ab ``netzladung`` ≥ 0,1 kW;
+        # darunter stieg der Plan-SOC, der echte nicht (7,24 kWh in 57 Slots).
+        # 0,2 kW Abstand: Slots an der Schwelle (0,1 kW über dem Überschuss,
+        # ``netzladung`` 0,0999) kosten 0,025 kWh und sind kein Befund.
+        if netz_frei and -bat - ueberschuss > 0.2 and laden_netz < 0.1:
+            melde(slot, f"lädt {-bat:.2f} kW bei {ueberschuss:.2f} kW Überschuss "
+                        f"ohne Ladebefehl (netzladung {laden_netz:.2f})")
         if netz_frei and laden_netz > _TOL_KW:
-            if laden_netz > netz_max + _TOL_KW:
-                melde(slot, f"Netzladung {laden_netz:.2f} kW über {netz_max} kW")
+            if ueber_pv > netz_max + _TOL_KW:
+                melde(slot, f"Netzladung {ueber_pv:.2f} kW über {netz_max} kW")
             if fest and fest.get(datetime.fromisoformat(slot["t"])) is False:
                 melde(slot, "Netzladung auf einem fortgeschriebenen Preis")
             grenze_netz = inputs.netzladen_netzgrenze_kw

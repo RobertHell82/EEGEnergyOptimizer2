@@ -292,3 +292,43 @@ def test_haus_vorsichtig_aus_dem_verlauf():
     werte = sched._haus_vorsichtig({"spitzenreserve": Reserve(verlauf)}, config, stamps, [2.4, 2.4])
     assert werte == [4.5, 2.4]  # zweiter Slot ohne Verlauf: die Prognose
     assert sched._haus_vorsichtig({"spitzenreserve": Reserve(verlauf)}, {}, stamps, [2.4, 2.4]) is None
+
+
+def _ladung_ueber_ueberschuss_ohne_befehl_kwh(plan) -> float:
+    """Ladung über dem PV-Überschuss in Slots, in denen der Executor keinen
+    Ladebefehl gibt (``netzladung`` < 0,1 kW → Freigabe oder Ladelimit). Der
+    Automatikmodus deckt dort zuerst das Haus — diese Ladung fände nie statt."""
+    eta = sched.HAConfig.ac_efficiency
+    summe = 0.0
+    for s in plan["slots"]:
+        laden = max(0.0, -float(s["battery_p"]))
+        ueberschuss = max(0.0, float(s["PV"]) - float(s.get("discard") or 0.0)
+                          - float(s["consumption"]) / eta)
+        if laden - ueberschuss > 0.02 and float(s.get("netzladung") or 0.0) < 0.1:
+            summe += (laden - ueberschuss) * 0.25
+    return summe
+
+
+@pytest.mark.parametrize("pv,abend", [(0.03, 50.0), (0.1, 50.0), (0.1, 80.0)])
+def test_mindestladung_wird_mit_ladebefehl_geplant(pv, abend):
+    """Review 13.12.2026 (Fund 2): Das LP deckte die Mindestladung über „PV in
+    die Batterie, Haus aus dem Netz" — 5 % billiger als Netzladen durch den
+    Wechselrichter. ``netzladung`` zählte nur Ladung über die PV hinaus und
+    blieb 0, der Executor gab frei, und real lud nichts (7,24 kWh in 57
+    Slots, Plan 25 → 50 %). Jede Ladung über dem Überschuss braucht einen
+    Ladebefehl."""
+    plan = sched.solve(_abend(pv=pv, abend=abend))
+    assert _ladung_ueber_ueberschuss_ohne_befehl_kwh(plan) < 0.05
+
+
+def test_mindestladung_steht_am_termin_ganz():
+    """Review 13.12.2026 (Fund 1): Die Erreichbarkeit mit Netz zog die
+    Batterieverluste ein zweites Mal ab (``blackoutreserve`` § 5 und
+    ``Forderungen.erreichbar``), obwohl die Grenze des Hooks schon netto
+    ist. ``opt()`` kappte die Mindestladung still darunter — 76,7 statt
+    80 %, ohne ``abgesenkt``."""
+    plan = sched.solve(_abend(pv=0.1, abend=80.0))
+    termine = plan["netzladen_abend"]["termine"]
+    assert termine
+    for termin in termine:
+        assert termin["geplant_pct"] >= 79.9, termin

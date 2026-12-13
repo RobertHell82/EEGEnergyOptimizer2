@@ -1199,7 +1199,18 @@ class HAConfig:
         wirtschaftlichem Netzladen und Pflichtladung für Spitzenreserve und
         Mindestladung (``forderungen.py``).
         """
-        return self._reihe(self._forderungen(parameters, ueberschuss).netzladen, ueberschuss)
+        grenze = self._forderungen(parameters, ueberschuss).netzladen
+        if grenze is None and (
+            float(self._inputs.netzladen_max_kw or 0.0) > 0
+            or float(self._inputs.spitzenreserve_netz_kw or 0.0) > 0
+        ):
+            # Netzladen ist an, aber kein Slot frei: eine Grenze aus Nullen,
+            # damit ``chamo`` die Batterie auf den Überschuss begrenzt
+            # (README § 5a). Mit None nähme das Modell den Weg „PV in die
+            # Batterie, Haus aus dem Netz" in jedem Slot, und seit die Spalte
+            # ``netzladung`` ihn zählt, führte der Executor ihn auch aus.
+            grenze = [0.0] * len(ueberschuss)
+        return self._reihe(grenze, ueberschuss)
 
     def _netz_grenzen(self, parameters, ueberschuss):
         """(wirtschaftlich, pflicht) als Reihen — oder None."""
@@ -3861,20 +3872,48 @@ def _termin(
 
 
 def netzladung_kw(slot: dict, ac_efficiency: float) -> float:
-    """Was die Batterie in diesem Slot aus dem Netz lädt (kW, AC).
+    """Was die Batterie in diesem Slot zusätzlich aus dem Netz zieht (kW, AC).
 
-    Ladung über die PV hinaus, auf der AC-Seite geteilt durch den
-    Wirkungsgrad wie im Modell (``acdc_efficiency``, seit 2.1.102). Lädt die Batterie nur aus PV, während das
-    Haus aus dem Netz lebt, ist das hier 0 — das kann das Modell auch ohne
-    Netzladen, und der Wechselrichter braucht dafür keinen Ladebefehl.
+    Gemessen am Automatikmodus, denn der läuft, wenn der Executor keinen
+    Ladebefehl gibt: Er deckt zuerst das Haus aus der PV und lädt nur den
+    Rest. Alles, was der Plan darüber hinaus lädt, braucht einen Ladebefehl
+    (``plan_action`` → ``grid_charge`` ab 0,1 kW) und kostet Netzbezug:
+
+    * Ladung über die PV hinaus — durch den Wechselrichter, also ÷
+      ``acdc_efficiency`` wie im Modell (seit 2.1.102);
+    * PV, die in die Batterie geht, während das Haus dafür aus dem Netz
+      lebt — der Teil der Hauslast, den die PV im Automatikmodus gedeckt
+      hätte.
+
+    Bis 2.1.104 zählte nur der erste Teil. Seit Haralds Modell Netzladen mit
+    dem Wandlerverlust rechnet, ist der zweite Weg um gut 5 % billiger, und
+    das LP deckt eine Mindestladung fast nur noch so: Die Spalte blieb 0,
+    der Executor gab frei, der Automatikmodus versorgte das Haus, und real
+    lud nichts (Review 13.12.2026: 7,24 kWh in 57 Slots ohne einen
+    Ladebefehl, Plan 25 → 50 %, real ~25 %).
+
+    Die Batterieverluste bleiben außen vor (Näherung — sie zahlt der Zähler
+    in beiden Fällen ähnlich).
     """
     try:
         laden = max(0.0, -float(slot.get("battery_p") or 0.0))
         pv = float(slot.get("PV") or 0.0)
         abgeregelt = float(slot.get("discard") or 0.0)
+        haus = max(0.0, float(slot.get("consumption") or 0.0))
     except (TypeError, ValueError):
         return 0.0
-    wert = max(0.0, laden - pv + abgeregelt) / ac_efficiency
+    if laden <= 0.0:
+        return 0.0
+    pv_nutzbar = max(0.0, pv - abgeregelt)
+    aus_pv = min(laden, pv_nutzbar)
+    ueber_pv = laden - aus_pv
+    # Hauslast, die die PV ohne Ladebefehl gedeckt hätte, minus die, die
+    # sie neben der geplanten Ladung noch deckt.
+    haus_verdraengt = (
+        min(haus, pv_nutzbar * ac_efficiency)
+        - min(haus, (pv_nutzbar - aus_pv) * ac_efficiency)
+    )
+    wert = ueber_pv / ac_efficiency + max(0.0, haus_verdraengt)
     return round(wert, 4) if wert > 0.005 else 0.0
 
 

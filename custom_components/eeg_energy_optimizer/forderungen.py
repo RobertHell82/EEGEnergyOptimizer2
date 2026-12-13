@@ -28,6 +28,7 @@ für das ENDE eines Slots, wie ``battery_free[i]`` in ``chamo``.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -440,7 +441,12 @@ class Forderungen:
         ergebnis = []
         for w, p, u in zip(self.lage.ueberschuss, self.lage.pv, lb):
             if u < 0:
-                schritt = min(ladeleistung_aus_dc(p - u, a.kapazitaet), a.leistung)
+                # ``u`` ist schon netto (``netz_dc_kw``): Die Verluste der
+                # ganzen Ladung zahlt der Zähler, in die Batterie gehen
+                # PV + |u|. Bis 2.1.104 zog ``ladeleistung_aus_dc`` sie hier
+                # ein zweites Mal ab, und ``opt()`` kappte die Mindestladung
+                # still unter die Forderung (80 % → 77,5 %, Review 13.12.2026).
+                schritt = min(p - u, a.leistung)
             elif w > 0:
                 schritt = min(ladeleistung_aus_dc(w, a.kapazitaet), a.leistung)
             else:
@@ -458,6 +464,35 @@ class Forderungen:
         a = self.akku
         pv = min(self.lage.pv[k], a.leistung) if self.lage.pv else 0.0
         return ladeleistung_aus_netz(netz_kw, a.eta, a.kapazitaet, pv)
+
+    def netz_dc_kw(self, max_kw: float) -> list[float]:
+        """Was die Batterie je Slot über die PV hinaus aus dem Netz laden
+        darf (kW, DC, ≥ 0) — die Grenze, die der Netzlade-Hook ``opt()``
+        gibt (``ac_to_battery`` ≤ dieser Wert / ``acdc``).
+
+        Drei Schranken, die engste gilt:
+
+        * die Batterieleistung (gesamt PV + Netz),
+        * ``max_kw`` am Wechselrichter (AC, also ``max_kw · eta`` DC),
+        * eine Grenze am Zähler (Netzgrenze, Spitzenkappung): Dort zahlt der
+          Zähler auch die Verluste der ganzen Ladung (``_netz_in_batterie``).
+
+        Die Verluste gehen nur dort ab, wo eine Zählergrenze bindet. Bis
+        2.1.104 wurde ``max_kw`` selbst wie ein Raum am Zähler behandelt und
+        die Ladeleistung ohne jede Grenze um 4–10 % unter die Batterie-
+        leistung gedrückt (10 kWh, 5 kW: 4,51 statt 4,75 kW; Review
+        13.12.2026).
+        """
+        a = self.akku
+        raeume = self.netz_begrenzung(math.inf)
+        ergebnis = []
+        for k, (raum, quelle, _) in enumerate(raeume):
+            pv = min(self.lage.pv[k], a.leistung) if self.lage.pv else 0.0
+            netz = max(0.0, min(max_kw * a.eta, a.leistung - pv))
+            if quelle is not None:
+                netz = min(netz, self._netz_in_batterie(k, raum))
+            ergebnis.append(max(0.0, netz))
+        return ergebnis
 
     def netz_erlaubt_kw(self, max_kw: float, haus: list[float] | None = None) -> list[float]:
         """Was die Batterie je Slot höchstens aus dem Netz ziehen darf (kW, AC).
@@ -565,7 +600,7 @@ class Forderungen:
         # acdc_efficiency, seit 2.1.102 im Modell; vorher galt Netzladen dem
         # LP als verlustfrei), die Batterieverluste gehen zusätzlich über den
         # Zähler (``ladeleistung_aus_netz``).
-        grenzen = [-self._netz_in_batterie(k, kw) for k, kw in enumerate(self.netz_erlaubt_kw(max_kw))]
+        grenzen = [-x for x in self.netz_dc_kw(max_kw)]
         untergrenze = [0.0] * self.n
         self.ersetzt_preis: list[float | None] = [None] * self.n
         von = 0
@@ -782,13 +817,13 @@ class Forderungen:
         pv = self.lage.pv
         werte = self.lage.ueberschuss
         fest = self._fest()
-        netz = self.netz_erlaubt_kw(max_kw)
+        netz = self.netz_dc_kw(max_kw)
 
         def schritt(k: int, mit_netz: bool) -> float:
             if mit_netz:
-                return min(
-                    ladeleistung_aus_dc(pv[k] + netz[k] * a.eta, a.kapazitaet), a.leistung
-                ) * a.p2e
+                # Genau das, was das LP in diesem Slot laden kann: PV plus
+                # die Grenze des Hooks (netto, siehe ``netz_dc_kw``).
+                return min(min(pv[k], a.leistung) + netz[k], a.leistung) * a.p2e
             w = werte[k]
             if w > 0:
                 return min(ladeleistung_aus_dc(w, a.kapazitaet), a.leistung) * a.p2e
@@ -826,10 +861,7 @@ class Forderungen:
             gewaehlt[min(kandidaten, key=lambda j: (preise[j], -j))] = True
         if not any(gewaehlt):
             return None
-        return [
-            -self._netz_in_batterie(k, netz[k]) if gewaehlt[k] else 0.0
-            for k in range(self.n)
-        ]
+        return [-netz[k] if gewaehlt[k] else 0.0 for k in range(self.n)]
 
     # -- Ergebnis für die Hooks -----------------------------------------
 

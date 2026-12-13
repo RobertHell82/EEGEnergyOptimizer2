@@ -81,6 +81,10 @@ def blackoutreserve(parameters, c, battery_end_target, p2e, residual):
 	# surplus can reach without buying - like every other part of the reserve.
 	ziel = parameters['ladeziel'] if 'ladeziel' in parameters else None
 	dc_lb = parameters['netzladen'] if 'netzladen' in parameters else None
+	# LOCAL CHANGE (see README.md 5a): a hook without any allowed slot only
+	# gates the model; for the reserve it is the same as no hook.
+	if dc_lb is not None and not (dc_lb < 0).any():
+		dc_lb = None
 	if ziel is not None and dc_lb is None:
 		bor = bor.clip(lower=ziel)
 	bor.iloc[-1] = battery_end_target
@@ -112,7 +116,12 @@ def blackoutreserve(parameters, c, battery_end_target, p2e, residual):
 		reachable_netz = []
 		for step, pv, lb in zip(steps.values, parameters.dc_production.values, dc_lb.values):
 			if lb < 0:
-				step = charge_from(pv - lb) * p2e
+				# lb is net: the model charges pv - lb into the battery and
+				# the meter pays the losses of the whole charge (ac_constr).
+				# charge_from() here took them off a second time, and the
+				# target was capped below what the model reaches
+				# (80 % -> 77.5 %, review 13.12.2026).
+				step = (pv - lb) * p2e
 			level = min(c.battery_capacity, max(0.0, level + min(step, max_step)))
 			reachable_netz.append(level)
 		ziel = ziel.clip(upper=pd.Series(reachable_netz, index=parameters.index))

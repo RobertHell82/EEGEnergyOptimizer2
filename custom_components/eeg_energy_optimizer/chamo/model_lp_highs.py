@@ -133,6 +133,18 @@ def opt(steps, c, data, p2e, battery_end_target):
 		ub = tuple(ac_to_battery_ub) if ac_to_battery_ub is not None else highspy.kHighsInf
 		ac_to_battery = model.addVariables(steps, lb = 0, ub = ub)
 		dc_constr = model.addConstrs(pv_to_ac + (1 / c.dcdc_efficiency) * battery_neg + heater - (c.acdc_efficiency / c.dcdc_efficiency) * ac_to_battery <= dc_production)
+		if ac_to_battery_ub is not None:
+			# LOCAL CHANGE (see README.md 5a): outside the allowed slots the
+			# battery (and the heater beside it) takes only the surplus. PV
+			# into the battery while the house buys from the grid is grid
+			# charging too - 5 % cheaper than ac_to_battery, because the PV
+			# skips both conversions - and the model took it in any slot
+			# with a little sun, bypassing the allowed slots and their
+			# minimum advantage. The inverter's automatic mode cannot do it
+			# either: it feeds the house first.
+			surplus_dc = np.clip(dc_production - consumption / c.ac_efficiency, 0, None)
+			for i in np.flatnonzero(np.asarray(ac_to_battery_ub) <= 0):
+				model.addConstr((1 / c.dcdc_efficiency) * battery_neg[i] + (heater[i] if heizstab_aktiv else 0) <= surplus_dc[i])
 
 	ac_constr = model.addConstrs(pv_to_ac * c.ac_efficiency + c.ac_efficiency * battery_pos +
 		 grid_neg - ac_to_battery - consumption - grid_pos
