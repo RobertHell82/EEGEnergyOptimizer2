@@ -19,7 +19,25 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
-from .const import WEEKDAY_KEYS
+from .const import DEFAULT_LOOKBACK_WEEKS, WEEKDAY_KEYS
+
+LOOKBACK_WEEKS_MAX = 52
+
+
+def lookback_wochen(config: dict) -> int:
+    """Rückblick des Verbrauchsprofils in Wochen, aus der Konfiguration.
+
+    Ein leeres, unlesbares oder unsinniges Feld nimmt die Vorgabe — 0 Wochen
+    ergäben ein leeres Profil, ein Text einen TypeError im Zeitfenster.
+    """
+    roh = config.get("lookback_weeks")
+    try:
+        wert = int(float(roh))
+    except (TypeError, ValueError):
+        return DEFAULT_LOOKBACK_WEEKS
+    if wert < 1:
+        return DEFAULT_LOOKBACK_WEEKS
+    return min(wert, LOOKBACK_WEEKS_MAX)
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant

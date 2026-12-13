@@ -143,6 +143,20 @@ def test_was_noch_abklingt_zaehlt_nicht_doppelt():
     assert _entscheide(_laufend(8.0, 8.0, rest_s=900), zust, ab) == []
 
 
+def test_haengender_leistungssensor_haelt_den_naechsten_nicht_am_netz():
+    """Fahrzeug-Integrationen halten nach dem Ladestopp oft den letzten Wert.
+    Die Hochrechnung vom Netzsensor enthält das Auto längst nicht mehr — ein
+    Abzug über ``ABKLINGEN_S`` hinaus wäre frei erfunden, und die Wärmepumpe
+    bliebe trotz Hochrechnung über der Schwelle an (Review 12/2026, S1)."""
+    from custom_components.eeg_energy_optimizer.spitzenkappung import ABKLINGEN_S
+
+    ab = {AUTO.schalter_entity: {"seit": T0 - timedelta(seconds=ABKLINGEN_S + 60),
+                                 "leistung_kw": 11.0}}
+    zust = {AUTO.schalter_entity: VerbraucherZustand(11.0, False), WP.schalter_entity: _an(3.0)}
+    aktionen = _entscheide(_laufend(7.0, 7.0, rest_s=900), zust, ab)
+    assert [a.schalter_entity for a in aktionen] == [WP.schalter_entity]
+
+
 def test_wieder_ein_erst_nach_mindestzeit_und_mit_platz_fuer_eine_volle_viertelstunde():
     zust = {AUTO.schalter_entity: VerbraucherZustand(0.0, False)}
     kurz = {AUTO.schalter_entity: {"seit": T0 - timedelta(seconds=MIN_AUS_S - 10), "leistung_kw": 3.0}}
@@ -300,6 +314,8 @@ async def test_fehlgeschlagener_dienst_wird_gebremst():
     assert hass.services.async_call.await_count == 1
     assert "Fahrzeug schläft" in k.status()["fehler"]
     assert k.status()["abgeschaltet"] == []
+    # An die Telemetrie geht nur der Typ, nie der Text der fremden Integration.
+    assert k.status()["fehler_art"] == "RuntimeError"
 
 
 async def test_stand_uebersteht_neustart_und_entladen_gibt_zurueck():

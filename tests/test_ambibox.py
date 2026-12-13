@@ -676,7 +676,7 @@ async def test_keepalive_beendet_nach_ablauf():
 
     controller = await _bereiter_controller()
     await controller.async_manuell_start("laden", 3.0, 15)
-    controller._manuell_bis = _time.time() - 1  # Zeit künstlich abgelaufen
+    controller._manuell_bis = _time.monotonic() - 1  # Zeit künstlich abgelaufen
 
     await controller.async_keepalive()
 
@@ -779,7 +779,7 @@ async def test_gegenrichtung_bricht_nach_der_anlaufzeit_ab(monkeypatch):
     from custom_components.eeg_energy_optimizer.ambibox import controller as mod
 
     jetzt = [1000.0]
-    monkeypatch.setattr(mod.time, "time", lambda: jetzt[0])
+    monkeypatch.setattr(mod.time, "monotonic", lambda: jetzt[0])
     controller = await _bereiter_controller(
         _standardblock({mb.OFF_BATTERY_STATE: ("I", 3)})  # DISCHARGE
     )
@@ -803,7 +803,7 @@ async def test_ruhezustand_ist_keine_gegenrichtung(monkeypatch):
     from custom_components.eeg_energy_optimizer.ambibox import controller as mod
 
     jetzt = [1000.0]
-    monkeypatch.setattr(mod.time, "time", lambda: jetzt[0])
+    monkeypatch.setattr(mod.time, "monotonic", lambda: jetzt[0])
     controller = await _bereiter_controller(
         _standardblock({mb.OFF_BATTERY_STATE: ("I", 1)})  # IDLE
     )
@@ -851,7 +851,7 @@ _FEHLER_BLOCK = {
 async def _entladetest_laeuft(monkeypatch, jetzt):
     from custom_components.eeg_energy_optimizer.ambibox import controller as mod
 
-    monkeypatch.setattr(mod.time, "time", lambda: jetzt[0])
+    monkeypatch.setattr(mod.time, "monotonic", lambda: jetzt[0])
     controller = await _bereiter_controller(
         _standardblock({mb.OFF_BATTERY_STATE: ("I", 3), mb.OFF_POWER_AC: ("i", 9500)})
     )
@@ -905,7 +905,7 @@ async def test_fehler_von_vorher_zaehlt_erst_nach_der_anlaufzeit(monkeypatch):
     from custom_components.eeg_energy_optimizer.ambibox import controller as mod
 
     jetzt = [1000.0]
-    monkeypatch.setattr(mod.time, "time", lambda: jetzt[0])
+    monkeypatch.setattr(mod.time, "monotonic", lambda: jetzt[0])
     controller = await _bereiter_controller(_standardblock({mb.OFF_SESSION_STATE: ("I", 9)}))
     stoerungen = []
     controller.set_beobachter(stoerung=lambda **kw: stoerungen.append(kw))
@@ -925,7 +925,7 @@ async def test_box_erholt_sich_in_der_anlaufzeit(monkeypatch):
     from custom_components.eeg_energy_optimizer.ambibox import controller as mod
 
     jetzt = [1000.0]
-    monkeypatch.setattr(mod.time, "time", lambda: jetzt[0])
+    monkeypatch.setattr(mod.time, "monotonic", lambda: jetzt[0])
     controller = await _bereiter_controller(_standardblock({mb.OFF_SESSION_STATE: ("I", 9)}))
     await controller.async_manuell_start("laden", 3.0, 15)
     jetzt[0] += 20
@@ -955,7 +955,7 @@ async def test_gegenrichtung_meldet_an_die_telemetrie(monkeypatch):
     from custom_components.eeg_energy_optimizer.ambibox import controller as mod
 
     jetzt = [1000.0]
-    monkeypatch.setattr(mod.time, "time", lambda: jetzt[0])
+    monkeypatch.setattr(mod.time, "monotonic", lambda: jetzt[0])
     controller = await _bereiter_controller(_standardblock({mb.OFF_BATTERY_STATE: ("I", 3)}))
     stoerungen = []
     controller.set_beobachter(stoerung=lambda **kw: stoerungen.append(kw))
@@ -981,7 +981,7 @@ async def test_ohne_beobachter_bricht_der_test_trotzdem_ab(monkeypatch):
     from custom_components.eeg_energy_optimizer.ambibox import controller as mod
 
     jetzt = [1000.0]
-    monkeypatch.setattr(mod.time, "time", lambda: jetzt[0])
+    monkeypatch.setattr(mod.time, "monotonic", lambda: jetzt[0])
     controller = await _bereiter_controller()
     await controller.async_manuell_start("laden", 3.0, 15)
     await controller.async_keepalive()
@@ -1248,7 +1248,7 @@ async def test_nachlauf_stoppt_hart_wenn_die_box_weiterlaedt():
 async def test_nachlauf_endet_spaetestens_nach_der_hoechstdauer():
     controller = await _gestoppt_im_nachlauf()
     _nachlauf_box(controller, kw=0.0, ess_state=3)
-    controller._nachlauf_bis = time.time() - 1
+    controller._nachlauf_bis = time.monotonic() - 1
     await controller.async_keepalive()
     assert controller._nachlauf_bis is None
     controller._treiber.async_write_ess_target_power.assert_not_awaited()
@@ -1272,3 +1272,69 @@ async def test_beenden_im_nachlauf_stoppt_hart():
     controller = await _gestoppt_im_nachlauf()
     await controller.async_shutdown()
     controller._treiber.async_stop_charge.assert_awaited_once()
+
+
+# ---------------------------------------------------------------------------
+# Review 12/2026: Vorzeichen eingefroren, Start nach dem Entladen, Monotonuhr
+# ---------------------------------------------------------------------------
+
+
+async def test_vorzeichen_umstellen_dreht_laufenden_test_nicht_um():
+    """``ambibox_charge_sign`` ist Hot-Reload. Ein Umstellen mitten im Test
+    darf den nächsten Keepalive nicht von Laden auf Entladen drehen — der
+    Sollwert gilt so, wie er beim Start geschrieben wurde."""
+    from custom_components.eeg_energy_optimizer.const import CONF_AMBIBOX_CHARGE_SIGN
+
+    controller = await _bereiter_controller(config={CONF_AMBIBOX_CHARGE_SIGN: "negative"})
+    ok, _ = await controller.async_manuell_start("laden", 3.0, 15)
+    assert ok is True
+    controller._treiber.async_write_ess_target_power.assert_awaited_with(-3000)
+
+    controller.update_config({CONF_AMBIBOX_CHARGE_SIGN: "positive"})
+    await controller.async_keepalive()
+    controller._treiber.async_write_ess_target_power.assert_awaited_with(-3000)
+
+
+async def test_start_der_das_entladen_ueberholt_nimmt_den_sollwert_zurueck():
+    """Läuft ``async_shutdown`` während der Start noch auf den Weckruf
+    wartet, sieht es keinen Test — der Start muss seinen Sollwert dann selbst
+    zurücknehmen, sonst steht er ohne Keepalive und ohne Zeitlimit."""
+    controller = await _bereiter_controller()
+    treiber = controller._treiber
+
+    async def wecken_mit_shutdown():
+        await controller.async_shutdown()
+        return True
+
+    treiber.async_ess_wake_up = AsyncMock(side_effect=wecken_mit_shutdown)
+    ok, meldung = await controller.async_manuell_start("laden", 3.0, 15)
+
+    assert ok is False
+    assert controller.manuell_aktiv is False
+    assert treiber.async_write_ess_target_power.await_args_list[-1].args == (0,)
+    assert treiber.async_close.await_count >= 2
+
+
+async def test_nach_dem_entladen_kein_neuer_start():
+    controller = await _bereiter_controller()
+    await controller.async_shutdown()
+    controller._treiber.async_write_ess_target_power.reset_mock()
+
+    ok, _ = await controller.async_manuell_start("laden", 3.0, 15)
+    assert ok is False
+    controller._treiber.async_write_ess_target_power.assert_not_awaited()
+
+
+async def test_uhrensprung_beendet_den_test_nicht(monkeypatch):
+    """Ein Sprung der Wanduhr (NTP nach einem Start ohne RTC) darf das
+    Zeitlimit nicht verschieben — gezählt wird mit der Monotonuhr."""
+    from custom_components.eeg_energy_optimizer.ambibox import controller as mod
+
+    controller = await _bereiter_controller()
+    await controller.async_manuell_start("laden", 3.0, 15)
+    echte_zeit = time.time()
+    monkeypatch.setattr(mod.time, "time", lambda: echte_zeit + 86400)
+
+    await controller.async_keepalive()
+    assert controller.manuell_aktiv is True
+    assert 0 < controller.manuell_restsekunden <= 15 * 60

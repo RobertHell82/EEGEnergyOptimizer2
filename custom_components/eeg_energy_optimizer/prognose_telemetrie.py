@@ -18,6 +18,7 @@ vollständig nach.
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from typing import Any
 
@@ -33,6 +34,8 @@ PAKET_TAGE = 50
 
 def _zahl(wert: Any, stellen: int = 3) -> float | None:
     if isinstance(wert, bool) or not isinstance(wert, (int, float)):
+        return None
+    if not math.isfinite(wert):  # NaN/Inf: kein gültiges JSON
         return None
     return round(float(wert), stellen)
 
@@ -91,8 +94,8 @@ class PrognoseVersand(TageVersand):
     def payload(self, datum: str, tag: dict[str, Any]) -> dict[str, Any]:
         return tag_payload(datum, tag)
 
-    async def _senden(self, reporter: Any, payloads: list[dict[str, Any]]) -> None:
-        await reporter.send_forecast_days(payloads)
+    async def _senden(self, reporter: Any, payloads: list[dict[str, Any]]) -> Any:
+        return await reporter.send_forecast_days(payloads)
 
     async def async_melden(
         self, reporter: Any, kennung: str | None, vergleich: Any,

@@ -27,9 +27,15 @@ gilt deshalb nur für die Kennung, unter der er entstand.
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any
 
 from .const import DOMAIN
+
+# Ergebnis von ``TelemetryReporter._send_authed`` — hier als Text, damit
+# dieses Modul ohne den Reporter (aiohttp) importierbar bleibt.
+VERWORFEN = "verworfen"
+UEBERSPRUNGEN = "uebersprungen"
 
 try:  # pragma: no cover - im Test nicht vorhanden
     from homeassistant.helpers.storage import Store
@@ -45,6 +51,10 @@ PAKET_TAGE = 100
 
 def _zahl(wert: Any) -> float | None:
     if isinstance(wert, bool) or not isinstance(wert, (int, float)):
+        return None
+    # NaN/Inf wären im JSON kein gültiger Wert — das Backend lehnte das
+    # ganze Paket ab.
+    if not math.isfinite(wert):
         return None
     return round(float(wert), 3)
 
@@ -108,8 +118,8 @@ class TageVersand:
     def payload(self, datum: str, tag: dict[str, Any]) -> dict[str, Any]:
         return tag_payload(datum, tag)
 
-    async def _senden(self, reporter: Any, payloads: list[dict[str, Any]]) -> None:
-        await reporter.send_balance(payloads)
+    async def _senden(self, reporter: Any, payloads: list[dict[str, Any]]) -> Any:
+        return await reporter.send_balance(payloads)
 
     async def _laden(self) -> None:
         if self._geladen:
@@ -144,7 +154,10 @@ class TageVersand:
         und registriert ist — sonst bliebe der Aufruf im Reporter wirkungslos,
         und hier würde fälschlich „gemeldet“ vermerkt. Scheitert der Versand
         selbst, legt ihn der Reporter in seinen Puffer und liefert ihn nach;
-        als gemeldet gilt der Tag dann trotzdem.
+        als gemeldet gilt der Tag dann trotzdem. Hat der Reporter das Paket
+        dagegen verworfen (Backend lehnt mit 4xx ab) oder gar nicht versucht,
+        bleiben die Tage offen und gehen beim nächsten Durchlauf erneut —
+        sonst verhinderte der Merker jede Nachlieferung bis „Daten löschen“.
         """
         if not kennung or not getattr(reporter, "is_configured", False):
             return 0
@@ -167,9 +180,16 @@ class TageVersand:
         for i in range(0, len(offen), self.PAKET):
             paket = offen[i:i + self.PAKET]
             try:
-                await self._senden(reporter, [self.payload(d, tage[d]) for d in paket])
+                ergebnis = await self._senden(
+                    reporter, [self.payload(d, tage[d]) for d in paket]
+                )
             except Exception:  # noqa: BLE001 - Telemetrie darf nie den Takt kippen
                 _LOGGER.exception("%s: Senden fehlgeschlagen", self.NAME)
+                break
+            # Ältere Reporter (und Testdoubles) liefern None — wie bisher
+            # als gesendet zählen.
+            if ergebnis in (VERWORFEN, UEBERSPRUNGEN):
+                _LOGGER.debug("%s: Paket %s, Tage bleiben offen", self.NAME, ergebnis)
                 break
             self._gesendet.update(paket)
             gesendet += len(paket)

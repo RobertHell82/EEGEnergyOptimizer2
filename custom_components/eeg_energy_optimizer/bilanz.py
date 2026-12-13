@@ -71,6 +71,7 @@ hier wäre die klassische zweite Wahrheit.
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -106,6 +107,11 @@ TAGE_ROH = 400
 # Größer Sprung zwischen zwei Takten (Neustart, Schlaf) — dann wird nicht
 # hochgerechnet. Lieber eine Lücke als eine erfundene Kilowattstunde.
 MAX_TAKT_SEKUNDEN = 300
+# So lange (Monotonzeit) darf die Uhr vor dem laufenden Bilanztag stehen, bevor
+# sie gilt — siehe ``EnergieBilanz.async_update``.
+RUECKSPRUNG_MAX_S = 6 * 3600.0
+# Höchstens so oft wird der laufende Tag gesichert (siehe ``async_flush``).
+SICHERUNG_S = 300.0
 
 # Felder, die sich NICHT ueber Tage aufsummieren lassen: ein_anteil ist ein
 # Anteil zwischen 0 und 1, seine Monatssumme waere 30 statt eines Anteils;
@@ -301,11 +307,22 @@ def _bezug_spitze(
 
     Dasselbe Raster wie der Netzbetreiber: Bezugsenergie der Viertelstunde
     geteilt durch 0,25 h, Einspeisung verrechnet sich nicht.
+
+    Ausnahme: ein Slot, der länger als eine Viertelstunde gezählt hat. Das
+    gibt es nur in der doppelten Stunde der Herbst-Zeitumstellung — der
+    Slot-Index kommt aus der Wanduhr, beide 02:xx-Viertelstunden landen im
+    selben Slot. Durch 0,25 h geteilt stünde dort die doppelte Leistung
+    (Netzladen-Fenster liegen nachts); geteilt wird dann durch die gezählte
+    Dauer, also der Mittelwert beider Viertelstunden.
     """
     spitze_kw: float | None = None
     spitze_index: int | None = None
     for index, slot in paare:
-        kw = max(float(slot.get("bezug") or 0.0), 0.0) / (SLOT_SEKUNDEN / 3600.0)
+        try:
+            sekunden = max(float(slot.get("s") or 0.0), float(SLOT_SEKUNDEN))
+        except (TypeError, ValueError):
+            sekunden = float(SLOT_SEKUNDEN)
+        kw = max(float(slot.get("bezug") or 0.0), 0.0) / (sekunden / 3600.0)
         if spitze_kw is None or kw > spitze_kw:
             spitze_kw, spitze_index = kw, index
     spitze_zeit = None
@@ -362,6 +379,17 @@ class EnergieBilanz:
         )
         self._viertelstunden: dict[str, dict[str, list]] = {}
         self._vs_dirty = False
+        # Tagesarchiv und Monatssummen, ebenfalls eigene Datei: bis zu 400
+        # Tagesergebnisse sind rund 300 kB, im Haupt-Store wurden sie mit
+        # jedem 30-s-Takt neu geschrieben (fast 1 GB am Tag auf die SD-Karte).
+        # Sie ändern sich nur beim Tagesabschluss. Der Haupt-Store trägt nur
+        # noch den laufenden und die wartenden Tage und wird höchstens alle
+        # ``SICHERUNG_S`` geschrieben (sofort beim Entladen und beim HA-Stopp).
+        self._archiv_store: Any = (
+            Store(hass, 1, f"{store_key}_archiv") if Store is not None else None
+        )
+        self._archiv_dirty = False
+        self._letzte_sicherung: float | None = None
 
         self._heute: dict[str, Any] = _leerer_tag("")
         # Abgelaufene Tage, die noch auf ihre Bewertung warten (siehe
@@ -374,6 +402,9 @@ class EnergieBilanz:
         self._letzter_takt_utc: datetime | None = None
         self._dirty = False
         self._erster_takt = True
+        # Monotonzeit des ersten Takts, in dem die Uhr vor dem laufenden
+        # Bilanztag lag (siehe ``async_update``).
+        self._rueckwaerts_seit: float | None = None
         # Aufgelöste Entity-IDs der Quellsensoren, einmal ermittelt.
         self._quellen: dict[str, str] | None = None
 
@@ -394,8 +425,24 @@ class EnergieBilanz:
 
         self._heute = stored.get("heute") or _leerer_tag("")
         self._offen = stored.get("offen") or []
-        self._tage = stored.get("tage") or {}
-        self._monate = stored.get("monate") or {}
+        archiv = None
+        if self._archiv_store is not None:
+            try:
+                archiv = await self._archiv_store.async_load()
+            except Exception:  # noqa: BLE001
+                archiv = None
+        if isinstance(archiv, dict) and isinstance(archiv.get("tage"), dict):
+            self._tage = archiv.get("tage") or {}
+            self._monate = archiv.get("monate") or {}
+        else:
+            # Stand vor der eigenen Archivdatei: aus dem Haupt-Store übernehmen
+            # und beim nächsten Flush umziehen (erst das Archiv, dann der
+            # Haupt-Store ohne es).
+            self._tage = stored.get("tage") or {}
+            self._monate = stored.get("monate") or {}
+            if self._tage or self._monate:
+                self._archiv_dirty = True
+                self._dirty = True
         if self._vs_store is not None:
             try:
                 vs = await self._vs_store.async_load()
@@ -467,7 +514,7 @@ class EnergieBilanz:
         alt = [tag for tag in self._tage if tag < grenze]
         for tag in alt:
             del self._tage[tag]
-            self._dirty = True
+            self._archiv_dirty = True
         for tag in [t for t in self._viertelstunden if t < grenze]:
             del self._viertelstunden[tag]
             self._vs_dirty = True
@@ -481,24 +528,50 @@ class EnergieBilanz:
         """Neue Einstellungen ohne Neustart übernehmen (Hot-Reload)."""
         self._config = config
 
-    async def async_flush(self) -> None:
-        """Schreiben, wenn sich etwas geändert hat."""
+    async def async_flush(self, erzwingen: bool = False) -> None:
+        """Schreiben, wenn sich etwas geändert hat.
+
+        Archiv und Viertelstunden sofort (sie ändern sich nur beim
+        Tagesabschluss), den laufenden Tag höchstens alle ``SICHERUNG_S`` —
+        außer mit ``erzwingen`` (Entladen, HA-Stopp) oder direkt nach einem
+        Tagesabschluss. Ein Absturz kostet so höchstens diese Spanne.
+        """
         if self._vs_dirty and self._vs_store is not None:
             self._vs_dirty = False
             try:
                 await self._vs_store.async_save({"version": 1, "tage": self._viertelstunden})
             except Exception as err:  # noqa: BLE001
                 _LOGGER.warning("Bilanz-Viertelstunden nicht speicherbar: %s", err)
+        archiv_gesichert = False
+        if self._archiv_dirty and self._archiv_store is not None:
+            try:
+                await self._archiv_store.async_save({
+                    "version": 1, "tage": self._tage, "monate": self._monate,
+                })
+                self._archiv_dirty = False
+                archiv_gesichert = True
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Bilanz-Archiv nicht speicherbar: %s", err)
+                # Den Haupt-Store nicht ohne das Archiv schreiben — sonst
+                # verschwände beim Umzug das Archiv aus beiden Dateien.
+                return
         if not self._dirty or self._store is None:
             return
+        jetzt = time.monotonic()
+        if not (
+            erzwingen
+            or archiv_gesichert
+            or self._letzte_sicherung is None
+            or jetzt - self._letzte_sicherung >= SICHERUNG_S
+        ):
+            return
         self._dirty = False
+        self._letzte_sicherung = jetzt
         try:
             await self._store.async_save({
                 "version": 1,
                 "heute": self._heute,
                 "offen": self._offen,
-                "tage": self._tage,
-                "monate": self._monate,
             })
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Bilanz nicht speicherbar: %s", err)
@@ -521,6 +594,30 @@ class EnergieBilanz:
         """
         now_local = _jetzt_lokal(now_utc)
         heute = bilanz_datum(now_local)
+
+        # Uhr rückwärts über die 04:00-Grenze (Start ohne RTC vor dem
+        # NTP-Abgleich, geänderte Zeitzone): kein Tagesabschluss. Sonst wurde
+        # der laufende Tag archiviert, ein leerer Vortag begonnen, der nach
+        # dem Abgleich den echten Vortag im Archiv überschrieb — und
+        # ``_monate`` zählte beide. Bis die Uhr wieder stimmt, wird nichts
+        # gebucht (eine Lücke ist ehrlicher als Energie im falschen Tag).
+        # Hält der Rücksprung länger als ``RUECKSPRUNG_MAX_S`` an, war der
+        # gespeicherte Tag der falsche (Uhr stand vorher in der Zukunft) —
+        # dann gilt die Uhr.
+        bisher = self._heute.get("datum") or ""
+        if bisher and heute < bisher:
+            jetzt_mono = time.monotonic()
+            if self._rueckwaerts_seit is None:
+                self._rueckwaerts_seit = jetzt_mono
+                _LOGGER.warning(
+                    "Bilanz: Uhr zeigt %s, der laufende Bilanztag ist %s — "
+                    "kein Tagesabschluss, bis die Uhr wieder stimmt", heute, bisher,
+                )
+            if jetzt_mono - self._rueckwaerts_seit < RUECKSPRUNG_MAX_S:
+                self._letzter_takt_utc = None
+                return
+        else:
+            self._rueckwaerts_seit = None
 
         # Tageswechsel um 04:00 (auch nach einem Neustart darüber hinweg).
         # Der alte Tag wird NICHT sofort bewertet: Ohne Fahrplan-Inputs
@@ -659,7 +756,13 @@ class EnergieBilanz:
         if slot is None:
             slot = _leerer_slot()
             slots[index] = slot
-            # Preise EINMAL je Slot einfrieren, beim ersten Takt darin.
+        # Preise EINMAL je Slot einfrieren, beim ersten Takt darin, der sie
+        # hat. Nach einem Neustart fehlen die Fahrplan-Eingaben bis zum ersten
+        # Planlauf; nur beim Anlegen versucht, blieb der Slot dann bis zu
+        # seinem Ende ohne Preise (Eigenverbrauch 0 €, Bezug „ohne Preis“),
+        # obwohl sie 30 s später vorlagen. ``kwp`` wird als Letztes gesetzt
+        # und nur bei Erfolg — es ist die Marke „eingefroren“.
+        if slot.get("kwp") is None:
             self._friere_preise_ein(slot, inputs, now_local)
 
         stunden = sekunden / 3600.0
@@ -791,7 +894,21 @@ class EnergieBilanz:
         if not datum:
             return
         ergebnis = self.bewerte_tag(tag, inputs)
+        monat = datum[:7]
+        summe = self._monate.setdefault(monat, {})
+        # Liegt das Datum schon im Archiv (zweimal abgeschlossen), zählt sein
+        # alter Beitrag nicht weiter in der Monatssumme — sonst passten
+        # Monat/Jahr und Tagesarchiv nie wieder zusammen.
+        alt = self._tage.get(datum)
+        if isinstance(alt, dict):
+            _LOGGER.warning("Bilanz: %s wird ein zweites Mal abgeschlossen", datum)
+            for feld, wert in alt.items():
+                if feld in NICHT_SUMMIERBAR or isinstance(wert, bool):
+                    continue
+                if isinstance(wert, (int, float)) and feld in summe:
+                    summe[feld] = round(float(summe[feld]) - float(wert), 4)
         self._tage[datum] = ergebnis
+        self._archiv_dirty = True
         if self.viertelstunden_speichern:
             try:
                 self._viertelstunden[datum] = _packe_viertelstunden(
@@ -800,8 +917,6 @@ class EnergieBilanz:
                 self._vs_dirty = True
             except Exception:  # noqa: BLE001 - das Chart ist kein Grund, den Abschluss zu kippen
                 _LOGGER.debug("Bilanz: Viertelstunden nicht archivierbar", exc_info=True)
-        monat = datum[:7]
-        summe = self._monate.setdefault(monat, {})
         for feld, wert in ergebnis.items():
             # Anteile sind keine Betraege: ein_anteil ueber 30 Tage
             # aufzusummieren ergaebe 30 statt eines Anteils.

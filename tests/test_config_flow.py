@@ -88,13 +88,13 @@ class TestConfigFlowMetadata:
     def test_version_in_sync_with_migration(self):
         """VERSION must match the highest migration target in __init__.py.
 
-        Latest migration: v30 (leere Solcast-Sensorfelder aus der Registry).
+        Latest migration: v31 (Energie-AG-Abschlag 0 → Vorgabe).
         """
-        assert EegEnergyOptimizerConfigFlow.VERSION == 30
+        assert EegEnergyOptimizerConfigFlow.VERSION == 31
 
-    def test_config_flow_version_is_30(self):
-        """Smoke: VERSION wurde von 29 auf 30 angehoben."""
-        assert EegEnergyOptimizerConfigFlow.VERSION == 30
+    def test_config_flow_version_is_31(self):
+        """Smoke: VERSION wurde von 30 auf 31 angehoben."""
+        assert EegEnergyOptimizerConfigFlow.VERSION == 31
 
 
 class TestStepUser:

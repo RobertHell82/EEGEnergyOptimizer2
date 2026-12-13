@@ -689,3 +689,103 @@ def test_einwilligung_die_wirft_gilt_als_aus(hass):
     reporter = tm.TelemetryReporter(hass, MagicMock(), enabled=_kaputt)
     assert reporter.is_enabled is False
     assert tm.TelemetryReporter(hass, MagicMock()).is_enabled is True
+
+
+# ---------------------------------------------------------------------------
+# Review 12/2026: 4xx im Puffer, gleichzeitige Flushes, Ergebnis je Versand
+# ---------------------------------------------------------------------------
+async def _bereiter_reporter(hass, shared_backing, monkeypatch, session):
+    tm = _import_reporter()
+    monkeypatch.setattr(tm, "TELEMETRY_BACKEND_URL", "https://eeg.example")
+    monkeypatch.setattr(tm, "TELEMETRY_BOOTSTRAP_TOKEN", "boot-tok")
+    monkeypatch.setattr(tm, "async_get_clientsession", lambda h: session)
+    buf = await _make_buffer(hass, shared_backing)
+    await buf.set_identity("u", "k", "2026-01-01T00:00:00+00:00")
+    return tm, buf, tm.TelemetryReporter(hass, buf)
+
+
+@pytest.mark.asyncio
+async def test_abgelehnter_puffereintrag_blockiert_den_rest_nicht(hass, shared_backing, monkeypatch):
+    """Ein 4xx ist endgültig. Der Eintrag blieb an der Spitze stehen, wurde
+    bei jedem Flush erneut abgelehnt, und alles dahinter kam nie an."""
+    session = _make_session()
+    tm, buf, reporter = await _bereiter_reporter(hass, shared_backing, monkeypatch, session)
+    await buf.append("/v1/forecast", {"days": ["kaputt"]})
+    await buf.append("/v1/failure", {"ts": "a"})
+    await buf.append("/v1/failure", {"ts": "b"})
+
+    def _strategie(url, **kwargs):
+        if url.endswith("/v1/forecast"):
+            return _FakeResponse(400, None)
+        return _FakeResponse(204, None)
+
+    _set_post_strategy(session, _strategie)
+    assert await reporter.flush_buffer() == 3
+    assert buf.size() == 0
+    gesendet = [p["json"].get("ts") for p in session._captured_posts if p["url"].endswith("/v1/failure")]
+    assert gesendet == ["a", "b"]
+
+
+@pytest.mark.asyncio
+async def test_401_im_puffer_verwirft_nichts(hass, shared_backing, monkeypatch):
+    """401 betrifft jeden Eintrag gleich (Schlüssel) — nichts verwerfen."""
+    session = _make_session(post_default=lambda url, **kw: _FakeResponse(401, None))
+    tm, buf, reporter = await _bereiter_reporter(hass, shared_backing, monkeypatch, session)
+    await buf.append("/v1/failure", {"ts": "a"})
+    await buf.append("/v1/failure", {"ts": "b"})
+
+    assert await reporter.flush_buffer() == 0
+    assert buf.size() == 2
+
+
+@pytest.mark.asyncio
+async def test_gleichzeitige_flushes_senden_nichts_doppelt_und_verlieren_nichts(
+    hass, shared_backing, monkeypatch,
+):
+    session = _make_session()
+    tm, buf, reporter = await _bereiter_reporter(hass, shared_backing, monkeypatch, session)
+    for i in range(TELEMETRY_FLUSH_BATCH + 5):
+        await buf.append("/v1/failure", {"ts": f"e{i}"})
+
+    tor = asyncio.Event()
+    original = reporter._post
+
+    async def _langsam(*args, **kwargs):
+        await tor.wait()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(reporter, "_post", _langsam)
+    a = asyncio.create_task(reporter.flush_buffer())
+    b = asyncio.create_task(reporter.flush_buffer())
+    await asyncio.sleep(0)
+    tor.set()
+    await asyncio.gather(a, b)
+
+    gesendet = [p["json"]["ts"] for p in session._captured_posts]
+    assert len(gesendet) == len(set(gesendet)), "doppelt gesendet"
+    # Was nicht gesendet wurde, liegt noch im Puffer.
+    rest = [e["body"]["ts"] for e in buf.peek_batch(100)]
+    assert sorted(gesendet + rest) == sorted(f"e{i}" for i in range(TELEMETRY_FLUSH_BATCH + 5))
+
+
+@pytest.mark.asyncio
+async def test_send_balance_meldet_verworfen_bei_4xx(hass, shared_backing, monkeypatch):
+    session = _make_session(post_default=lambda url, **kw: _FakeResponse(413, None))
+    tm, buf, reporter = await _bereiter_reporter(hass, shared_backing, monkeypatch, session)
+    assert await reporter.send_balance([{"date": "2026-12-01"}]) == tm.VERWORFEN
+    assert buf.size() == 0
+
+
+@pytest.mark.asyncio
+async def test_send_balance_meldet_gepuffert_bei_5xx(hass, shared_backing, monkeypatch):
+    session = _make_session(post_default=lambda url, **kw: _FakeResponse(503, None))
+    tm, buf, reporter = await _bereiter_reporter(hass, shared_backing, monkeypatch, session)
+    assert await reporter.send_balance([{"date": "2026-12-01"}]) == tm.GEPUFFERT
+    assert buf.size() == 1
+
+
+@pytest.mark.asyncio
+async def test_send_balance_meldet_gesendet(hass, shared_backing, monkeypatch):
+    session = _make_session()
+    tm, buf, reporter = await _bereiter_reporter(hass, shared_backing, monkeypatch, session)
+    assert await reporter.send_balance([{"date": "2026-12-01"}]) == tm.GESENDET

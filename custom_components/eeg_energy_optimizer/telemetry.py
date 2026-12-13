@@ -68,6 +68,27 @@ def _now_utc() -> datetime:
     return datetime.now(tz=timezone.utc)
 
 
+# Was ``_send_authed`` mit einem Body gemacht hat (siehe dort).
+GESENDET = "gesendet"
+GEPUFFERT = "gepuffert"
+VERWORFEN = "verworfen"
+UEBERSPRUNGEN = "uebersprungen"
+
+
+def _endgueltig_abgelehnt(status: Any) -> bool:
+    """Lehnt das Backend diesen Body für immer ab?
+
+    4xx heißt „so nicht“ — außer 401/403 (Schlüssel/Identität, betrifft
+    jeden Eintrag gleich, also nichts verwerfen), 408 (Zeitüberschreitung)
+    und 429 (Ratenlimit).
+    """
+    return (
+        isinstance(status, int)
+        and 400 <= status < 500
+        and status not in (401, 403, 408, 429)
+    )
+
+
 class TelemetryReporter:
     """HTTP-Reporter für das Telemetrie-Backend.
 
@@ -236,23 +257,25 @@ class TelemetryReporter:
         """
         await self._send_authed("/v1/outcome", payload)
 
-    async def send_balance(self, tage: list[dict]) -> None:
+    async def send_balance(self, tage: list[dict]) -> str:
         """Bilanztage an /v1/balance (siehe bilanz_telemetrie.py).
 
         In einem Dict verpackt, nicht als nackte Liste: nur Dicts landen bei
         einem Ausfall im Puffer — und die Nachlieferung aus dem Archiv soll
         einen Backend-Ausfall überleben.
         """
-        if tage:
-            await self._send_authed("/v1/balance", {"days": tage})
+        if not tage:
+            return UEBERSPRUNGEN
+        return await self._send_authed("/v1/balance", {"days": tage})
 
-    async def send_forecast_days(self, tage: list[dict]) -> None:
+    async def send_forecast_days(self, tage: list[dict]) -> str:
         """Prognosetage an /v1/forecast (siehe prognose_telemetrie.py).
 
         Verpackt wie die Bilanztage, damit ein Ausfall im Puffer landet.
         """
-        if tage:
-            await self._send_authed("/v1/forecast", {"days": tage})
+        if not tage:
+            return UEBERSPRUNGEN
+        return await self._send_authed("/v1/forecast", {"days": tage})
 
     async def send_diagnose(self, protokoll: dict) -> None:
         """Protokoll eines Diagnoselaufs an /v1/diagnose (siehe diagnose.py).
@@ -269,53 +292,102 @@ class TelemetryReporter:
         await self._send_authed("/v1/profile", self._shape_profile(profile))
 
     async def flush_buffer(self) -> int:
-        """Drain up to TELEMETRY_FLUSH_BATCH events FIFO. Returns count drained."""
+        """Drain up to TELEMETRY_FLUSH_BATCH events FIFO. Returns count drained.
+
+        Unter ``_send_lock``: Jede Störung wird als eigener Task gesendet,
+        und jeder erfolgreiche Live-Versand ruft diesen Flush. Zwei davon
+        gleichzeitig lasen dieselben Einträge, sendeten sie doppelt (Störungen
+        zählen im Backend gegen Schwellen von 1–2), und der zweite ``drop``
+        löschte danach Einträge, die nie gesendet waren. Läuft schon ein
+        Flush, kehrt ein zweiter sofort zurück — der erste leert den Puffer.
+
+        Ein Eintrag, den das Backend endgültig ablehnt (4xx außer 401/403/
+        408/429), wird verworfen statt den Puffer zu blockieren: Er bliebe
+        sonst an der Spitze stehen, würde bei jedem Flush erneut abgelehnt,
+        und alles dahinter käme nie an.
+        """
         if not self.is_configured or not self._buffer.identity_known():
             return 0
         if await self._gesperrt():
             return 0
-        batch = self._buffer.peek_batch(TELEMETRY_FLUSH_BATCH)
-        drained = 0
-        for entry in batch:
-            ok = await self._post_authed(
-                entry["endpoint"], entry["body"], already_buffered=True
-            )
-            if not ok:
+        if self._send_lock.locked():
+            return 0
+        async with self._send_lock:
+            batch = self._buffer.peek_batch(TELEMETRY_FLUSH_BATCH)
+            erledigt: list[dict] = []
+            for entry in batch:
+                res = await self._post_authed(
+                    entry["endpoint"], entry["body"], already_buffered=True
+                )
+                if res and res.get("ok"):
+                    erledigt.append(entry)
+                    continue
+                status = res.get("status") if res else None
+                if _endgueltig_abgelehnt(status):
+                    _LOGGER.warning(
+                        "Telemetry: gepufferter Eintrag für %s mit %s abgelehnt — verworfen",
+                        entry.get("endpoint"), status,
+                    )
+                    erledigt.append(entry)
+                    continue
                 break
-            drained += 1
-        if drained > 0:
-            await self._buffer.drop(drained)
-        return drained
+            if erledigt:
+                await self._buffer.entfernen(erledigt)
+            return len(erledigt)
 
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
-    async def _send_authed(self, endpoint: str, body) -> None:
-        """Live-Send mit Backoff-Gate + nach Erfolg Buffer-Drain."""
+    async def _send_authed(self, endpoint: str, body) -> str:
+        """Live-Send mit Backoff-Gate + nach Erfolg Buffer-Drain.
+
+        Liefert, was aus dem Body wurde — ``TageVersand`` merkt einen Tag nur
+        bei ``GESENDET`` oder ``GEPUFFERT`` als gemeldet:
+
+        - ``GESENDET``: das Backend hat ihn angenommen;
+        - ``GEPUFFERT``: liegt im Puffer und wird nachgeliefert;
+        - ``VERWORFEN``: endgültig weg (4xx, oder eine Liste bei Ausfall);
+        - ``UEBERSPRUNGEN``: gar nicht versucht (nicht eingerichtet, keine
+          Identität, keine Einwilligung).
+        """
         if not self.is_configured:
-            return
+            return UEBERSPRUNGEN
         if not self._buffer.identity_known():
             _LOGGER.debug("Telemetry: skip %s — no identity", endpoint)
-            return
+            return UEBERSPRUNGEN
         if await self._gesperrt():
             _LOGGER.debug("Telemetry: skip %s — disabled", endpoint)
-            return
+            return UEBERSPRUNGEN
         # Backoff-Gate: während der Sperre direkt in den Buffer.
         if self._next_attempt_at is not None and _now_utc() < self._next_attempt_at:
             if isinstance(body, dict):
                 await self._buffer.append(endpoint, body)
-            return
+                return GEPUFFERT
+            return VERWORFEN
 
-        ok = await self._post_authed(endpoint, body, already_buffered=False)
-        if ok:
+        res = await self._post_authed(endpoint, body, already_buffered=False)
+        if res and res.get("ok"):
             await self.flush_buffer()
+            return GESENDET
+        if res is None:
+            return UEBERSPRUNGEN
+        status = res.get("status")
+        # ``_post`` puffert bei 4xx (außer 429) nicht und Listen nie.
+        if (
+            isinstance(status, int) and 400 <= status < 500 and status != 429
+        ) or not isinstance(body, dict):
+            return VERWORFEN
+        return GEPUFFERT
 
-    async def _post_authed(self, endpoint: str, body, *, already_buffered: bool) -> bool:
+    async def _post_authed(
+        self, endpoint: str, body, *, already_buffered: bool
+    ) -> dict | None:
+        """POST mit dem API-Schlüssel. Ergebnis wie ``_post``."""
         ident = self._buffer.get_identity()
         if not ident:
-            return False
+            return None
         headers = {"Authorization": f"Bearer {ident['api_key']}"}
-        res = await self._post(
+        return await self._post(
             endpoint,
             body,
             headers=headers,
@@ -323,7 +395,6 @@ class TelemetryReporter:
             buffer_on_failure=not already_buffered,
             retry_on_5xx=True,
         )
-        return bool(res and res.get("ok"))
 
     async def _delete_authed(self, endpoint: str) -> bool:
         ident = self._buffer.get_identity()

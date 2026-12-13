@@ -148,6 +148,19 @@ def test_kaufmaennisch_gerundet():
     assert _runde_kw(2.344) == 2.34
 
 
+def test_verspaeteter_stuetzpunkt_zaehlt_die_strecke_nicht_doppelt():
+    """Rücksprung der Systemuhr: Der verspätete Stützpunkt darf ``_letzte_t``
+    nicht zurücksetzen, sonst integriert der nächste die Strecke dazwischen
+    ein zweites Mal — eine Spitze, die es nicht gab (Review 12/2026, S2)."""
+    ls = _neu()
+    _halte(ls, _min(0), _min(10), 4.0)
+    ls.messwert(_min(10), 4.0)
+    ls.messwert(_min(5), 4.0)  # Uhr springt 5 min zurück
+    _halte(ls, _min(10) + timedelta(seconds=ABTASTUNG_S), _min(15), 4.0)
+    ls.grenze(_min(15))
+    assert ls.letzte_viertelstunde["kw"] == pytest.approx(4.0)
+
+
 def test_laufend_bisher_und_hochrechnung():
     ls = _neu()
     _halte(ls, _min(0), _min(3), 0.0)

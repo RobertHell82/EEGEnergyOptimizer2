@@ -1135,12 +1135,33 @@ def test_kappung_schaltfehler_ohne_entitaet():
     calls, emit = _sammler()
     _check_spitzenkappung_health(
         {}, MODE_EIN, KAPPUNG_AN, None,
-        {"abgeschaltet": [], "fehler": "switch.wallbox_garage: Service not found"},
+        {"abgeschaltet": [], "fehler": "switch.wallbox_garage: Service not found",
+         "fehler_art": "ServiceNotFound"},
         {}, None, emit,
     )
     assert calls[0]["category"] == "peak_switch"
     assert "switch." not in str(calls[0])
-    assert calls[0]["context"]["grund"] == "Service not found"
+    assert calls[0]["context"]["grund"] == "ServiceNotFound"
+
+
+def test_kappung_schaltfehler_ohne_fehlertext():
+    """Der Ausnahmetext stammt von HA bzw. der fremden Integration und trägt
+    oft Entity-ID oder Geräteadresse — er bleibt auf der Anlage, nur der
+    Ausnahmetyp geht hinaus (Sicherheits-Review 12/2026, N2)."""
+    from custom_components.eeg_energy_optimizer import _check_spitzenkappung_health
+
+    calls, emit = _sammler()
+    _check_spitzenkappung_health(
+        {}, MODE_EIN, KAPPUNG_AN, None,
+        {"abgeschaltet": [],
+         "fehler": "switch.wallbox: Failed to connect to 192.168.1.40 (switch.wallbox_garage)",
+         "fehler_art": "HomeAssistantError"},
+        {}, None, emit,
+    )
+    text = str(calls[0])
+    assert "192.168" not in text
+    assert "switch." not in text
+    assert calls[0]["context"]["grund"] == "HomeAssistantError"
 
 
 # ---------------------------------------------------------------------------

@@ -82,6 +82,10 @@ MAX_VERBRAUCHER = 10
 # brächte das Abschalten nichts (Standby, Ladeerhaltung).
 AKTIV_KW = 0.2
 BERUHIGUNG_S = 60.0
+# So lange nach dem Abschalten zählt die gemeldete Leistung eines Verbrauchers
+# als „noch im Abklingen“ (siehe ``entscheide``) — danach gilt die Messung am
+# Netz allein.
+ABKLINGEN_S = 3 * BERUHIGUNG_S
 MIN_AUS_S = 300.0
 MAX_AUS_S = 3600.0
 HYSTERESE_KW = 0.3
@@ -202,6 +206,14 @@ def schwelle_kw(grenze_kw: float, monatsspitze_kw: float | None) -> float:
     return max(grenze_kw, monatsspitze_kw)
 
 
+def _im_abklingen(info: dict[str, Any], jetzt: datetime) -> bool:
+    seit = info.get("seit")
+    return (
+        isinstance(seit, datetime)
+        and 0.0 <= (jetzt - seit).total_seconds() < ABKLINGEN_S
+    )
+
+
 def entscheide(
     *,
     jetzt: datetime,
@@ -236,10 +248,17 @@ def entscheide(
 
     # Was die gerade abgeschalteten noch ziehen (Herunterregeln, verzögerte
     # Meldung), ist so gut wie weg — es zählt beim Bedarf nicht noch einmal.
+    # Nur kurz nach dem Abschalten (``ABKLINGEN_S``): Die Hochrechnung kommt
+    # vom Netzsensor und enthält einen Verbraucher, der wirklich aus ist,
+    # schon nicht mehr. Fahrzeug-Integrationen halten nach dem Ladestopp
+    # aber oft den letzten Wert — ein Abzug danach wäre frei erfunden und
+    # hielte den nächsten Verbraucher in der Liste am Netz.
     noch_im_abklingen = sum(
         max(zustaende[v.schalter_entity].leistung_kw or 0.0, 0.0)
         for v in verbraucher
-        if v.schalter_entity in abgeschaltet and v.schalter_entity in zustaende
+        if v.schalter_entity in abgeschaltet
+        and v.schalter_entity in zustaende
+        and _im_abklingen(abgeschaltet[v.schalter_entity], jetzt)
     )
     erwartet = hochrechnung - noch_im_abklingen * anteil
     erwartet -= max(0.0, batterie_luft_kw) * anteil
@@ -334,6 +353,10 @@ class Spitzenkappung:
         self._letztes_abschalten: datetime | None = None
         self._fehler_bis: dict[str, datetime] = {}
         self._letzter_fehler: str | None = None
+        # Nur der Ausnahmetyp — der geht an die Telemetrie (``peak_switch``).
+        # Der Text oben stammt von HA bzw. der fremden Integration und trägt
+        # oft Entity-ID oder Geräteadresse; er bleibt auf der Anlage.
+        self._letzter_fehler_art: str | None = None
         self._schwelle: float | None = None
         # Gemessene Leistung je Verbraucher über SPITZE_FENSTER_S:
         # Schalter → [(Zeit, kW), …]
@@ -366,6 +389,7 @@ class Spitzenkappung:
                 for entity, info in self._abgeschaltet.items()
             ],
             "fehler": self._letzter_fehler,
+            "fehler_art": self._letzter_fehler_art,
         }
 
     def verbraucher_status(self, jetzt: datetime | None = None) -> list[dict[str, Any]]:
@@ -517,12 +541,14 @@ class Spitzenkappung:
             )
         except Exception as err:  # noqa: BLE001 — Dienstfehler jeder Art
             self._letzter_fehler = f"{entity}: {err or type(err).__name__}"
+            self._letzter_fehler_art = type(err).__name__
             _LOGGER.warning(
                 "Spitzenkappung: %s %s fehlgeschlagen: %s",
                 entity, "einschalten" if ein else "abschalten", err,
             )
             return False
         self._letzter_fehler = None
+        self._letzter_fehler_art = None
         return True
 
     def _log(self, zustand: str, grund: str) -> None:

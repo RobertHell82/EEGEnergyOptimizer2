@@ -138,6 +138,23 @@ class TelemetryBuffer:
             self._buffer.popleft()
         await self._save_buffer()
 
+    async def entfernen(self, eintraege: list[dict]) -> None:
+        """Genau diese Einträge entfernen (Identität, nicht Position).
+
+        Sicherer als ``drop(n)``: Kommt während des Flushs ein neuer Eintrag
+        dazu und schiebt bei vollem Ring den ältesten hinaus, träfe
+        ``drop(n)`` danach ungesendete Einträge.
+        """
+        weg = {id(e) for e in eintraege}
+        if not weg:
+            return
+        bleiben = [e for e in self._buffer if id(e) not in weg]
+        if len(bleiben) == len(self._buffer):
+            return
+        self._buffer.clear()
+        self._buffer.extend(bleiben)
+        await self._save_buffer()
+
     async def clear_buffer(self) -> None:
         self._buffer.clear()
         await self._save_buffer()

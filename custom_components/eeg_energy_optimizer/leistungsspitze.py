@@ -243,6 +243,13 @@ class Leistungsspitze:
             bezug_kw = float(bezug_kw)
             # max(0, nan) ergäbe 0 — ein unlesbarer Wert ist aber unbekannt.
             bezug_kw = max(0.0, bezug_kw) if math.isfinite(bezug_kw) else None
+        if self._letzte_t is not None and t < self._letzte_t:
+            # Verspäteter Stützpunkt (Rücksprung der Systemuhr): nur den Wert
+            # übernehmen. Mit ``_letzte_t = t`` integrierte der nächste
+            # Stützpunkt die Strecke bis zum bisherigen ``_letzte_t`` ein
+            # zweites Mal — Energie und Abdeckung in Größe des Sprungs.
+            self._letzte_kw = bezug_kw
+            return
         self._letzte_t = t
         self._letzte_kw = bezug_kw
         self._gilt_bis = t + timedelta(seconds=HALTEN_MAX_S)

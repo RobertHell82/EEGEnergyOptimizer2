@@ -64,6 +64,9 @@ def _bilanz(config=None):
     b._config = config or {}
     b._store = None
     b._vs_store = None
+    b._archiv_store = None
+    b._archiv_dirty = False
+    b._letzte_sicherung = None
     b._viertelstunden = {}
     b._vs_dirty = False
     b._heute = {"datum": TAG, "slots": {}}
@@ -73,6 +76,7 @@ def _bilanz(config=None):
     b._letzter_takt_utc = None
     b._dirty = False
     b._erster_takt = True
+    b._rueckwaerts_seit = None
     b._quellen = None
     return b
 
@@ -892,3 +896,168 @@ def test_bewertung_reicht_die_eingefrorene_schranke_an_die_referenz(monkeypatch)
     b.bewerte_tag(tag, inputs)
     assert gesehen[0] == pytest.approx(0.5 + 19.0)  # Altbestand: bisheriges Verhalten
     assert gesehen[1] == pytest.approx(2.5)
+
+
+# ---------------------------------------------------------------------------
+# Review 12/2026: Zeitumstellung, Preise nachholen, Uhr rückwärts, Schreiblast
+# ---------------------------------------------------------------------------
+
+
+def test_doppelte_herbststunde_verdoppelt_die_bezugsspitze_nicht():
+    """In der doppelten Stunde der Herbst-Zeitumstellung zählt ein Slot zwei
+    Viertelstunden (Index aus der Wanduhr). Durch 0,25 h geteilt stünde dort
+    die doppelte Leistung — 22 statt 11 kW bei Netzladen in der Nacht."""
+    paare = [
+        (0, _slot(bezug=11.0 * 0.5, s=1800.0)),   # zwei Viertelstunden à 11 kW
+        (1, _slot(bezug=2.0 * 0.25, s=900.0)),
+    ]
+    kw, _zeit = bilanz_modul._bezug_spitze(paare, TAG)
+    assert kw == pytest.approx(11.0)
+
+
+def test_normale_viertelstunde_bleibt_beim_raster_des_netzbetreibers():
+    # Eine Lücke (weniger gezählte Sekunden) ändert nichts: Energie durch 0,25 h.
+    paare = [(0, _slot(bezug=1.0, s=600.0))]
+    kw, _zeit = bilanz_modul._bezug_spitze(paare, TAG)
+    assert kw == pytest.approx(4.0)
+
+
+def test_preise_werden_nachgeholt_wenn_beim_ersten_takt_noch_keine_da_waren():
+    """Nach einem Neustart kommen die Fahrplan-Eingaben erst mit dem ersten
+    Planlauf. Ohne Nachholen blieb der Slot bis zu seinem Ende ohne Preise."""
+    b = _bilanz()
+    now = datetime(2026, 8, 27, 12, 5, tzinfo=timezone.utc)
+    werte = {"pv": 3.0, "haus": 1.0, "netz": -0.5, "batterie": 0.0, "soc": 61.0}
+
+    b._summiere("48", werte, 30.0, "Ein", None, now)
+    assert b._heute["slots"]["48"]["kwp"] is None
+
+    b._summiere("48", werte, 30.0, "Ein", _inputs(), now + timedelta(seconds=30))
+    slot = b._heute["slots"]["48"]
+    assert slot["kwp"] is not None
+    assert slot["basis"] is not None
+
+
+def test_eingefrorener_preis_wird_im_slot_nicht_ueberschrieben():
+    b = _bilanz()
+    now = datetime(2026, 8, 27, 12, 5, tzinfo=timezone.utc)
+    werte = {"pv": 3.0, "haus": 1.0, "netz": -0.5, "batterie": 0.0, "soc": 61.0}
+    b._summiere("48", werte, 30.0, "Ein", _inputs(), now)
+    vorher = b._heute["slots"]["48"]["kwp"]
+    b._summiere("48", werte, 30.0, "Ein", _inputs(consumption_price=9.99),
+                now + timedelta(seconds=30))
+    assert b._heute["slots"]["48"]["kwp"] == vorher
+
+
+async def test_uhr_rueckwaerts_schliesst_den_tag_nicht_ab(monkeypatch):
+    """Start ohne RTC vor dem NTP-Abgleich: Die Uhr steht vor dem laufenden
+    Bilanztag. Der Tag darf nicht archiviert werden — ein leerer Vortag
+    überschrieb danach den echten im Archiv, ``_monate`` zählte doppelt."""
+    b = _bilanz()
+    b._erster_takt = False
+    b._lies_messwerte = lambda: {"pv": 0.0, "haus": 1.0, "netz": -1.0, "batterie": 0.0}
+    t = datetime(2026, 8, 27, 12, 0, tzinfo=timezone.utc)
+    b._letzter_takt_utc = t
+    await b.async_update("Ein", t + timedelta(seconds=30))
+    assert b._heute["datum"] == TAG
+
+    # Uhr springt zwei Tage zurück.
+    await b.async_update("Ein", t - timedelta(days=2))
+    assert b._heute["datum"] == TAG
+    assert b._offen == [] and b._tage == {} and b._monate == {}
+
+    # NTP stellt die Uhr: es geht im selben Tag weiter.
+    await b.async_update("Ein", t + timedelta(seconds=60))
+    await b.async_update("Ein", t + timedelta(seconds=90))
+    assert b._heute["datum"] == TAG
+    assert b._offen == []
+
+
+async def test_dauerhafter_ruecksprung_gilt_nach_der_frist(monkeypatch):
+    """Stand die Uhr vorher in der Zukunft, ist der gespeicherte Tag der
+    falsche — nach ``RUECKSPRUNG_MAX_S`` gilt die Uhr."""
+    mono = [1000.0]
+    monkeypatch.setattr(bilanz_modul.time, "monotonic", lambda: mono[0])
+    b = _bilanz()
+    b._erster_takt = False
+    b._heute = {"datum": "2026-09-30", "slots": {}, "start": 4}
+    b._lies_messwerte = lambda: {"pv": 0.0, "haus": 1.0, "netz": -1.0, "batterie": 0.0}
+    t = datetime(2026, 8, 27, 12, 0, tzinfo=timezone.utc)
+
+    await b.async_update("Ein", t)
+    assert b._heute["datum"] == "2026-09-30"
+    mono[0] += bilanz_modul.RUECKSPRUNG_MAX_S + 1
+    await b.async_update("Ein", t + timedelta(seconds=30))
+    assert b._heute["datum"] == TAG
+
+
+def test_zweimal_abgeschlossenes_datum_zaehlt_im_monat_nur_einmal():
+    b = _bilanz()
+    tag = _tag_mit({48: _slot(pv=1.0, haus=0.5, export=0.5, s=900.0, ein_s=900.0)})
+    b._archiviere(tag, None)
+    einmal = dict(b._monate["2026-08"])
+    b._archiviere(_tag_mit({48: _slot(pv=1.0, haus=0.5, export=0.5, s=900.0, ein_s=900.0)}), None)
+    assert b._monate["2026-08"] == pytest.approx(einmal)
+
+
+class _Speicher:
+    def __init__(self, inhalt=None):
+        self.inhalt = inhalt
+        self.schreibvorgaenge = 0
+
+    async def async_load(self):
+        return self.inhalt
+
+    async def async_save(self, daten):
+        self.schreibvorgaenge += 1
+        self.inhalt = daten
+
+
+async def test_archiv_wird_nicht_mit_jedem_takt_geschrieben(monkeypatch):
+    """Bis zu 400 Tagesergebnisse (~300 kB) wurden alle 30 s geschrieben —
+    fast 1 GB am Tag. Das Archiv geht nur beim Tagesabschluss auf die Platte,
+    der laufende Tag höchstens alle ``SICHERUNG_S``."""
+    mono = [1000.0]
+    monkeypatch.setattr(bilanz_modul.time, "monotonic", lambda: mono[0])
+    b = _bilanz()
+    b._store, b._archiv_store = _Speicher(), _Speicher()
+    b._tage = {"2026-08-01": {"export_kwh": 1.0}}
+
+    for _ in range(20):           # 10 Minuten Guard-Takte
+        b._dirty = True
+        await b.async_flush()
+        mono[0] += 30
+    assert b._archiv_store.schreibvorgaenge == 0
+    assert b._store.schreibvorgaenge <= 3
+    assert "tage" not in b._store.inhalt
+
+    b._dirty = True
+    await b.async_flush(erzwingen=True)
+    assert b._store.schreibvorgaenge <= 4
+
+    b._archiviere(_tag_mit({48: _slot(pv=1.0, s=900.0)}, datum="2026-08-26"), None)
+    await b.async_flush()
+    assert b._archiv_store.schreibvorgaenge == 1
+    assert "2026-08-26" in b._archiv_store.inhalt["tage"]
+
+
+async def test_altes_archiv_im_haupt_store_zieht_um():
+    b = EnergieBilanz(None, "t", {})
+    b._store = _Speicher({"version": 1, "heute": {"datum": TAG, "slots": {}, "start": 4},
+                          "offen": [], "tage": {"2026-08-01": {"export_kwh": 1.0}},
+                          "monate": {"2026-08": {"export_kwh": 1.0}}})
+    b._archiv_store = _Speicher(None)
+    b._vs_store = None
+    await b.async_load()
+    assert "2026-08-01" in b._tage
+
+    await b.async_flush()
+    assert b._archiv_store.inhalt["tage"] == {"2026-08-01": {"export_kwh": 1.0}}
+    assert b._archiv_store.inhalt["monate"] == {"2026-08": {"export_kwh": 1.0}}
+    assert "tage" not in b._store.inhalt
+
+    # Neu geladen: aus der Archivdatei.
+    c = EnergieBilanz(None, "t", {})
+    c._store, c._archiv_store, c._vs_store = b._store, b._archiv_store, None
+    await c.async_load()
+    assert c._tage == {"2026-08-01": {"export_kwh": 1.0}}

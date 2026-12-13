@@ -109,3 +109,11 @@ async def test_versand_in_paketen_und_nur_einmal():
 
 async def test_ohne_vergleich_nichts():
     assert await _versand().async_melden(_Reporter(), "inst-1", None) == 0
+
+
+@pytest.mark.parametrize("wert", [float("nan"), float("inf")])
+def test_zahl_filtert_nan_und_inf(wert):
+    from custom_components.eeg_energy_optimizer.prognose_telemetrie import _zahl
+
+    assert _zahl(wert) is None
+    assert _zahl(1.23456) == 1.235

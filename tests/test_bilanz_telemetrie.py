@@ -201,3 +201,46 @@ def test_bezugsspitze_geht_mit_und_wird_nicht_summiert():
     assert payload["import_peak_at"] == "2026-09-28T19:15"
     assert alt["import_peak_kw"] is None and alt["import_peak_at"] is None
     assert "bezug_spitze_kw" in bilanz_modul.NICHT_SUMMIERBAR
+
+
+# ---------------------------------------------------------------------------
+# Review 12/2026: verworfene Pakete bleiben offen, NaN geht nicht hinaus
+# ---------------------------------------------------------------------------
+
+
+class _ErgebnisReporter(_Reporter):
+    def __init__(self, ergebnis):
+        super().__init__()
+        self._ergebnis = ergebnis
+
+    async def send_balance(self, tage):
+        self.pakete.append(tage)
+        return self._ergebnis
+
+
+@pytest.mark.parametrize("ergebnis", ["verworfen", "uebersprungen"])
+async def test_verworfenes_paket_bleibt_offen(ergebnis):
+    """Lehnt das Backend ab (4xx) oder sendet der Reporter gar nicht, sind
+    die Tage nicht beim Backend — der Merker darf sie nicht abhaken, sonst
+    kommt keine Nachlieferung mehr bis „Daten löschen“."""
+    tage = {"2026-12-01": _tag(), "2026-12-02": _tag()}
+    v = _versand()
+
+    assert await v.async_senden(_ErgebnisReporter(ergebnis), "id-1", tage) == 0
+    assert await v.async_senden(_ErgebnisReporter("gesendet"), "id-1", tage) == 2
+
+
+async def test_gepuffertes_paket_gilt_als_gemeldet():
+    tage = {"2026-12-01": _tag()}
+    v = _versand()
+    assert await v.async_senden(_ErgebnisReporter("gepuffert"), "id-1", tage) == 1
+    assert await v.async_senden(_ErgebnisReporter("gesendet"), "id-1", tage) == 0
+
+
+@pytest.mark.parametrize("wert", [float("nan"), float("inf"), float("-inf")])
+def test_nan_und_inf_gehen_als_none(wert):
+    """``json=`` schriebe ``NaN`` — kein gültiges JSON, das Backend lehnte das
+    ganze Paket (100 Tage) ab."""
+    payload = tag_payload("2026-09-28", _tag(export_kwh=wert, bezug_spitze_kw=wert))
+    assert payload["export_kwh"] is None
+    assert payload["import_peak_kw"] is None

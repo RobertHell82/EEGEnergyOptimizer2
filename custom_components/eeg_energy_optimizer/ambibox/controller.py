@@ -329,7 +329,14 @@ class AmbiboxController:
         self._manuell_bis: float | None = None
         self._manuell_seit: float | None = None
         self._manuell_fehler: str | None = None
+        # Sollwert des laufenden Handtests in W, beim Start festgehalten: Das
+        # Vorzeichen ist eine Hot-Reload-Einstellung, und ein Umstellen
+        # mitten im Test darf die Leistung nicht ohne Stopp umdrehen.
+        self._manuell_watt: int | None = None
         self._letzter_sollwert_w: int | None = None
+        # Nach ``async_shutdown``: keine neuen Sollwerte mehr. Ein Start, der
+        # das Entladen überholt, nimmt seinen Sollwert selbst zurück.
+        self._stillgelegt = False
         # Hat die Box seit dem Start schon einmal ohne Fehler gemeldet? Erst
         # dann ist ein Fehler eindeutig einer, der WÄHREND des Tests kam —
         # davor kann es der Zustand von vorher sein (siehe ``_box_gibt_auf``).
@@ -654,7 +661,7 @@ class AmbiboxController:
     def manuell_restsekunden(self) -> int | None:
         if self._manuell_bis is None:
             return None
-        return max(0, int(self._manuell_bis - time.time()))
+        return max(0, int(self._manuell_bis - time.monotonic()))
 
     # Geschrieben wird nur am ESS-Block: Er macht die Box zum extern
     # geführten Speicher („Externe Steuerung“ in ihrer Oberfläche). Der Weg
@@ -691,6 +698,8 @@ class AmbiboxController:
             return False, f"Unbekannte Richtung: {richtung}"
         if self._treiber is None:
             return False, "Keine Verbindung zur Wallbox konfiguriert."
+        if self._stillgelegt:
+            return False, "Die Integration wird gerade beendet."
         try:
             kw = float(kw)
         except (TypeError, ValueError):
@@ -749,13 +758,29 @@ class AmbiboxController:
             self._melden()
             return False, f"Sollwert nicht angekommen: {self._manuell_fehler}"
 
+        # Hat das Entladen der Integration den Start überholt (es lief
+        # während der beiden awaits oben), ist niemand mehr da, der den
+        # Sollwert nachschreibt oder zurücknimmt — also gleich selbst.
+        if self._stillgelegt:
+            try:
+                await self._treiber.async_write_ess_target_power(0)
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("Ambibox: 0 W nach überholtem Start fehlgeschlagen", exc_info=True)
+            self._letzter_sollwert_w = 0
+            try:
+                await self._treiber.async_close()
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("Ambibox: Fehler beim Schließen der Verbindung", exc_info=True)
+            return False, "Die Integration wird gerade beendet."
+
         # Ein neuer Test löst den Nachlauf des vorigen ab: Ab jetzt gilt sein
         # Sollwert, nicht mehr die 0 W.
         self._nachlauf_seit = self._nachlauf_bis = None
         self._manuell_richtung = richtung
         self._manuell_kw = abs(float(kw))
-        self._manuell_bis = time.time() + minuten * 60
-        self._manuell_seit = time.time()
+        self._manuell_watt = watt
+        self._manuell_bis = time.monotonic() + minuten * 60
+        self._manuell_seit = time.monotonic()
         self._manuell_fehler = None
         self._manuell_box_ok = False
         self._letzter_sollwert_w = watt
@@ -776,6 +801,7 @@ class AmbiboxController:
         war_aktiv = self.manuell_aktiv
         self._manuell_richtung = None
         self._manuell_kw = 0.0
+        self._manuell_watt = None
         self._manuell_bis = None
         self._manuell_seit = None
         if self._treiber is None:
@@ -815,7 +841,7 @@ class AmbiboxController:
             if self._nachlauf_bis is not None:
                 await self._nachlauf_schritt()
             return
-        if self._manuell_bis is not None and time.time() >= self._manuell_bis:
+        if self._manuell_bis is not None and time.monotonic() >= self._manuell_bis:
             await self.async_manuell_stopp("Zeit abgelaufen")
             return
         # Fährt das Auto weg oder meldet die Box einen Fehler, hat der Test
@@ -834,7 +860,9 @@ class AmbiboxController:
                 "Die Wallbox arbeitet in Gegenrichtung — Vorzeichen-Einstellung prüfen.",
             )
             return
-        watt = self._sollwert_watt(self._manuell_richtung or "laden", self._manuell_kw)
+        watt = self._manuell_watt
+        if watt is None:
+            watt = self._sollwert_watt(self._manuell_richtung or "laden", self._manuell_kw)
         if not await self._sollwert_schreiben(watt):
             self._manuell_fehler = self._treiber.last_error or "Schreiben fehlgeschlagen"
             self._melden()
@@ -842,7 +870,7 @@ class AmbiboxController:
             self._letzter_sollwert_w = watt
 
     def _nachlauf_starten(self) -> None:
-        jetzt = time.time()
+        jetzt = time.monotonic()
         self._nachlauf_seit = jetzt
         self._nachlauf_bis = jetzt + AMBIBOX_NACHLAUF_S
         self._nachlauf_treffer = 0
@@ -886,7 +914,7 @@ class AmbiboxController:
 
     async def async_auto_setzen(self, kw: float, modus: str, grund: str) -> None:
         """Sollwert der Automatik übernehmen und sofort schreiben."""
-        if self._treiber is None or self.manuell_aktiv:
+        if self._treiber is None or self.manuell_aktiv or self._stillgelegt:
             return
         if not self.auto_verfuegbar:
             await self.async_auto_aus("Auto nicht steuerbar oder abgesteckt")
@@ -895,6 +923,8 @@ class AmbiboxController:
             # Ein laufender Nachlauf endet: ab jetzt führt die Automatik.
             self._nachlauf_seit = self._nachlauf_bis = None
             await self._wecken()
+            if self._stillgelegt:
+                return
         if modus != self._auto_modus:
             _LOGGER.info("Ambibox: Automatik %s → %s (%s) | %s",
                          self._auto_modus, modus, grund, self._log_codes())
@@ -971,7 +1001,7 @@ class AmbiboxController:
         der Griff an sidOS vorbei ist hier das kleinere Übel als ein Auto,
         das ungewollt mit voller Leistung weiterlädt.
         """
-        jetzt = time.time()
+        jetzt = time.monotonic()
         z = self._zustand
         fliesst = (
             z.leistung_kw is not None
@@ -1058,7 +1088,7 @@ class AmbiboxController:
             self._manuell_box_ok = True
             return None
         if not self._manuell_box_ok and (
-            time.time() - self._manuell_seit < AMBIBOX_RICHTUNG_ANLAUF_S
+            time.monotonic() - self._manuell_seit < AMBIBOX_RICHTUNG_ANLAUF_S
         ):
             return None
         if fehler:
@@ -1078,7 +1108,7 @@ class AmbiboxController:
         z = self._zustand
         laufzeit_s = (
             None if self._manuell_seit is None
-            else int(time.time() - self._manuell_seit)
+            else int(time.monotonic() - self._manuell_seit)
         )
         richtung, kw = self._manuell_richtung, self._manuell_kw
         _LOGGER.warning(
@@ -1118,7 +1148,7 @@ class AmbiboxController:
         """
         if not self._gelesen or self._manuell_seit is None:
             return False
-        if time.time() - self._manuell_seit < AMBIBOX_RICHTUNG_ANLAUF_S:
+        if time.monotonic() - self._manuell_seit < AMBIBOX_RICHTUNG_ANLAUF_S:
             return False
         richtung = self._zustand.richtung
         if self._manuell_richtung == "laden":
@@ -1151,6 +1181,7 @@ class AmbiboxController:
         # Ein laufender Test darf die Integration nicht überleben: Sonst
         # lädt oder entlädt das Auto weiter, und niemand schreibt den
         # Sollwert mehr zurück.
+        self._stillgelegt = True
         if self.manuell_aktiv:
             try:
                 await self.async_manuell_stopp("Integration wird beendet")

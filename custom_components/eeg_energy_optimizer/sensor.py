@@ -2157,7 +2157,9 @@ async def async_setup_entry(
     # Start backfill in background — don't block startup
     from .__init__ import async_backfill_hausverbrauch_stats
 
-    lookback_weeks = config.get(CONF_LOOKBACK_WEEKS, DEFAULT_LOOKBACK_WEEKS)
+    from .coordinator import lookback_wochen
+
+    lookback_weeks = lookback_wochen(config)
     coordinator = ConsumptionCoordinator(hass, CONSUMPTION_SENSOR, lookback_weeks)
     # Single initial load — backfill runs in background and refreshes after.
     # Begrenzt: Nach einem unsauberen Herunterfahren ist der Recorder beim

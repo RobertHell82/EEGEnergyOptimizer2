@@ -654,7 +654,8 @@ def _check_spitzenkappung_health(status, mode, config, spitze, kappung, merker, 
       Start (leerer Merker) wird nur gemerkt — eine alte Spitze ist kein
       neues Problem.
     - ``peak_switch`` — ein Verbraucher ließ sich nicht schalten (Dienst
-      fehlgeschlagen). Ohne Entität im Hash: die gehört der Anlage.
+      fehlgeschlagen). Ohne Entität und ohne Fehlertext, nur der
+      Ausnahmetyp: beides gehört der Anlage.
     """
     if not config.get("spitzenkappung_enabled") or mode != MODE_EIN or status.get("pause_bis"):
         merker.clear()
@@ -713,7 +714,10 @@ def _check_spitzenkappung_health(status, mode, config, spitze, kappung, merker, 
             category="peak_switch",
             severity="error",
             message_hash="schalten_fehlgeschlagen",
-            context={"grund": str(fehler).split(": ", 1)[-1][:80]},
+            # Nur der Ausnahmetyp: Der Fehlertext kommt von HA bzw. der
+            # fremden Integration und enthält oft Entity-ID oder IP-Adresse
+            # („Failed to connect to 192.168.1.40“) — die gehören der Anlage.
+            context={"grund": str((kappung or {}).get("fehler_art") or "unbekannt")[:40]},
         )
 
 
@@ -953,7 +957,9 @@ async def async_backfill_hausverbrauch_stats(
         from .power_readings import resolve_backfill_signs
         battery_sign, grid_sign = resolve_backfill_signs(config)
 
-        lookback_weeks = config.get(CONF_LOOKBACK_WEEKS, DEFAULT_LOOKBACK_WEEKS)
+        from .coordinator import lookback_wochen
+
+        lookback_weeks = lookback_wochen(config)
         start_time = now - timedelta(weeks=lookback_weeks)
 
         # --- Determine unit conversion factors for source sensors ---
@@ -1788,6 +1794,30 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 if not str(new_data.get(schluessel) or "").strip():
                     new_data[schluessel] = entity_id
         hass.config_entries.async_update_entry(entry, data=new_data, version=30)
+
+    if entry.version < 31:
+        # v31 — Das Panel speicherte ein leeres Feld „Abschlag“ (Energie AG,
+        # leer = Vorgabe 1,5 ct) bis 2.1.104 als 0, und ``energie_ag._abschlag``
+        # liest 0 als „kein Abschlag“: Die Vergütung lag 1,5 ct zu hoch. Der
+        # Abschlag ist VPI-indexiert und steigt, eine gewollte 0 gibt es im
+        # Tarif nicht — die 0 fällt einmal weg, das Feld zeigt wieder die
+        # Vorgabe. Seit 2.1.105 bleibt ein leeres Feld leer.
+        new_data = {**entry.data}
+        new_options = dict(getattr(entry, "options", None) or {})
+        for ablage in (new_data, new_options):
+            roh = ablage.get("energie_ag_abschlag")
+            try:
+                null = roh is not None and roh != "" and float(roh) == 0.0
+            except (TypeError, ValueError):
+                null = False
+            if null:
+                ablage.pop("energie_ag_abschlag", None)
+        if new_options != dict(getattr(entry, "options", None) or {}):
+            hass.config_entries.async_update_entry(
+                entry, data=new_data, options=new_options, version=31,
+            )
+        else:
+            hass.config_entries.async_update_entry(entry, data=new_data, version=31)
 
     return True
 
@@ -3158,8 +3188,14 @@ async def _async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             # Telemetrie-Buffer (Events aus Backend-Down-Phasen). Der alte
             # 30-min-Snapshot-Timer ist mit der Snapshot-Telemetrie entfallen.
             # ----------------------------------------------------------
+            # Die Takte werden unabhängig von der Einwilligung angemeldet und
+            # prüfen sie bei jedem Lauf live (``_telemetry_an``): Das
+            # Einschalten im Panel ist ein Hot-Reload ohne neues Setup — mit
+            # dem beim Setup gelesenen Flag liefen nach einem Opt-in bis zum
+            # nächsten Neustart weder Flush noch Herzschlag noch Tagesbilanz,
+            # die Momentaufnahmen stauten sich und gingen verloren.
             cfg_enabled = config.get(CONF_TELEMETRY_ENABLED, False)
-            if cfg_enabled and reporter.is_configured:
+            if reporter.is_configured:
                 # Bilanztage der Einspeise-Karte (bilanz_telemetrie.py): was
                 # das Backend noch nicht hat, geht stündlich hinaus — nach dem
                 # Update das ganze Archiv, danach jeden Morgen der neue Tag.
@@ -3283,7 +3319,9 @@ async def _async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 # ----------------------------------------------------------
                 async def _tagesbilanz_cycle(now=None):
                     if not (
-                        reporter.is_configured and telemetry_buffer.identity_known()
+                        _telemetry_an()
+                        and reporter.is_configured
+                        and telemetry_buffer.identity_known()
                     ):
                         return
                     from .tagesbilanz import (
@@ -3337,7 +3375,12 @@ async def _async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 # die spätere Aktualisierung ab.
                 _BOOT_TELEMETRY_DELAY_S = 180
 
-                if telemetry_buffer.identity_known():
+                if not cfg_enabled:
+                    # Ohne Einwilligung beim Setup kein Boot-Versand und keine
+                    # Registrierung — ein späteres Opt-in registriert selbst
+                    # (ws_telemetry_enable), die Takte oben laufen dann an.
+                    pass
+                elif telemetry_buffer.identity_known():
                     async def _boot_telemetry_send(_now=None):
                         try:
                             identity = telemetry_buffer.get_identity() or {}
@@ -3572,7 +3615,9 @@ async def _async_update_listener(
         if coordinator is not None:
             # Sync lookback_weeks into coordinator if changed; trigger
             # background refresh so profile + dependent sensors reflect new window.
-            new_lookback = config.get(CONF_LOOKBACK_WEEKS, DEFAULT_LOOKBACK_WEEKS)
+            from .coordinator import lookback_wochen
+
+            new_lookback = lookback_wochen(config)
             if getattr(coordinator, "_lookback_weeks", None) != new_lookback:
                 coordinator._lookback_weeks = new_lookback
                 refresh_fn = data.get("refresh_consumption_profile")
@@ -3778,6 +3823,14 @@ async def _stilllegen_und_freigeben(hass: Any, data: dict) -> None:
     _LOGGER.info("EEG Energy Optimizer: HA wird gestoppt — Steuerung wird freigegeben")
     await _stilllegen(data)
     await _freigeben(data, nur_bei_eingriff=True)
+    # Der laufende Bilanztag wird im Betrieb nur alle paar Minuten gesichert
+    # (bilanz.SICHERUNG_S) — beim Herunterfahren den Rest mitnehmen.
+    bilanz = data.get("bilanz")
+    if bilanz is not None:
+        try:
+            await bilanz.async_flush(erzwingen=True)
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Bilanz beim HA-Stopp nicht gesichert", exc_info=True)
 
 
 async def async_unload_entry(
@@ -3818,7 +3871,7 @@ async def async_unload_entry(
         bilanz = data.get("bilanz")
         if bilanz is not None:
             try:
-                await bilanz.async_flush()
+                await bilanz.async_flush(erzwingen=True)
             except Exception:
                 _LOGGER.exception("EEG Energy Optimizer: error flushing bilanz")
         # Und die angebrochene Viertelstunde der Bezugsspitze.
