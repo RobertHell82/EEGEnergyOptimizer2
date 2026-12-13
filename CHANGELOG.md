@@ -12,6 +12,10 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Neu
+
+- **Wallbox-Handtest bis zu einem Ladestand.** Neben Leistung und Dauer gibt es das Feld „bis … %“: Laden endet, sobald das Auto den Ladestand erreicht, Entladen, sobald es darauf gefallen ist. Die Dauer bleibt das Sicherheitsnetz und darf mit Ziel bis 8 Stunden gehen (ohne Ziel weiter höchstens 60 Minuten). Meldet die Wallbox keinen Ladestand oder ist das Ziel schon erreicht, startet der Test nicht. Fällt der Ladestand mitten im Test aus, läuft er weiter, endet dann aber spätestens 60 Minuten später.
+
 ### Geändert
 
 - **Wallbox hat einen eigenen Reiter** in den Einstellungen (Expertenmodus), statt mit dem Heizstab unter „Verbraucher“ zu stehen.

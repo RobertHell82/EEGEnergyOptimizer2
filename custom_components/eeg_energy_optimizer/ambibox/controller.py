@@ -31,6 +31,7 @@ from typing import Any, Callable
 
 from ..const import (
     AMBIBOX_MANUAL_MAX_MINUTES,
+    AMBIBOX_MANUAL_MAX_MINUTES_ZIEL,
     AMBIBOX_SIGN_NEGATIVE,
     AMBIBOX_SIGN_POSITIVE,
     CONF_AMBIBOX_CHARGE_SIGN,
@@ -329,6 +330,12 @@ class AmbiboxController:
         self._manuell_bis: float | None = None
         self._manuell_seit: float | None = None
         self._manuell_fehler: str | None = None
+        # Ziel-Ladestand des Handtests (None = nur nach Zeit). Fällt der
+        # Ladestand des Autos aus, merkt ``_manuell_soc_weg_seit`` seit wann:
+        # Ab da gilt höchstens das gewöhnliche Zeitmaß (siehe
+        # ``_manuell_ende``), das Ziel ist ja nicht mehr prüfbar.
+        self._manuell_bis_soc: float | None = None
+        self._manuell_soc_weg_seit: float | None = None
         # Sollwert des laufenden Handtests in W, beim Start festgehalten: Das
         # Vorzeichen ist eine Hot-Reload-Einstellung, und ein Umstellen
         # mitten im Test darf die Leistung nicht ohne Stopp umdrehen.
@@ -503,6 +510,8 @@ class AmbiboxController:
             rest = self.manuell_restsekunden
             teile.append(
                 f"Handtest {self._manuell_richtung} {_de(self._manuell_kw, 1)} kW"
+                + (f" bis {_de(self._manuell_bis_soc, 0)} %"
+                   if self._manuell_bis_soc is not None else "")
                 + (f", noch {rest // 60} min" if rest is not None else "")
             )
         return f"Wallbox: {z.session_text}", " · ".join(teile) or "—"
@@ -657,11 +666,30 @@ class AmbiboxController:
     def manuell_aktiv(self) -> bool:
         return self._manuell_richtung is not None
 
-    @property
-    def manuell_restsekunden(self) -> int | None:
+    def _manuell_ende(self) -> float | None:
+        """Wann der Test spätestens endet (monotonic).
+
+        Mit Ziel-Ladestand darf er bis ``AMBIBOX_MANUAL_MAX_MINUTES_ZIEL``
+        laufen — aber nur, solange der Ladestand gelesen wird. Ohne ihn läuft
+        der Test weiter (ein Lesefehler ist kein Abbruchgrund), blind aber
+        höchstens so lange wie ein Test ohne Ziel: ``AMBIBOX_MANUAL_MAX_MINUTES``
+        ab dem Ausfall. Kommt der Ladestand zurück, gilt wieder die volle Zeit.
+        """
         if self._manuell_bis is None:
             return None
-        return max(0, int(self._manuell_bis - time.monotonic()))
+        if self._manuell_soc_weg_seit is None:
+            return self._manuell_bis
+        return min(
+            self._manuell_bis,
+            self._manuell_soc_weg_seit + AMBIBOX_MANUAL_MAX_MINUTES * 60,
+        )
+
+    @property
+    def manuell_restsekunden(self) -> int | None:
+        ende = self._manuell_ende()
+        if ende is None:
+            return None
+        return max(0, int(ende - time.monotonic()))
 
     # Geschrieben wird nur am ESS-Block: Er macht die Box zum extern
     # geführten Speicher („Externe Steuerung“ in ihrer Oberfläche). Der Weg
@@ -687,9 +715,14 @@ class AmbiboxController:
         return betrag if laden_negativ else -betrag
 
     async def async_manuell_start(
-        self, richtung: str, kw: float, minuten: int
+        self, richtung: str, kw: float, minuten: int,
+        bis_soc_pct: float | None = None,
     ) -> tuple[bool, str]:
         """Laden oder Entladen von Hand starten.
+
+        Mit ``bis_soc_pct`` endet der Test, sobald der gemessene Ladestand
+        des Autos das Ziel erreicht (laden: ≥, entladen: ≤); ``minuten``
+        bleibt das Sicherheitsnetz, dann bis ``AMBIBOX_MANUAL_MAX_MINUTES_ZIEL``.
 
         Gibt (Erfolg, Klartext) zurück — der Text landet im Panel, damit ein
         abgelehnter Versuch seinen Grund nennt statt nur zu scheitern.
@@ -745,7 +778,33 @@ class AmbiboxController:
                 "ohne ihn lässt sie sich nicht steuern."
             )
 
-        minuten = max(1, min(int(minuten or 1), AMBIBOX_MANUAL_MAX_MINUTES))
+        ziel: float | None = None
+        if bis_soc_pct is not None:
+            try:
+                ziel = float(bis_soc_pct)
+            except (TypeError, ValueError):
+                return False, "Der Ziel-Ladestand muss eine Zahl sein."
+            if not math.isfinite(ziel) or not 1 <= ziel <= 100:
+                return False, "Der Ziel-Ladestand muss zwischen 1 und 100 % liegen."
+            soc = self._zustand.soc_pct if self._gelesen else None
+            if soc is None:
+                return False, (
+                    "Der Ladestand des Autos ist unbekannt — ohne ihn lässt sich "
+                    "kein Ziel-Ladestand prüfen. Ohne Ziel starten oder warten, "
+                    "bis die Wallbox ihn meldet."
+                )
+            if self._ziel_erreicht(richtung, soc, ziel):
+                return False, (
+                    f"Das Auto steht schon bei {_de(soc, 0)} % — das Ziel "
+                    f"{_de(ziel, 0)} % ist beim "
+                    f"{'Laden' if richtung == 'laden' else 'Entladen'} schon erreicht."
+                )
+
+        hoechstens = (
+            AMBIBOX_MANUAL_MAX_MINUTES_ZIEL if ziel is not None
+            else AMBIBOX_MANUAL_MAX_MINUTES
+        )
+        minuten = max(1, min(int(minuten or 1), hoechstens))
         watt = self._sollwert_watt(richtung, kw)
 
         # Aufwecken vor dem ersten Sollwert: Schläft die Box, ginge der Wert
@@ -783,18 +842,67 @@ class AmbiboxController:
         self._manuell_seit = time.monotonic()
         self._manuell_fehler = None
         self._manuell_box_ok = False
+        self._manuell_bis_soc = ziel
+        self._manuell_soc_weg_seit = None
         self._letzter_sollwert_w = watt
+        bis_text = "" if ziel is None else f" bis {_de(ziel, 0)} %"
+        dauer_text = f"für {minuten} min" if ziel is None else f"höchstens {minuten} min"
         _LOGGER.info(
-            "Ambibox: manueller Test %s mit %.2f kW (Sollwert %d W) für %d min | vorher %s",
-            richtung, self._manuell_kw, watt, minuten, self._log_codes(),
+            "Ambibox: manueller Test %s mit %.2f kW (Sollwert %d W) für %d min, Ziel %s | vorher %s",
+            richtung, self._manuell_kw, watt, minuten, ziel, self._log_codes(),
         )
         self._eintragen(
             f"Wallbox: Handtest {richtung.capitalize()} gestartet",
-            f"{_de(self._manuell_kw, 1)} kW für {minuten} min, Sollwert {watt} W"
+            f"{_de(self._manuell_kw, 1)} kW{bis_text} {dauer_text}, Sollwert {watt} W"
             f" · Box vorher: {self._zustand.session_text}",
         )
         self._melden()
-        return True, f"{richtung.capitalize()} mit {self._manuell_kw:.1f} kW für {minuten} min gestartet."
+        return True, (
+            f"{richtung.capitalize()} mit {_de(self._manuell_kw, 1)} kW{bis_text} "
+            f"{dauer_text} gestartet."
+        )
+
+    @staticmethod
+    def _ziel_erreicht(richtung: str | None, soc: float, ziel: float) -> bool:
+        if richtung == "laden":
+            return soc >= ziel
+        if richtung == "entladen":
+            return soc <= ziel
+        return False
+
+    def _ziel_pruefen(self) -> str | None:
+        """Grund zum Beenden, wenn der Ziel-Ladestand erreicht ist.
+
+        Fällt der Ladestand aus, läuft der Test weiter — einmal ins Log und
+        ins Protokoll, und die Restzeit schrumpft auf das gewöhnliche Maß
+        (``_manuell_ende``). Ein einzelner Lesefehler beendet nichts.
+        """
+        ziel = self._manuell_bis_soc
+        if ziel is None:
+            return None
+        soc = self._zustand.soc_pct if self._gelesen else None
+        if soc is None:
+            if self._manuell_soc_weg_seit is None:
+                self._manuell_soc_weg_seit = time.monotonic()
+                text = (
+                    f"Ladestand des Autos nicht lesbar — Ziel {_de(ziel, 0)} % "
+                    f"nicht prüfbar, Test endet spätestens nach "
+                    f"{AMBIBOX_MANUAL_MAX_MINUTES} min"
+                )
+                _LOGGER.warning("Ambibox: %s | %s", text, self._log_codes())
+                self._eintragen("Wallbox: Handtest ohne Ladestand", text)
+                self._melden()
+            return None
+        if self._manuell_soc_weg_seit is not None:
+            self._manuell_soc_weg_seit = None
+            _LOGGER.info("Ambibox: Ladestand des Autos wieder lesbar (%s %%)", soc)
+            self._eintragen(
+                "Wallbox: Handtest mit Ladestand",
+                f"Ladestand wieder lesbar ({_de(soc, 0)} %), Ziel {_de(ziel, 0)} %",
+            )
+        if self._ziel_erreicht(self._manuell_richtung, soc, ziel):
+            return f"Ziel-Ladestand erreicht ({_de(soc, 0)} %, Ziel {_de(ziel, 0)} %)"
+        return None
 
     async def async_manuell_stopp(self, grund: str = "Von Hand beendet") -> bool:
         """Den manuellen Test beenden und die Wallbox freigeben."""
@@ -804,6 +912,8 @@ class AmbiboxController:
         self._manuell_watt = None
         self._manuell_bis = None
         self._manuell_seit = None
+        self._manuell_bis_soc = None
+        self._manuell_soc_weg_seit = None
         if self._treiber is None:
             return False
         # 0 W am ESS-Block. Kein Stop Charge an der Ladestation: Das wäre der
@@ -841,8 +951,19 @@ class AmbiboxController:
             if self._nachlauf_bis is not None:
                 await self._nachlauf_schritt()
             return
-        if self._manuell_bis is not None and time.monotonic() >= self._manuell_bis:
-            await self.async_manuell_stopp("Zeit abgelaufen")
+        # Das Ziel zuerst: Es setzt bei einem Ausfall des Ladestands auch die
+        # Restzeit herab, die die Zeile danach prüft. Ein erreichtes Ziel ist
+        # das gewollte Ende, keine Störung — keine Telemetrie.
+        ziel_grund = self._ziel_pruefen()
+        if ziel_grund is not None:
+            await self.async_manuell_stopp(ziel_grund)
+            return
+        ende = self._manuell_ende()
+        if ende is not None and time.monotonic() >= ende:
+            await self.async_manuell_stopp(
+                "Zeit abgelaufen" if self._manuell_soc_weg_seit is None
+                else "Zeit abgelaufen (Ladestand des Autos nicht lesbar)"
+            )
             return
         # Fährt das Auto weg oder meldet die Box einen Fehler, hat der Test
         # sich erledigt — weiterzuschreiben brächte nichts.
@@ -1301,6 +1422,8 @@ class AmbiboxController:
             "manuell_richtung": self._manuell_richtung,
             "manuell_kw": self._manuell_kw or None,
             "manuell_restsekunden": self.manuell_restsekunden,
+            "manuell_bis_soc_pct": self._manuell_bis_soc,
+            "manuell_soc_fehlt": self._manuell_soc_weg_seit is not None,
             "manuell_sollwert_w": self._letzter_sollwert_w,
             "manuell_fehler": self._manuell_fehler,
             "vorzeichen": ambibox_charge_sign(self._config),

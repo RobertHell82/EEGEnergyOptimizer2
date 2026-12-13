@@ -6,7 +6,7 @@
 <h3>Was es kann — und was nicht</h3>
 <ul>
 <li><strong>Anzeigen:</strong> Zustand der Ladesitzung, Ladestand, Ladeleistung und Energie der laufenden Sitzung, alle 15 Sekunden neu gelesen.</li>
-<li><strong>Von Hand testen:</strong> Laden oder Entladen mit gewählter Leistung für eine gewählte Zeit starten und stoppen.</li>
+<li><strong>Von Hand testen:</strong> Laden oder Entladen mit gewählter Leistung für eine gewählte Zeit oder bis zu einem Ladestand starten und stoppen.</li>
 <li><strong>Nicht steuern:</strong> Der Fahrplan rührt die Wallbox nicht an. Außer im manuellen Test schreibt der Optimizer nichts an die Ambibox.</li>
 </ul>
 <h3>Voraussetzungen</h3>
@@ -94,15 +94,16 @@
 <p>Der Test erscheint in der Auto-Zeile der Statuskarte, wenn ein Fahrzeug angesteckt und der <strong>Expertenmodus</strong> an ist:</p>
 <ul>
 <li><strong>Leistung</strong> in kW: ab 0,5, höchstens so viel, wie die Wallbox als Stellbereich meldet (ohne Angabe 11 kW)</li>
-<li><strong>Dauer</strong> in Minuten: 1 bis 60, Vorgabe 15</li>
+<li><strong>Dauer</strong> in Minuten: 1 bis 60, Vorgabe 15. Mit Ziel-Ladestand bis 480 (8 Stunden), leer = 8 Stunden</li>
+<li><strong>bis … %</strong> (optional): Ziel-Ladestand des Autos. Laden endet, sobald das Auto ihn erreicht, Entladen, sobald es darauf gefallen ist. Leer = nur nach Zeit. Der Test startet nicht, wenn die Wallbox keinen Ladestand des Autos meldet oder das Ziel schon erreicht ist. Fällt der Ladestand während des Tests aus, läuft er weiter, endet dann aber spätestens 60 Minuten nach dem Ausfall</li>
 <li>Knöpfe <strong>Laden</strong> und <strong>Entladen</strong></li>
 </ul>
-<p>Während des Tests zeigt die Zeile „Handbetrieb" mit Richtung, Leistung, Restzeit und dem geschriebenen Sollwert in Watt, dazu den Knopf <strong>Stoppen</strong>.</p>
+<p>Während des Tests zeigt die Zeile „Handbetrieb" mit Richtung, Leistung, Ziel-Ladestand, Restzeit und dem geschriebenen Sollwert in Watt, dazu den Knopf <strong>Stoppen</strong>.</p>
 <p>Starten und stoppen dürfen nur <strong>Administratoren</strong> von Home Assistant.</p>
 <p>Vier Sicherungen, weil das Verhalten des Geräts nicht ganz bekannt ist:</p>
 <ul>
 <li><strong>Nachschreiben:</strong> Der Sollwert wird alle 10 Sekunden neu geschrieben. Ein einmal geschriebener Wert startet keine Sitzung, nach rund einer Minute meldet die Wallbox „Fehler“.</li>
-<li><strong>Höchstdauer:</strong> Nach der eingestellten Zeit, spätestens nach 60 Minuten, stoppt der Test von selbst. Er endet auch, wenn das Auto abgesteckt wird.</li>
+<li><strong>Höchstdauer:</strong> Nach der eingestellten Zeit, spätestens nach 60 Minuten (mit Ziel-Ladestand nach 8 Stunden), stoppt der Test von selbst. Er endet auch, wenn das Auto abgesteckt wird.</li>
 <li><strong>Ende mit der Integration:</strong> Wird die Integration beendet oder neu geladen, stoppt der Test.</li>
 <li><strong>Falsche Richtung:</strong> Arbeitet die Wallbox nach einer Minute in die Gegenrichtung (sie entlädt, obwohl du <strong>Laden</strong> gedrückt hast, oder umgekehrt), bricht der Test ab: „Die Wallbox arbeitet in Gegenrichtung — Vorzeichen-Einstellung prüfen.“</li>
 <li><strong>Wallbox gibt auf:</strong> Meldet die Wallbox während des Tests „Fehler“ oder das Fahrzeug als „nicht steuerbar“, endet der Test sofort, und der Grund steht unter den Knöpfen. Meldet sie den Fehler schon beim Start, bekommt sie eine Minute Zeit. Beim bisher einzigen beobachteten Fall kam die Ambibox aus „Fehler“ erst wieder heraus, als das Auto neu angesteckt wurde.</li>

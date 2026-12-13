@@ -18,6 +18,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .const import (
     AMBIBOX_MANUAL_MAX_MINUTES,
+    AMBIBOX_MANUAL_MAX_MINUTES_ZIEL,
     CONF_AMBIBOX_CHARGE_SIGN,
     CONF_AMBIBOX_CONNECTOR,
     CONF_AMBIBOX_HOST,
@@ -3875,7 +3876,12 @@ async def ws_ambibox_abfahrt(
         vol.Required("type"): "eeg_optimizer/ambibox_manual",
         vol.Required("action"): vol.In(["charge", "discharge", "stop"]),
         vol.Optional("power_kw"): vol.Coerce(float),
-        vol.Optional("minutes", default=DEFAULT_AMBIBOX_MANUAL_MINUTES): int,
+        # Ohne Angabe: 15 min, mit Ziel-Ladestand das Höchstmaß dafür.
+        vol.Optional("minutes"): vol.All(vol.Coerce(int), vol.Range(min=1)),
+        # Optional: bis zu diesem Ladestand des Autos (laden ≥, entladen ≤).
+        vol.Optional("bis_soc_pct"): vol.Any(
+            None, vol.All(vol.Coerce(float), vol.Range(min=1, max=100))
+        ),
     }
 )
 @websocket_api.async_response
@@ -3923,10 +3929,16 @@ async def ws_ambibox_manual(
             return
 
         richtung = "laden" if aktion == "charge" else "entladen"
-        minuten = min(int(msg.get("minutes") or DEFAULT_AMBIBOX_MANUAL_MINUTES),
-                      AMBIBOX_MANUAL_MAX_MINUTES)
+        bis_soc = msg.get("bis_soc_pct")
+        hoechstens = (
+            AMBIBOX_MANUAL_MAX_MINUTES if bis_soc is None
+            else AMBIBOX_MANUAL_MAX_MINUTES_ZIEL
+        )
+        vorgabe = DEFAULT_AMBIBOX_MANUAL_MINUTES if bis_soc is None else hoechstens
+        minuten = min(int(msg.get("minutes") or vorgabe), hoechstens)
         ok, meldung = await ambibox.async_manuell_start(
-            richtung, float(msg.get("power_kw") or 0.0), minuten
+            richtung, float(msg.get("power_kw") or 0.0), minuten,
+            bis_soc_pct=bis_soc,
         )
         connection.send_result(
             msg["id"],

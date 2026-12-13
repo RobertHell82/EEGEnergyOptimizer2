@@ -1002,7 +1002,14 @@ because the device's behaviour is unknown: the setpoint is rewritten every
 `AMBIBOX_KEEPALIVE_S` (unknown watchdog), it expires on its own after at most
 `AMBIBOX_MANUAL_MAX_MINUTES`, and unloading the integration stops it. Entry is
 refused without a plugged-in car, with `Control Mode = 0`, and for discharge
-without ISO 15118-20. A running test also ends when the box gives up
+without ISO 15118-20. An optional target SOC (`bis_soc_pct`, 1–100) ends the
+test in the keepalive at the measured car SOC (charge ≥, discharge ≤) via
+`async_manuell_stopp("Ziel-Ladestand erreicht …")` — no telemetry, it is the
+wanted end; with a target the time cap is `AMBIBOX_MANUAL_MAX_MINUTES_ZIEL`
+(480 min, the panel's empty duration), start is refused with an unknown or
+already reached SOC, and a SOC that drops out mid-test does not abort but
+caps the rest at `AMBIBOX_MANUAL_MAX_MINUTES` from the dropout (`_manuell_ende`,
+status `manuell_soc_fehlt`). A running test also ends when the box gives up
 (`_box_gibt_auf`): session state 9 „Fehler“ or `Control Mode = 0` — at once
 if the box reported fine since the start, otherwise only after
 `AMBIBOX_RICHTUNG_ANLAUF_S` (a read right after the start may be the state

@@ -940,7 +940,10 @@ class EegOptimizerPanel extends HTMLElement {
     this._ambiboxProbeResult = null;
     // Handbetrieb: gewählte Leistung, Laufzeit und die letzte Rückmeldung.
     this._ambiboxManualKw = 3;
-    this._ambiboxManualMin = 15;
+    // Leer (null) = Vorgabe des Backends: 15 min, mit Ziel-Ladestand 8 h.
+    this._ambiboxManualMin = null;
+    // Optionaler Ziel-Ladestand in % (null = nur nach Zeit).
+    this._ambiboxManualBisSoc = null;
     this._ambiboxManualBusy = false;
     this._ambiboxManualMeldung = null;
     this._scheduleBusy = false;
@@ -1507,9 +1510,17 @@ class EegOptimizerPanel extends HTMLElement {
       // nur zum Knopf daneben — deshalb vor der data-field-Auswertung.
       const manuell = e.target.closest("[data-manual]");
       if (manuell) {
-        const wert = Number(String(manuell.value).replace(",", "."));
+        const roh = String(manuell.value ?? "").trim();
+        // data-leer="vorgabe": leer heißt „nichts eingetragen“, nicht 0.
+        const wert = roh === "" && manuell.dataset.leer === "vorgabe"
+          ? null : Number(roh.replace(",", "."));
         if (manuell.dataset.manual === "kw") this._ambiboxManualKw = wert;
         else if (manuell.dataset.manual === "min") this._ambiboxManualMin = wert;
+        else if (manuell.dataset.manual === "soc") {
+          this._ambiboxManualBisSoc = wert;
+          // Der Platzhalter der Dauer hängt am Ziel (15 min / 8 h).
+          this._render();
+        }
         return;
       }
       // Auswahlfelder über dem Diagramm — kein data-field, sie gehören zu
@@ -3587,12 +3598,20 @@ class EegOptimizerPanel extends HTMLElement {
     this._ambiboxManualMeldung = null;
     this._render();
     try {
-      const res = await this._hass.callWS({
+      const msg = {
         type: "eeg_optimizer/ambibox_manual",
         action,
         power_kw: Number(this._ambiboxManualKw) || 0,
-        minutes: Number(this._ambiboxManualMin) || 15,
-      });
+      };
+      // Leere Felder gehen nicht mit: Dauer leer = Vorgabe des Backends
+      // (15 min, mit Ziel bis 8 h), Ziel leer = nur nach Zeit.
+      const min = Number(this._ambiboxManualMin);
+      if (this._ambiboxManualMin != null && min > 0) msg.minutes = Math.round(min);
+      const soc = Number(this._ambiboxManualBisSoc);
+      if (action !== "stop" && this._ambiboxManualBisSoc != null && soc > 0) {
+        msg.bis_soc_pct = soc;
+      }
+      const res = await this._hass.callWS(msg);
       this._ambiboxManualMeldung = res?.success
         ? { ok: true, text: res.message || "Erledigt." }
         : { ok: false, text: res?.error || "Fehlgeschlagen." };
@@ -12299,9 +12318,10 @@ class EegOptimizerPanel extends HTMLElement {
       return `
         <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--divider-color,#e0e0e0)">
           <div style="font-size:12px;margin-bottom:6px">
-            <strong>Handbetrieb:</strong> ${richtung} mit ${fmtDe(Number(a.manuell_kw) || 0, 1)} kW${rest ? `, endet in ${rest}` : ""}
+            <strong>Handbetrieb:</strong> ${richtung} mit ${fmtDe(Number(a.manuell_kw) || 0, 1)} kW${a.manuell_bis_soc_pct != null ? ` bis ${fmtDe(Number(a.manuell_bis_soc_pct), 0)} %` : ""}${rest ? `, endet ${a.manuell_bis_soc_pct != null ? "spätestens " : ""}in ${rest}` : ""}
             ${a.manuell_sollwert_w != null ? `<span style="color:var(--secondary-text-color)"> (Sollwert ${a.manuell_sollwert_w} W)</span>` : ""}
           </div>
+          ${a.manuell_soc_fehlt ? `<div style="font-size:12px;color:var(--warning-color,#ff9800);margin-bottom:6px">Ladestand des Autos nicht lesbar — das Ziel ist nicht prüfbar, der Test endet spätestens nach 60 min.</div>` : ""}
           ${a.manuell_fehler ? `<div style="font-size:12px;color:var(--error-color,#f44336);margin-bottom:6px">${this._escapeHtml(String(a.manuell_fehler))}</div>` : ""}
           <button class="btn-secondary btn-tap" data-action="ambibox-stop" ${busy ? "disabled" : ""}>
             <ha-icon icon="mdi:stop" style="--mdc-icon-size:16px;vertical-align:middle"></ha-icon> Stoppen
@@ -12310,6 +12330,7 @@ class EegOptimizerPanel extends HTMLElement {
         </div>`;
     }
 
+    const mitZiel = this._ambiboxManualBisSoc != null && Number(this._ambiboxManualBisSoc) > 0;
     // Rückspeisen braucht ISO 15118-20 oder eine vom Fahrzeug gemeldete
     // Entladeleistung (Prüfung im Backend) — der Knopf bleibt
     // trotzdem sichtbar und sagt beim Klick, warum es nicht geht.
@@ -12321,8 +12342,13 @@ class EegOptimizerPanel extends HTMLElement {
                    style="width:70px;padding:4px 6px"> kW
           </label>
           <label style="display:flex;align-items:center;gap:4px">
-            <input type="number" data-manual="min" value="${this._ambiboxManualMin}" min="1" max="60" step="1"
-                   style="width:60px;padding:4px 6px"> min
+            <input type="number" data-manual="min" data-leer="vorgabe" value="${this._ambiboxManualMin ?? ""}" min="1" max="${mitZiel ? 480 : 60}" step="1"
+                   placeholder="${mitZiel ? "480" : "15"}" style="width:60px;padding:4px 6px"> min
+          </label>
+          <label style="display:flex;align-items:center;gap:4px" title="Optional: endet, sobald das Auto diesen Ladestand erreicht">
+            bis
+            <input type="number" data-manual="soc" data-leer="vorgabe" value="${this._ambiboxManualBisSoc ?? ""}" min="1" max="100" step="1"
+                   placeholder="–" style="width:56px;padding:4px 6px"> %
           </label>
           <button class="btn-secondary btn-tap" data-action="ambibox-charge" ${busy ? "disabled" : ""}>
             <ha-icon icon="mdi:battery-charging" style="--mdc-icon-size:16px;vertical-align:middle"></ha-icon> Laden
@@ -12332,7 +12358,7 @@ class EegOptimizerPanel extends HTMLElement {
           </button>
         </div>
         <div class="help-text" style="margin-top:4px">
-          Testbetrieb: Der Sollwert wird nachgeschrieben und endet nach der eingestellten Zeit von selbst. Der Optimierungsplan steuert die Wallbox nicht.
+          Testbetrieb: Der Sollwert wird nachgeschrieben und endet nach der eingestellten Zeit von selbst. Mit „bis … %“ endet er, sobald das Auto den Ladestand erreicht — die Zeit bleibt das Sicherheitsnetz, leer bis 8 h. Der Optimierungsplan steuert die Wallbox nicht.
         </div>
         ${meldungBox}
       </div>`;

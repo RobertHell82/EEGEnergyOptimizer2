@@ -771,6 +771,12 @@ AMBIBOX_KEEPALIVE_S = 10
 # hinterlassen, das unbeaufsichtigt weiterläuft: Nach Ablauf wird gestoppt,
 # auch wenn niemand mehr hinsieht.
 AMBIBOX_MANUAL_MAX_MINUTES = 60
+# Mit Ziel-Ladestand ("bis 80 %") endet der Test am gemessenen Ladestand des
+# Autos; die Zeit ist dann nur noch das Sicherheitsnetz. 60 min reichen dafür
+# nicht: 11 kW über 60 min sind 11 kWh, ein Auto mit 60 kWh von 20 auf 80 %
+# braucht 36 kWh — gut 3 h. 8 h decken bei 11 kW 88 kWh, also jede übliche
+# Ladung, und bleiben begrenzt: Ein vergessener Test endet trotzdem.
+AMBIBOX_MANUAL_MAX_MINUTES_ZIEL = 480
 
 # Auto als Batterie (Beta, ambibox/auto_batterie.py). Drei Schwellen am
 # Ladestand des Autos: darunter aus dem Netz laden, bis zur Ladegrenze mit

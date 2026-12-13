@@ -1613,6 +1613,8 @@ class AutoStatusSensor(_AutoSensor):
             "manuell_richtung": st.get("manuell_richtung"),
             "manuell_kw": st.get("manuell_kw"),
             "manuell_restsekunden": st.get("manuell_restsekunden"),
+            "manuell_bis_soc_pct": st.get("manuell_bis_soc_pct"),
+            "manuell_soc_fehlt": st.get("manuell_soc_fehlt"),
             "manuell_sollwert_w": st.get("manuell_sollwert_w"),
             "manuell_fehler": st.get("manuell_fehler"),
             "host": st.get("host"),
