@@ -546,12 +546,20 @@ class ScheduleInputs:
     spitzenreserve: dict | None = None
     # Obergrenze in Prozent; 100 = der Fahrplan darf bis voll planen
     max_soc_pct: float = 100.0
-    # Auto als Batterie (Beta, ambibox/auto_batterie.py): was der Plan vom
-    # angesteckten Auto zur Hausbatterie dazurechnet. 0 = zählt nicht.
+    # Auto als Batterie (Beta, ambibox/auto_batterie.py): der Inhalt, den das
+    # Haus vom angesteckten Auto verwenden darf (kWh am Auto), und dessen
+    # Entladeleistung. ``solve`` senkt damit den Hausverbrauch der nächsten
+    # Defizit-Slots (``haus_deckung``) — das Auto ist KEIN Teil der
+    # Hausbatterie. ``auto_kapazitaet_kwh`` wird nicht mehr gelesen (Archive).
     auto_kapazitaet_kwh: float = 0.0
     auto_inhalt_kwh: float = 0.0
     auto_leistung_kw: float = 0.0
     auto_info: dict | None = None
+    # Laden des Autos aus dem Netz unter seinem Mindestladezustand: kW bis
+    # ``auto_netz_bis`` (ISO). Hat an der Zählergrenze Vorrang vor der
+    # Netzladung der Hausbatterie (``Forderungen.netz_begrenzung``).
+    auto_netz_kw: float = 0.0
+    auto_netz_bis: str | None = None
     # Ladeziel zum Ende der PV-Zeit in Prozent; 0 = aus (siehe HAConfig.ladeziel)
     ladeziel_pct: float = 0.0
     # „Vormittags bevorzugt netzdienlich": bis zu dieser Stunde (Ortszeit,
@@ -805,21 +813,11 @@ class HAConfig:
             0.0, min(inputs.battery_free_kwh - ueber_dem_deckel, self.battery_capacity)
         )
         self.battery_power_limit = inputs.battery_power_limit_kw
-        # Auto als Batterie: das Fenster des Autos kommt in kWh dazu — nur
-        # in den drei Werten, die opt() liest. Die Hausbatterie allein
-        # bleibt in ``haus_*``; nach dem Lösen teilt ``solve`` den Plan
-        # wieder auf (Auto zuletzt laden, zuerst entladen) und stellt die
-        # Hauswerte zurück, damit Ladestand, Gründe und Termine wie bisher
-        # für die Hausbatterie gelten.
-        self.haus_kapazitaet = self.battery_capacity
-        self.haus_frei = self.battery_free
-        self.haus_leistung = self.battery_power_limit
-        self.auto_kapazitaet = max(0.0, float(inputs.auto_kapazitaet_kwh or 0.0))
-        self.auto_inhalt = min(self.auto_kapazitaet, max(0.0, float(inputs.auto_inhalt_kwh or 0.0)))
-        if self.auto_kapazitaet > 0:
-            self.battery_capacity += self.auto_kapazitaet
-            self.battery_free += self.auto_kapazitaet - self.auto_inhalt
-            self.battery_power_limit += max(0.0, float(inputs.auto_leistung_kw or 0.0))
+        # Auto als Batterie zählt hier NICHT mit (bis 2.1.104 kam sein
+        # Fenster auf Kapazität, Inhalt und Leistung): Dann erfüllte der
+        # Auto-Inhalt Ladeziel und Mindestladung, der Plan exportierte
+        # Auto-Energie, und ohne Rückspeisen hob es die Batterieleistung.
+        # ``solve`` senkt stattdessen den Hausverbrauch (``haus_deckung``).
         self.ac_limit = inputs.ac_limit_kw
         self.battery_cost = inputs.battery_cost
         # Heizstab als bewertete Senke (siehe chamo.opt). Alle drei Werte
@@ -883,6 +881,44 @@ class HAConfig:
 
     # -- Zeitreihen ----------------------------------------------------
 
+    def _auto_abziehen(self, serie):
+        """Auto als Batterie: den Teil des Hausverbrauchs abziehen, den das
+        Auto deckt (``haus_deckung``), im Raster von opt().
+
+        Gerechnet auf genau den Werten, die opt() nach dem Interpolieren
+        sieht (dieselbe ``resample().interpolate()``-Zeile, Verbrauch und PV
+        zusammen) — auf den Stützpunkten allein läge die lineare
+        Interpolation zwischen einem Defizit- und einem Überschusspunkt
+        unter der PV, und das LP exportierte Auto-Energie. Gedeckt wird nur
+        ``Verbrauch − PV·η``: das LP sieht dort danach keinen Überschuss.
+        """
+        self.auto_deckung = None
+        inhalt = float(self._inputs.auto_inhalt_kwh or 0.0)
+        leistung = float(self._inputs.auto_leistung_kw or 0.0)
+        if inhalt <= 0.05 or leistung <= 0:
+            return serie
+        import pandas as pd
+
+        from .ambibox.auto_batterie import haus_deckung
+
+        raster = pd.DataFrame({
+            "c": serie, "p": self.forecast._build(),
+        }).resample(pd.Timedelta(seconds=self.time_res)).interpolate(
+            limit_direction="backward"
+        ).dropna()
+        if raster.empty:
+            return serie
+        abfahrt = _iso_oder_none((self._inputs.auto_info or {}).get("abfahrt"))
+        deckung = haus_deckung(
+            list(raster.index), [float(v) for v in raster["c"]],
+            [float(v) * self.ac_efficiency for v in raster["p"]],
+            inhalt, leistung, float(self.time_res), abfahrt,
+        )
+        if not any(d > 1e-6 for d in deckung):
+            return serie
+        self.auto_deckung = pd.Series(deckung, index=raster.index)
+        return raster["c"] - self.auto_deckung
+
     def consumption(self, start_time):
         if self._consumption_series is None:
             import pandas as pd
@@ -914,6 +950,7 @@ class HAConfig:
             # Formel schon mit max(0, …); hier ist der Pfad ins LP.
             if self.ac_limit and self.ac_limit > 0:
                 serie = serie.clip(upper=float(self.ac_limit))
+            serie = self._auto_abziehen(serie)
             self._consumption_series = serie
         return self._consumption_series.loc[start_time:]
 
@@ -1165,6 +1202,8 @@ class HAConfig:
             kappung_kw=kappung,
             kappung_standard_kw=float(info.get("grenze_kw") or 0.0),
             sicherheit_kw=SICHERHEIT_KW,
+            auto_netz_kw=float(i.auto_netz_kw or 0.0),
+            auto_netz_bis=_iso_oder_none(i.auto_netz_bis),
             kapazitaet_echt_kwh=float(i.battery_capacity_kwh),
             boden_basis_pct=i.min_soc_basis_pct,
             boden_pct=float(i.min_soc_pct),
@@ -2067,26 +2106,28 @@ def _auto_fuer_plan(hass, data, config, stamps, consumption, production):
     regelt niemand das Auto, ein Plan mit ihm rechnete gegen eine Batterie,
     die es nicht gibt.
     """
-    from .ambibox.auto_batterie import einstellung, plan_beitrag
+    from .ambibox.auto_batterie import einstellung, netz_bedarf, plan_beitrag
     from .power_readings import finde_ambibox
 
     e = einstellung(config)
     if not e.gueltig or not _steuert_gerade(data):
-        return None
+        return None, None
     try:
         controller = finde_ambibox(hass, config)
         if controller is None or not controller.auto_verfuegbar:
-            return None
+            return None, None
         z = controller.zustand
-        return plan_beitrag(
+        beitrag = plan_beitrag(
             e, z.soc_pct, z.max_charge_kw,
             z.max_discharge_kw if z.bidirektional_faehig else 0.0,
             controller.abfahrt(),
             list(stamps), list(consumption), list(production),
         )
+        netz = netz_bedarf(e, z.soc_pct, z.max_charge_kw, stamps[0]) if stamps else None
+        return beitrag, netz
     except Exception:  # noqa: BLE001 — ohne Auto plant es wie bisher
         _LOGGER.debug("Auto als Batterie: Beitrag nicht bestimmbar", exc_info=True)
-        return None
+        return None, None
 
 
 def _steuert_gerade(data: dict) -> bool:
@@ -3531,7 +3572,9 @@ async def async_collect_inputs(
         if bezug_reihe is not None:
             bezug_vorzug = eeg_bezug_vorzug(config, stamps, eeg_bedarf, eeg_ols_bezug)
 
-    auto_beitrag = _auto_fuer_plan(hass, data, config, stamps, consumption, production)
+    auto_beitrag, auto_netz = _auto_fuer_plan(
+        hass, data, config, stamps, consumption, production
+    )
 
     inputs = ScheduleInputs(
         start=start,
@@ -3589,6 +3632,8 @@ async def async_collect_inputs(
         auto_inhalt_kwh=auto_beitrag.inhalt_kwh if auto_beitrag else 0.0,
         auto_leistung_kw=auto_beitrag.leistung_kw if auto_beitrag else 0.0,
         auto_info=auto_beitrag.info if auto_beitrag else None,
+        auto_netz_kw=auto_netz[0] if auto_netz else 0.0,
+        auto_netz_bis=auto_netz[1].isoformat() if auto_netz else None,
         ladeziel_pct=ladeziel,
         netzdienlich_bis_stunde=netzdienlich_bis,
         netzdienlich_bonus=netzdienlich_bonus,
@@ -3691,7 +3736,7 @@ _ENDLICH_SKALARE = (
     "consumption_price", "consumption_price_snap", "consumption_price_winap",
     "battery_cost", "min_soc_pct", "max_soc_pct", "ladeziel_pct", "worst_case_factor",
     "netzdienlich_bonus", "netzladen_max_kw", "netzladen_netzgrenze_kw", "netzladen_vorteil",
-    "spitzenreserve_netz_kw",
+    "spitzenreserve_netz_kw", "auto_inhalt_kwh", "auto_leistung_kw", "auto_netz_kw",
     "heizstab_max_kw", "heizstab_waermewert", "heizstab_budget_kwh",
 )
 _ENDLICH_REIHEN = (
@@ -3917,31 +3962,27 @@ def netzladung_kw(slot: dict, ac_efficiency: float) -> float:
     return round(wert, 4) if wert > 0.005 else 0.0
 
 
-def _auto_aufteilen(config: "HAConfig", table) -> tuple[list[float], list[float]]:
-    """Plan der gemeinsamen Batterie auf Haus und Auto aufteilen.
+def _iso_oder_none(wert) -> datetime | None:
+    try:
+        return datetime.fromisoformat(wert) if wert else None
+    except (TypeError, ValueError):
+        return None
 
-    Schreibt die Haus-Anteile in ``battery``/``battery_p`` zurück (so rechnet
-    alles danach — Ladestand, Netzladung, Gründe, Executor — mit der
-    Hausbatterie wie ohne Auto) und stellt ``config`` auf die Hauswerte
-    zurück. Rückgabe: Auto-Leistung (positiv = entladen) und Auto-Inhalt je
-    Slot.
-    """
-    from .ambibox.auto_batterie import lifo_aufteilen
 
-    gesamt = [config.battery_capacity - float(v) for v in table["battery"]]
-    haus, auto, hp, ap = lifo_aufteilen(
-        gesamt,
-        [float(v) for v in table["battery_p"]],
-        config.haus_kapazitaet,
-        config.haus_kapazitaet - config.haus_frei,
-        config.auto_inhalt,
-    )
-    table["battery"] = [config.haus_kapazitaet - h for h in haus]
-    table["battery_p"] = hp
-    config.battery_capacity = config.haus_kapazitaet
-    config.battery_free = config.haus_frei
-    config.battery_power_limit = config.haus_leistung
-    return ap, auto
+def _auto_spalten(inputs: "ScheduleInputs", deckung, stempel_slots) -> tuple[list[float], list[float]]:
+    """Auto-Leistung (positiv = entladen) und -Inhalt (kWh am Auto) je Slot,
+    aus der Deckung im Raster von opt()."""
+    from .ambibox.auto_batterie import ENTLADE_WIRKUNGSGRAD
+
+    schritt_h = float(inputs.time_res_s or 900) / 3600.0
+    inhalt = float(inputs.auto_inhalt_kwh or 0.0)
+    ap, inh = [], []
+    for t in stempel_slots:
+        kw = float(deckung.get(t, 0.0) or 0.0)
+        inhalt = max(0.0, inhalt - kw * schritt_h / ENTLADE_WIRKUNGSGRAD)
+        ap.append(kw)
+        inh.append(inhalt)
+    return ap, inh
 
 
 def solve(inputs: ScheduleInputs) -> dict[str, Any]:
@@ -3961,9 +4002,14 @@ def solve(inputs: ScheduleInputs) -> dict[str, Any]:
     started = time.monotonic()
     table = chamo_opt.opt(config, inputs.start)
     duration_ms = int((time.monotonic() - started) * 1000)
+    # Auto als Batterie: sein Inhalt senkt den Hausverbrauch, den opt()
+    # sieht (``HAConfig._auto_abziehen``). Alles danach (Forderungen,
+    # Referenz, Gewinn, die Spalte ``consumption`` der Slots) rechnet mit dem
+    # Rest — Hausverbrauch minus ``auto_p``, die Bilanz PV + Batterie + Netz
+    # geht so weiter auf.
     auto_spalten = None
-    if config.auto_kapazitaet > 0:
-        auto_spalten = _auto_aufteilen(config, table)
+    if getattr(config, "auto_deckung", None) is not None:
+        auto_spalten = _auto_spalten(inputs, config.auto_deckung, list(table.index))
     # Dieselbe Bedingung wie ``heizstab_aktiv`` in chamo/model_lp_highs.py.
     heizstab_im_lp = (
         inputs.heizstab_max_kw > 0
@@ -4005,6 +4051,7 @@ def solve(inputs: ScheduleInputs) -> dict[str, Any]:
         if auto_spalten is not None:
             slot["auto_p"] = round(auto_spalten[0][len(slots)], 4)
             slot["auto_kwh"] = round(auto_spalten[1][len(slots)], 3)
+
         slots.append(slot)
     # Puffertemperatur je Slot — Nachrechnung aus der geplanten Wärme, das
     # LP bleibt davon unberührt.

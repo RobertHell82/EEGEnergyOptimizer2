@@ -180,6 +180,14 @@ def sonnenuntergang(tag, breite: float, laenge: float, zone) -> datetime | None:
 # ---------------------------------------------------------------------------
 
 
+def _vor(t, grenze) -> bool:
+    """``t < grenze``; naiv gegen zeitzonenbehaftet zählt als nein."""
+    try:
+        return t < grenze
+    except TypeError:
+        return False
+
+
 @dataclass
 class Akku:
     """Die Batterie im Modellfenster, wie ``HAConfig`` sie ``opt()`` gibt."""
@@ -220,6 +228,11 @@ class Vorgaben:
     kappung_kw: dict = field(default_factory=dict)
     kappung_standard_kw: float = 0.0
     sicherheit_kw: float = 0.3
+    # Auto als Batterie: Laden des Autos aus dem Netz unter seinem
+    # Mindestladezustand (kW bis ``auto_netz_bis``). Zählt an der
+    # Zählergrenze wie Hauslast — das Auto hat dort Vorrang.
+    auto_netz_kw: float = 0.0
+    auto_netz_bis: datetime | None = None
     # Für die Reserve in kWh im Modellfenster: echte Kapazität, Boden ohne
     # Reserve und Boden des Modells in Prozent.
     kapazitaet_echt_kwh: float = 0.0
@@ -523,6 +536,8 @@ class Forderungen:
         haus = haus if haus is not None and len(haus) == self.n else self.lage.haus
         for t, h in zip(self.lage.stempel, haus):
             erlaubt, quelle, wert = max_kw, None, max_kw
+            if v.auto_netz_kw > 0 and v.auto_netz_bis is not None and _vor(t, v.auto_netz_bis):
+                h = h + v.auto_netz_kw
             if v.reserve_aktiv:
                 grenze = v.kappung_kw.get(int(t.timestamp()), v.kappung_standard_kw)
                 if grenze - v.sicherheit_kw - h < erlaubt:
