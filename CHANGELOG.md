@@ -12,6 +12,8 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [2.1.107] - 2026-12-15
+
 ### Geändert
 
 - **Ladeleistung unter dem Mindestladezustand: Vorgabe 6 kW** statt 3,7 kW. Ein schon gespeicherter Wert bleibt.
