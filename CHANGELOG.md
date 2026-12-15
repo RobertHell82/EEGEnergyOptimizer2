@@ -12,6 +12,14 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Geändert
+
+- **Ladeleistung unter dem Mindestladezustand: Vorgabe 6 kW** statt 3,7 kW. Ein schon gespeicherter Wert bleibt.
+
+### Behoben
+
+- **Auto als Batterie: nur ein Regler sichtbar.** Die allgemeine Gestaltung der Eingabefelder gab den drei übereinanderliegenden Reglern Hintergrund und Rahmen; der oberste verdeckte die beiden anderen und die Farbleiste.
+
 ## [2.1.106] - 2026-12-15
 
 Zweites Review von „Auto als Batterie“ und der Wallbox-Anbindung.

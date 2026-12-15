@@ -144,3 +144,26 @@ test("kein Dashboard-Render, solange ein Wallbox-Feld den Fokus hat", () => {
   assert.equal(inner, 2);
   assert.equal(p._wallboxFeldAufschub, null);
 });
+
+test("Regler: die allgemeine Feld-Regel trifft keine Range-Regler", async () => {
+  // Bis 2.1.106 gab `.field-group input:not([type=checkbox])` (spezifischer
+  // als .auto-regler-input) jedem Regler Hintergrund, Rahmen und Breite —
+  // der oberste verdeckte die anderen beiden und die Farbleiste.
+  const fs = await import("node:fs");
+  const datei = process.env.EEG_PANEL_DATEI
+    ?? new URL("../../custom_components/eeg_energy_optimizer/frontend/eeg-optimizer-panel.js", import.meta.url);
+  const src = fs.readFileSync(datei, "utf8");
+  const regeln = [...src.matchAll(/([^{}]*\.field-group input[^{}]*)\{/g)].map((m) => m[1]);
+  assert.ok(regeln.length > 0);
+  for (const r of regeln) {
+    if (/background|border|padding/.test(src.slice(src.indexOf(r) + r.length, src.indexOf("}", src.indexOf(r))))) {
+      assert.match(r, /:not\(\[type="range"\]\)/, `Regel trifft Range-Regler: ${r.trim()}`);
+    }
+  }
+});
+
+test("Ladeleistung unter dem Mindestladezustand: Vorgabe 6 kW", () => {
+  const p = neuesPanel();
+  const html = p._autoBatterieFelder({ auto_batterie: true }, "settings_");
+  assert.match(html, /data-field="settings_auto_netz_kw" data-leer="vorgabe" value="6"/);
+});
