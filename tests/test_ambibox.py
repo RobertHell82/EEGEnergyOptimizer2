@@ -418,9 +418,8 @@ def test_status_enthaelt_anbindung_und_fahrzeug():
     controller = AmbiboxController(MagicMock(), config, _treiber(_standardblock()))
     status = controller.status()
     assert status["enabled"] is True
-    assert status["host"] == "192.168.1.70"
+    assert "host" not in status and "port" not in status  # nur für Admins (get_config)
     assert status["connector"] == 2
-    assert status["port"] == 502
     assert "soc_pct" in status and "richtung" in status
 
 
@@ -1185,10 +1184,15 @@ async def test_treiber_schreibt_ess_an_4000():
 
 
 def _nachlauf_box(controller, *, kw, richtung="laden", ess_state=3):
+    """Eine frische Messung der Box: Zustand setzen und als neuen
+    Lesevorgang zählen (der Nachlauf wertet nur neue Messungen)."""
     z = controller._zustand
     z.leistung_kw = kw
     z.richtung = richtung if kw else "aus"
     z.ess_state = ess_state
+    controller._gelesen = True
+    controller._lese_nr += 1
+    controller._gelesen_um = time.monotonic()
 
 
 async def _gestoppt_im_nachlauf(stoerung=None, eintraege=None):
@@ -1211,7 +1215,7 @@ async def test_nachlauf_schreibt_weiter_null_bis_sidos_freigibt():
 
     # Frist vorbei, nichts fließt, sidOS steuerbar → Nachlauf zu Ende
     controller._nachlauf_seit -= 30
-    _nachlauf_box(controller, kw=0.0, ess_state=0)
+    _nachlauf_box(controller, kw=0.0, ess_state=0)  # gelesen nach der Frist
     controller._treiber.async_write_ess_target_power.reset_mock()
     await controller.async_keepalive()
     controller._treiber.async_write_ess_target_power.assert_not_awaited()
@@ -1231,8 +1235,12 @@ async def test_nachlauf_stoppt_hart_wenn_die_box_weiterlaedt():
     controller._treiber.async_stop_charge.assert_not_awaited()
 
     controller._nachlauf_seit -= 30
+    _nachlauf_box(controller, kw=9.8)  # erste Messung nach der Frist
     await controller.async_keepalive()
     controller._treiber.async_stop_charge.assert_not_awaited()  # erst eine Messung
+    await controller.async_keepalive()  # derselbe Lesevorgang zählt nicht doppelt
+    controller._treiber.async_stop_charge.assert_not_awaited()
+    _nachlauf_box(controller, kw=9.8)  # zweite Messung
     await controller.async_keepalive()
     controller._treiber.async_stop_charge.assert_awaited_once()
     controller._treiber.async_write_target_power.assert_awaited_with(0)
@@ -1268,8 +1276,24 @@ async def test_ohne_laufenden_test_kein_nachlauf():
     assert controller._nachlauf_bis is None
 
 
-async def test_beenden_im_nachlauf_stoppt_hart():
+async def test_beenden_im_nachlauf_stoppt_hart_nur_wenn_die_box_weiterlief():
+    """Randhinweis Review 1: Mit bestätigten 0 W kein Stop Charge beim
+    Entladen (sonst bei jedem Speichern der Einstellungen); hat der Nachlauf
+    aber schon gemessen, dass die Box weiterläuft, bleibt der harte Stopp."""
     controller = await _gestoppt_im_nachlauf()
+    await controller.async_shutdown()
+    controller._treiber.async_stop_charge.assert_not_awaited()
+    controller._treiber.async_write_ess_target_power.assert_awaited_with(0)
+
+    controller = await _gestoppt_im_nachlauf()
+    controller._nachlauf_treffer = 1
+    await controller.async_shutdown()
+    controller._treiber.async_stop_charge.assert_awaited_once()
+
+
+async def test_beenden_ohne_bestaetigte_null_stoppt_hart():
+    controller = await _gestoppt_im_nachlauf()
+    controller._treiber.async_write_ess_target_power = AsyncMock(return_value=False)
     await controller.async_shutdown()
     controller._treiber.async_stop_charge.assert_awaited_once()
 

@@ -136,6 +136,22 @@ ESS_OFF_LIMIT_CHARGE = 8         # uint32 W
 ESS_OFF_LIMIT_DISCHARGE = 10     # uint32 W
 ESS_HOLDING_LENGTH = 12
 
+# --------------------------------------------------------------------------
+# Zeitverhalten des Clients
+# --------------------------------------------------------------------------
+# pymodbus wartet ohne Vorgabe 3 s je Versuch und wiederholt dreimal — eine
+# stumme Box (TCP steht, keine Antwort) hielt so jede Abfrage 12 s an der
+# Sperre, und ein Stopp aus dem Panel wartete hinter dem ganzen Rückstau
+# (gemessen mit pymodbus 3.13: 24 s). Lese- und Nachschreibtakt wiederholen
+# ohnehin; ein Zugriff darf darum höchstens MODBUS_TIMEOUT_S kosten.
+MODBUS_TIMEOUT_S = 2.0
+MODBUS_RETRIES = 0
+# Leistungsgrenzen ab diesem Wert gelten als „nicht gemeldet“ (0xFFFFFFFF
+# bzw. alles über int32 ist bei Modbus-Geräten üblicher Platzhalter).
+U32_PLATZHALTER_AB = 0x7FFFFFFF
+INT32_MIN = -(2 ** 31)
+INT32_MAX = 2 ** 31 - 1
+
 
 def _slave_kw(client: Any, unit_id: int) -> dict:
     """Passenden Parameternamen für die aktive pymodbus-Version wählen.
@@ -214,11 +230,37 @@ def read_u32(regs: list[int], offset: int) -> int | None:
     return None if raw is None else int(struct.unpack(">I", raw)[0])
 
 
+def read_u32_leistung(regs: list[int], offset: int) -> int | None:
+    """Leistungsgrenze (uint32, W); ein Platzhalterwert ist „nicht gemeldet“."""
+    value = read_u32(regs, offset)
+    if value is None or value >= U32_PLATZHALTER_AB:
+        return None
+    return value
+
+
 def read_bool(regs: list[int], offset: int) -> bool | None:
     """Wahrheitswert — im Dokument als eigener Typ geführt, auf dem Draht
     aber dieselben zwei Register wie alles andere."""
     value = read_u32(regs, offset)
     return None if value is None else bool(value)
+
+
+def _neuer_client(host: str, port: int) -> Any:
+    """Client mit kurzer Frist und ohne eigene Wiederholungen (siehe
+    MODBUS_TIMEOUT_S); ältere pymodbus-Stände ohne ``retries`` bekommen
+    wenigstens die Frist."""
+    try:
+        return AsyncModbusTcpClient(
+            host, port=port, timeout=MODBUS_TIMEOUT_S, retries=MODBUS_RETRIES
+        )
+    except TypeError:
+        return AsyncModbusTcpClient(host, port=port, timeout=MODBUS_TIMEOUT_S)
+
+
+def _code(result: Any) -> str:
+    """„ (Code n)“, wenn die Antwort einen Modbus-Exception-Code trägt."""
+    code = getattr(result, "exception_code", None)
+    return f" (Code {code})" if isinstance(code, int) else ""
 
 
 class AmbiboxModbus:
@@ -247,6 +289,14 @@ class AmbiboxModbus:
         self.last_error: str | None = None
         self.last_success: float | None = None
         self.read_failures = 0
+        # Schreib- und Verbindungsfehler beim Schreiben zählen getrennt:
+        # Die Verfügbarkeit der Anzeige hängt nur am Lesen — ein abgewiesener
+        # Sollwert ließ sonst die Auto-Sensoren kippen, und die Ladeleistung
+        # fiel in den Hausverbrauch.
+        self.write_failures = 0
+        # Art des letzten Fehlers (connect/read/write) ohne Adresse — für die
+        # Telemetrie, die weder Host noch Port tragen darf.
+        self.last_error_art: str | None = None
         # Zahl der Schreibvorgänge — für die Diagnose interessant, weil an
         # dieser Wallbox nur auf ausdrückliche Anweisung geschrieben wird.
         self.writes = 0
@@ -291,25 +341,26 @@ class AmbiboxModbus:
 
     # -- Verbindung -------------------------------------------------------
 
-    async def async_connect(self) -> bool:
+    async def async_connect(self, lesend: bool = True) -> bool:
         """Verbinden, wenn nötig. Ein Versuch je Aufruf — der Lesetakt
         wiederholt ohnehin, ein Retry-Sturm brächte nur Wartezeit im
         Event-Loop."""
         if self.connected:
             return True
         if AsyncModbusTcpClient is None:
-            self._record_error("connect", "pymodbus ist nicht installiert")
+            self._record_error("connect", "pymodbus ist nicht installiert", lesend)
             return False
         self._close_client()
         try:
-            self._client = AsyncModbusTcpClient(self._host, port=self._port)
+            self._client = _neuer_client(self._host, self._port)
             await self._client.connect()
         except Exception as exc:  # noqa: BLE001 — jeder Fehler ist „nicht erreichbar"
-            self._record_error("connect", exc)
+            self._record_error("connect", exc, lesend)
             self._close_client()
             return False
         if not self.connected:
-            self._record_error("connect", f"keine Verbindung zu {self._host}:{self._port}")
+            # Ohne Adresse: der Text landet im Panel und in der Telemetrie.
+            self._record_error("connect", "keine Verbindung", lesend)
             return False
         _LOGGER.debug("Ambibox: verbunden mit %s:%s", self._host, self._port)
         return True
@@ -351,7 +402,9 @@ class AmbiboxModbus:
                 self._close_client()
                 return None
             if result is None or result.isError():
-                self._record_error("read", f"Modbus-Fehler an Adresse {self.input_base}")
+                self._record_error(
+                    "read", f"Modbus-Fehler an Adresse {self.input_base}{_code(result)}"
+                )
                 return None
             regs = list(getattr(result, "registers", []) or [])
             if len(regs) < INPUT_LENGTH:
@@ -395,8 +448,14 @@ class AmbiboxModbus:
     async def _async_nebenlesen(
         self, methode: str, adresse: int, anzahl: int
     ) -> list[int] | None:
+        """Zusatzblock auf der bestehenden Verbindung.
+
+        Kein eigener Verbindungsaufbau: Der Hauptblock hat eben verbunden;
+        ist die Verbindung danach weg, kostete jeder der drei Zusatzblöcke
+        sonst einen eigenen Verbindungsversuch an einer toten Box.
+        """
         async with self._lock:
-            if not await self.async_connect():
+            if not self.connected:
                 return None
             try:
                 result = await getattr(self._client, methode)(
@@ -406,25 +465,33 @@ class AmbiboxModbus:
                 )
             except Exception:  # noqa: BLE001
                 _LOGGER.debug("Ambibox: Register ab %d nicht lesbar", adresse, exc_info=True)
+                # Wie beim Hauptblock: nach einem Transportfehler neu aufbauen.
+                self._close_client()
                 return None
             if result is None or result.isError():
                 return None
             regs = list(getattr(result, "registers", []) or [])
             return regs if len(regs) >= anzahl else None
 
-    def _record_error(self, wo: str, exc: Exception | str) -> None:
-        self.read_failures += 1
+    def _record_error(self, wo: str, exc: Exception | str, lesend: bool = True) -> None:
+        if lesend:
+            self.read_failures += 1
+            folge = self.read_failures
+        else:
+            self.write_failures += 1
+            folge = self.write_failures
         self.last_error = f"{wo}: {exc}"
+        self.last_error_art = wo
         # Nur der erste Fehler einer Serie ist eine Meldung wert — danach
         # steht dieselbe Zeile sonst alle 15 Sekunden im Protokoll.
-        if self.read_failures == 1:
+        if folge == 1:
             _LOGGER.warning(
                 "Ambibox %s:%s — %s", self._host, self._port, self.last_error
             )
         else:
             _LOGGER.debug(
                 "Ambibox %s:%s — %s (Fehler %d in Folge)",
-                self._host, self._port, self.last_error, self.read_failures,
+                self._host, self._port, self.last_error, folge,
             )
 
     # -- Schreiben ---------------------------------------------------------
@@ -441,7 +508,7 @@ class AmbiboxModbus:
         """Einen 32-Bit-Wert in einen Holding-Block schreiben (Vorgabe: EV
         Charger)."""
         async with self._lock:
-            if not await self.async_connect():
+            if not await self.async_connect(lesend=False):
                 return False
             hoch, niedrig = struct.unpack(">HH", roh)
             werte = [niedrig, hoch]
@@ -453,13 +520,20 @@ class AmbiboxModbus:
                     **_slave_kw(self._client, self._unit_id),
                 )
             except Exception as exc:  # noqa: BLE001
-                self._record_error("write", exc)
+                self._record_error("write", exc, lesend=False)
                 self._close_client()
                 return False
             if result is None or result.isError():
-                self._record_error("write", f"Modbus-Fehler an Adresse {adresse}")
+                # Der Exception-Code unterscheidet „Wert außerhalb“ (3) von
+                # „Adresse unbekannt“ (2) oder „Gerät beschäftigt“ (6) — genau
+                # die Auskunft, die der Handtest liefern soll.
+                self._record_error(
+                    "write", f"Modbus-Fehler an Adresse {adresse}{_code(result)}",
+                    lesend=False,
+                )
                 return False
             self.writes += 1
+            self.write_failures = 0
             _LOGGER.debug(
                 "Ambibox: Adresse %d = %s geschrieben", adresse, werte
             )
@@ -472,9 +546,23 @@ class AmbiboxModbus:
         als Laden versteht, ist nicht dokumentiert und steht deshalb in der
         Konfiguration (siehe controller.ambibox_charge_sign).
         """
+        if not self._int32_ok(watts):
+            return False
         return await self._async_write32(
             OFF_TARGET_POWER, struct.pack(">i", int(watts))
         )
+
+    def _int32_ok(self, watts: int) -> bool:
+        """Ein Sollwert außerhalb int32 ließe ``struct.pack`` werfen —
+        abweisen wie einen Schreibfehler, statt eine Ausnahme zu werfen."""
+        try:
+            w = int(watts)
+        except (TypeError, ValueError, OverflowError):
+            w = None
+        if w is None or not INT32_MIN <= w <= INT32_MAX:
+            self._record_error("write", "Sollwert außerhalb des Wertebereichs", lesend=False)
+            return False
+        return True
 
     async def async_wake_up(self) -> bool:
         """Die Wallbox aufwecken (nur der Wert 1 ist zulässig)."""
@@ -489,6 +577,8 @@ class AmbiboxModbus:
     async def async_write_ess_target_power(self, watts: int) -> bool:
         """Leistungssollwert am ESS-Block (int32, Watt; Vorzeichen wie oben
         vom Aufrufer)."""
+        if not self._int32_ok(watts):
+            return False
         return await self._async_write32(
             ESS_OFF_TARGET_POWER, struct.pack(">i", int(watts)),
             basis=self.ess_holding_base,

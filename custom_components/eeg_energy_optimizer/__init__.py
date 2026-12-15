@@ -1900,11 +1900,24 @@ async def _aufraeumen_nach_abbruch(hass: HomeAssistant, entry: ConfigEntry) -> N
         await _stilllegen(data)
     except Exception:  # noqa: BLE001 — Aufräumen darf das Neuladen nicht kippen
         _LOGGER.debug("Abbruch: Stilllegen fehlgeschlagen", exc_info=True)
-    for abmelden in data.pop("sensor_takte", None) or []:
+    for abmelden in (data.pop("sensor_takte", None) or []) + (
+        data.pop("ambibox_takte", None) or []
+    ):
         try:
             abmelden()
         except Exception:  # noqa: BLE001
             _LOGGER.debug("Abbruch: Sensor-Takt nicht abgemeldet", exc_info=True)
+    # Die Ambibox des abgebrochenen Setups: Lese- und Nachschreibtakt sind
+    # oben abgemeldet, hier Handtest/Automatik auf 0 W und die Verbindung zu
+    # — sonst schriebe der alte Controller neben dem neuen weiter, oder ein
+    # gesetzter Sollwert bliebe ohne Nachschreiben stehen, bis die Box in
+    # ihren Watchdog („Fehler“) läuft.
+    ambibox = data.get("ambibox")
+    if ambibox is not None:
+        try:
+            await ambibox.async_shutdown()
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Abbruch: Ambibox nicht stillgelegt", exc_info=True)
     for plattform in PLATFORMS:
         try:
             modul = importlib.import_module(f"homeassistant.components.{plattform}")
@@ -3002,12 +3015,19 @@ async def _async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 async def _ambibox_keepalive(_now=None):
                     await ambibox.async_keepalive()
 
-                entry.async_on_unload(async_track_time_interval(
-                    hass, _ambibox_lesen, timedelta(seconds=AMBIBOX_READ_INTERVAL_S)
-                ))
-                entry.async_on_unload(async_track_time_interval(
-                    hass, _ambibox_keepalive, timedelta(seconds=AMBIBOX_KEEPALIVE_S)
-                ))
+                # Die Abmelder zusätzlich in ``data``: Bricht HA das Setup ab,
+                # meldet ``_aufraeumen_nach_abbruch`` sie selbst ab.
+                ambibox_takte = [
+                    async_track_time_interval(
+                        hass, _ambibox_lesen, timedelta(seconds=AMBIBOX_READ_INTERVAL_S)
+                    ),
+                    async_track_time_interval(
+                        hass, _ambibox_keepalive, timedelta(seconds=AMBIBOX_KEEPALIVE_S)
+                    ),
+                ]
+                hass.data[DOMAIN][entry.entry_id]["ambibox_takte"] = ambibox_takte
+                for abmelden in ambibox_takte:
+                    entry.async_on_unload(abmelden)
                 hass.async_create_task(ambibox.async_lesen())
 
             # Run initial cycle immediately — sensors are already populated

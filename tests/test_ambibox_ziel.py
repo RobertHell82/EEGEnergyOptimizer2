@@ -112,6 +112,9 @@ async def test_laden_endet_am_ziel():
 
     await _soc_setzen(controller, 80)
     await controller.async_keepalive()
+    assert controller.manuell_aktiv is True  # erst eine Messung am Ziel
+    await _soc_setzen(controller, 80.1)
+    await controller.async_keepalive()
     assert controller.manuell_aktiv is False
     controller._treiber.async_write_ess_target_power.assert_awaited_with(0)
     assert any(z == "Wallbox: Handtest beendet" and "Ziel-Ladestand erreicht" in g
@@ -137,6 +140,9 @@ async def test_entladen_endet_am_ziel():
     controller._treiber.async_read_block = AsyncMock(return_value=_standardblock({
         mb.OFF_SOC: ("f", 49.0), mb.OFF_BATTERY_STATE: ("I", 3),
     }))
+    await controller.async_lesen()
+    await controller.async_keepalive()
+    assert controller.manuell_aktiv is True  # erst eine Messung am Ziel
     await controller.async_lesen()
     await controller.async_keepalive()
     assert controller.manuell_aktiv is False
