@@ -87,6 +87,10 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+# Auto als Batterie: so viel Hausdefizit (kW) bleibt je Slot ungedeckt, damit
+# ein vom Auto gedeckter Slot für opt() eindeutig Defizit bleibt (1 W).
+AUTO_DECKUNG_REST_KW = 0.001
+
 try:
     from homeassistant.util import dt as dt_util
 
@@ -890,7 +894,12 @@ class HAConfig:
         zusammen) — auf den Stützpunkten allein läge die lineare
         Interpolation zwischen einem Defizit- und einem Überschusspunkt
         unter der PV, und das LP exportierte Auto-Energie. Gedeckt wird nur
-        ``Verbrauch − PV·η``: das LP sieht dort danach keinen Überschuss.
+        ``Verbrauch − PV·η − AUTO_DECKUNG_REST_KW``: das LP sieht dort danach
+        keinen Überschuss. Der kleine Rest hält den Slot eindeutig im
+        Defizit — bis exakt null gedeckt rechnete opt() einen „Überschuss“
+        von ±1e-17, und ``pv_enden`` / das Nachtfenster des Netzladens
+        entschieden am Vorzeichen des Rundungsfehlers (Ladeziel-Termin
+        sprang von 17:15 auf 19:00, Review 15.12.2026).
         """
         self.auto_deckung = None
         inhalt = float(self._inputs.auto_inhalt_kwh or 0.0)
@@ -911,7 +920,8 @@ class HAConfig:
         abfahrt = _iso_oder_none((self._inputs.auto_info or {}).get("abfahrt"))
         deckung = haus_deckung(
             list(raster.index), [float(v) for v in raster["c"]],
-            [float(v) * self.ac_efficiency for v in raster["p"]],
+            [float(v) * self.ac_efficiency + AUTO_DECKUNG_REST_KW
+             for v in raster["p"]],
             inhalt, leistung, float(self.time_res), abfahrt,
         )
         if not any(d > 1e-6 for d in deckung):

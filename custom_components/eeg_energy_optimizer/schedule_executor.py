@@ -237,6 +237,12 @@ def _ohne_ueberschuss(slot: dict, grid_p: float) -> bool:
         pv = slot.get("PV")
         if pv is None:
             return False
+        # Deckt das Auto einen Teil des Hauses (Auto als Batterie), ist
+        # ``consumption`` nur der Rest — der Plan gibt dem Auto höchstens,
+        # was über PV·η hinausgeht, also bleibt PV·η stehen und PV (DC) läge
+        # immer knapp darüber. Überschuss gibt es in so einem Slot keinen.
+        if float(slot.get("auto_p") or 0.0) > _EPS_KW:
+            return True
         return float(pv) <= float(slot.get("consumption") or 0.0)
     except (TypeError, ValueError):
         return False
@@ -443,6 +449,10 @@ class ScheduleExecutor:
         self._heizstab_zuwachs_kw = 0.0
         self._auto_netz_sperre = 0
         self._auto_netz_angefragt = False
+        # Was das Auto unter seinem Mindestladezustand aus dem Netz laden
+        # will (kW, aus dem letzten Lauf) — die Netzladung der Hausbatterie
+        # macht ihm im nächsten Lauf Platz, bevor es startet.
+        self._auto_netz_vorrang_kw = 0.0
         self._deckel_fehlversuche = 0
         self._deckel_warten = 0
         # Für Status und Panel: was die Spitzenkappung in diesem Lauf sah.
@@ -1746,14 +1756,12 @@ class ScheduleExecutor:
             )
             if halten:
                 await self._entladedeckel_setzen(0.0, halten)
-                self._auto_deckel_lauf = (
-                    entlastung is not None and self._written_entladedeckel_kw is not None
-                )
+                self._auto_deckel_lauf = self._auto_deckel_haelt(entlastung)
             elif entlastung is not None:
                 await self._entladedeckel_setzen(
                     entlastung, "Auto lädt aus dem Netz — Hausbatterie nur fürs Haus"
                 )
-                self._auto_deckel_lauf = self._written_entladedeckel_kw is not None
+                self._auto_deckel_lauf = self._auto_deckel_haelt(entlastung)
             else:
                 await self._entladedeckel_aufheben()
             return
@@ -1804,9 +1812,7 @@ class ScheduleExecutor:
             # Deckel der Spitzenkappung, die Reserve bleibt also gewahrt.
             await self._entladedeckel_setzen(0.0, halten)
             self.spitzenkappung["deckel_kw"] = self._written_entladedeckel_kw
-            self._auto_deckel_lauf = (
-                entlastung is not None and self._written_entladedeckel_kw is not None
-            )
+            self._auto_deckel_lauf = self._auto_deckel_haelt(entlastung)
             return
         if not aktiv:
             if entlastung is not None:
@@ -1816,7 +1822,7 @@ class ScheduleExecutor:
                 await self._entladedeckel_setzen(
                     entlastung, "Auto lädt aus dem Netz — Hausbatterie nur fürs Haus"
                 )
-                self._auto_deckel_lauf = self._written_entladedeckel_kw is not None
+                self._auto_deckel_lauf = self._auto_deckel_haelt(entlastung)
             else:
                 await self._entladedeckel_aufheben()
             self.spitzenkappung["deckel_kw"] = self._written_entladedeckel_kw
@@ -1825,13 +1831,29 @@ class ScheduleExecutor:
             # Messung fehlt: Der Deckel bleibt, wie er ist.
             self.last_status = f"{self.last_status} · Spitzenkappung: {grund}"
             return
-        if entlastung is not None:
-            self._auto_deckel_lauf = self._written_entladedeckel_kw is not None
-            if entlastung < deckel:
-                deckel = entlastung
-                grund = f"{grund}; Auto lädt aus dem Netz"
+        if entlastung is not None and entlastung < deckel:
+            deckel = entlastung
+            grund = f"{grund}; Auto lädt aus dem Netz"
         await self._entladedeckel_setzen(deckel, f"Spitzenkappung: {grund}")
+        # Erst nach dem Schreiben (bis 2.1.105 davor): Ein Schreibfehler ließ
+        # sonst das Auto starten, während am Gerät der alte, höhere Deckel
+        # stand — die Hausbatterie lud das Auto bis dorthin mit.
+        self._auto_deckel_lauf = self._auto_deckel_haelt(entlastung)
         self.spitzenkappung["deckel_kw"] = self._written_entladedeckel_kw
+
+    def _auto_deckel_haelt(self, entlastung: float | None) -> bool:
+        """Steht ein Deckel, der die Hausbatterie aufs Haus begrenzt?
+
+        Nur ein in diesem Lauf bestätigter Wert zählt, und er darf nicht
+        über der Entlastung liegen (bis aufs Totband, in dem ein älterer
+        Wert stehen bleibt).
+        """
+        geschrieben = self._written_entladedeckel_kw
+        return (
+            entlastung is not None
+            and geschrieben is not None
+            and geschrieben <= entlastung + EXECUTOR_DISCHARGE_DEADBAND_KW
+        )
 
     async def _entladedeckel_setzen(self, deckel: float, text: str) -> None:
         """Entladedeckel schreiben — mit Totband, Bremse und Statuszeile.
@@ -2224,28 +2246,48 @@ class ScheduleExecutor:
             auto_laden = float(z.leistung_kw or 0.0) if z.richtung == "laden" else 0.0
         return round(max(0.0, -export - batt - auto_laden), 2)
 
-    def _auto_netz_obergrenze_kw(self, ist_laden_kw: float) -> float | None:
-        """Platz für das Netzladen des Autos unter der Zählergrenze.
+    def _zaehlergrenze_kw(self, auto_beteiligt: bool) -> float | None:
+        """Grenze am Zähler für Netzladung von Hausbatterie und Auto.
 
-        Grenzen: Spitzenkappung (− 0,3 kW) und die Netzgrenze des
-        Netzladens. Lädt die Hausbatterie gerade aus dem Netz, hat das Auto
-        Vorrang: ihr Anteil zählt als frei (sie bekommt im nächsten Lauf nur
-        den Rest, ``_auto_netz_last_kw``).
+        Die Netzgrenze des Netzladens, und die Spitzenkappung (− 0,3 kW) —
+        für die Hausbatterie mit deren Batterie-Stufe, sobald das Auto aus
+        dem Netz lädt aber schon mit dem bloßen Schalter: Sonst nahm das
+        Auto die ganze Grenze der Spitzenkappung, und die Hausbatterie, die
+        sie ohne Batterie-Stufe nicht kannte, lud ungekürzt daneben.
+        Dieselbe Grenze für beide, damit der Vorrang des Autos aufgeht.
         """
         grenzen = []
-        if self._spitzenkappung_an():
-            grenzen.append(self._grenze_jetzt_kw()[0] - SICHERHEIT_KW)
+        if spitzenkappung_batterie_aktiv(self._config, self._inverter) or (
+            auto_beteiligt and self._spitzenkappung_an()
+        ):
+            grenzen.append(max(0.0, self._grenze_jetzt_kw()[0] - SICHERHEIT_KW))
         netzgrenze = netzladen_netzgrenze_kw(self._config) or None
         if netzgrenze:
             grenzen.append(float(netzgrenze))
-        if not grenzen:
+        return min(grenzen) if grenzen else None
+
+    def _auto_netz_obergrenze_kw(
+        self, ist_laden_kw: float, vorrang: bool = True
+    ) -> float | None:
+        """Platz für das Netzladen des Autos unter der Zählergrenze.
+
+        Lädt die Hausbatterie gerade aus dem Netz, hat das Auto Vorrang:
+        Mit ``vorrang`` zählt ihr Anteil als frei — das ist, was das Auto
+        bekommt, sobald sie Platz gemacht hat (``_auto_netz_vorrang_kw``).
+        Ohne ``vorrang`` nur, was neben dem in diesem Lauf geschriebenen
+        Befehl der Hausbatterie frei ist: Sie gibt erst im nächsten Lauf
+        nach, und bis dahin lägen beide über der Grenze (bis 2.1.105 ein
+        Lauf mit Haus + Hausbatterie + Auto am Zähler).
+        """
+        grenze = self._zaehlergrenze_kw(auto_beteiligt=True)
+        if grenze is None:
             return None
-        grenze = min(grenzen)
         if self._active_kind == "grid_charge":
             haus = compute_house_load_kw(self._hass, self._config)
             pv = compute_pv_now_kw(self._hass, self._config)
             if haus is not None:
-                return grenze - max(0.0, haus - (pv or 0.0))
+                batterie = 0.0 if vorrang else float(self._written_grid_charge_kw or 0.0)
+                return grenze - max(0.0, haus + batterie - (pv or 0.0))
         export = compute_grid_export_kw(self._hass, self._config)
         if export is None:
             return 0.0
@@ -2258,8 +2300,13 @@ class ScheduleExecutor:
         Betreibers): mit Deckel-Treiber erst, wenn der Deckel-Schritt dieses
         Laufs sie gedeckelt hat (der Lauf davor fragt an); während einer
         Netzladung der Hausbatterie entlädt sie nicht. Ohne Deckel nur,
-        solange sie gemessen nicht entlädt — entlädt sie doch, 20 Läufe
-        Sperre.
+        solange sie gemessen nicht entlädt — auch vor dem ersten Start (bis
+        2.1.105 erst im laufenden Netzmodus: jeder Start lud das Auto 30 s
+        aus der Hausbatterie, nach jeder Sperre wieder); entlädt sie während
+        des Ladens, 20 Läufe Sperre.
+
+        Nur aufrufen, wenn das Laden sonst starten könnte — eine Anfrage
+        stellt den Deckel.
         """
         if self._active_kind == "grid_charge":
             return None
@@ -2276,8 +2323,9 @@ class ScheduleExecutor:
         batt = compute_battery_now_kw(self._hass, self._config)
         if batt is None:
             return "Batterieleistung nicht lesbar"
-        if -batt > 0.1 and getattr(controller, "_auto_modus", None) == "netz":
-            self._auto_netz_sperre = 20
+        if -batt > 0.1:
+            if getattr(controller, "_auto_modus", None) == "netz":
+                self._auto_netz_sperre = 20
             return "Hausbatterie entlädt und lässt sich nicht deckeln"
         return None
 
@@ -2289,9 +2337,11 @@ class ScheduleExecutor:
         schedule_state: dict | None,
     ) -> None:
         """Sollwert fürs Auto bestimmen — nach Wechselrichter und Heizstab."""
-        from .ambibox.auto_batterie import entscheiden
+        from .ambibox.auto_batterie import Entscheidung, entscheiden
 
         controller, e = self._auto_controller()
+        # Jeder Lauf bestimmt den Vorrang neu; jeder frühe Ausstieg heißt 0.
+        self._auto_netz_vorrang_kw = 0.0
         if controller is None:
             self._auto_netz_angefragt = False
             return
@@ -2330,34 +2380,64 @@ class ScheduleExecutor:
             soc = float(z.soc_pct)
             war_modus = getattr(controller, "_auto_modus", None)
             erzwungen = self._active_kind == "discharge"
-            netz_wartet = None
             unter_min = soc < e.min_pct + (1.0 if war_modus == "netz" else 0.0)
-            if unter_min and not erzwungen:
-                netz_wartet = self._auto_netz_wartet(controller, e, soc)
-            if not unter_min or erzwungen or netz_wartet is None:
-                self._auto_netz_angefragt = False
             export = compute_grid_export_kw(self._hass, self._config)
             if export is not None:
                 export -= self._heizstab_zuwachs_kw
-            ent = entscheiden(
-                e,
-                soc_pct=soc,
-                auto_ist_kw=ist,
-                export_kw=export,
-                batterie_kw=compute_battery_now_kw(self._hass, self._config),
-                haus_kw=compute_house_load_kw(self._hass, self._config),
-                pv_kw=compute_pv_now_kw(self._hass, self._config),
-                plan_auto_p=plan_auto_p,
-                entladung_erzwungen=erzwungen,
-                min_laden_kw=z.min_charge_kw,
-                max_laden_kw=z.max_charge_kw,
-                max_entladen_kw=z.max_discharge_kw if z.bidirektional_faehig else 0.0,
-                netz_obergrenze_kw=(
-                    self._auto_netz_obergrenze_kw(max(0.0, ist)) if unter_min else None
-                ),
-                war_modus=war_modus,
-                netz_wartet=netz_wartet,
-            )
+
+            def _entscheiden(obergrenze, netz_wartet):
+                return entscheiden(
+                    e,
+                    soc_pct=soc,
+                    auto_ist_kw=ist,
+                    export_kw=export,
+                    batterie_kw=compute_battery_now_kw(self._hass, self._config),
+                    haus_kw=compute_house_load_kw(self._hass, self._config),
+                    pv_kw=compute_pv_now_kw(self._hass, self._config),
+                    plan_auto_p=plan_auto_p,
+                    entladung_erzwungen=erzwungen,
+                    min_laden_kw=z.min_charge_kw,
+                    max_laden_kw=z.max_charge_kw,
+                    max_entladen_kw=z.max_discharge_kw if z.bidirektional_faehig else 0.0,
+                    netz_obergrenze_kw=obergrenze,
+                    war_modus=war_modus,
+                    netz_wartet=netz_wartet,
+                )
+
+            if not unter_min:
+                self._auto_netz_angefragt = False
+                ent = _entscheiden(None, None)
+            else:
+                # Erst rechnen, ob das Laden aus dem Netz überhaupt starten
+                # könnte (Mindestleistung der Box, Platz unter der Grenze —
+                # mit Vorrang vor der Netzladung der Hausbatterie). Nur dann
+                # Deckel anfragen bzw. Platz verlangen: Bis 2.1.105 stand die
+                # Anfrage auch, wenn das Auto danach aus einem anderen Grund
+                # nicht lud, und der Deckel wechselte alle 30 s zwischen
+                # gesetzt und aufgehoben.
+                vorab = _entscheiden(self._auto_netz_obergrenze_kw(max(0.0, ist)), None)
+                if vorab.modus != "netz":
+                    self._auto_netz_angefragt = False
+                    ent = vorab
+                else:
+                    self._auto_netz_vorrang_kw = vorab.kw
+                    netz_wartet = self._auto_netz_wartet(controller, e, soc)
+                    if netz_wartet is None:
+                        self._auto_netz_angefragt = False
+                    ent = _entscheiden(
+                        self._auto_netz_obergrenze_kw(max(0.0, ist), vorrang=False),
+                        netz_wartet,
+                    )
+                    if (
+                        ent.modus != "netz" and netz_wartet is None
+                        and self._active_kind == "grid_charge"
+                    ):
+                        # Platz wäre da, sobald die Hausbatterie nachgibt —
+                        # das tut sie im nächsten Lauf.
+                        ent = Entscheidung(0.0, "ruhe", (
+                            f"Unter {e.min_pct:.0f} % — wartet, bis die Netzladung "
+                            "der Hausbatterie Platz macht"
+                        ))
             await controller.async_auto_setzen(ent.kw, ent.modus, ent.grund)
         except Exception:  # noqa: BLE001 — das Auto darf den Takt nie kippen
             _LOGGER.exception("Executor: Auto-Schritt fehlgeschlagen")
@@ -2583,22 +2663,21 @@ class ScheduleExecutor:
         power = max(0.0, action.power_kw)
         if cap is not None:
             power = min(power, cap)
-        netzgrenze = netzladen_netzgrenze_kw(self._config) or None
         # Mit der Batterie-Stufe der Spitzenkappung darf auch eine Netzladung
         # den Zähler nicht über deren Grenze heben — sonst schüfe gerade das
         # Nachladen der Reserve die Spitze, gegen die sie vorsorgt.
-        if spitzenkappung_batterie_aktiv(self._config, self._inverter):
-            kappung = max(0.0, self._grenze_jetzt_kw()[0] - SICHERHEIT_KW)
-            netzgrenze = kappung if netzgrenze is None else min(netzgrenze, kappung)
+        # Lädt das Auto unter seinem Mindestladezustand aus dem Netz (oder
+        # will es), hat es Vorrang: Die Hausbatterie bekommt nur den Rest
+        # der Grenze, die das Auto auch sieht (``_zaehlergrenze_kw``).
+        auto_kw = max(self._auto_netz_last_kw(), self._auto_netz_vorrang_kw)
+        netzgrenze = self._zaehlergrenze_kw(auto_beteiligt=auto_kw > 0)
         grenz_text = ""
         if netzgrenze is not None:
             haus = compute_house_load_kw(self._hass, self._config)
             if haus is None:
                 haus = float(action.consumption_kw or 0.0)
             pv = compute_pv_now_kw(self._hass, self._config) or 0.0
-            # Lädt das Auto unter seinem Mindestladezustand aus dem Netz, hat
-            # es Vorrang: Die Hausbatterie bekommt nur den Rest der Grenze.
-            erlaubt = max(0.0, netzgrenze - haus + pv - self._auto_netz_last_kw())
+            erlaubt = max(0.0, netzgrenze - haus + pv - auto_kw)
             if erlaubt < power:
                 power = erlaubt
                 grenz_text = f", Netzbezug ≤ {netzgrenze:.1f} kW"

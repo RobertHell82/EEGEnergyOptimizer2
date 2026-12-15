@@ -395,6 +395,11 @@ def entscheiden(
     # Der Plan kennt das nicht — das Auto nimmt auch Einspeisung, die der
     # Plan für die Gemeinschaft vorgesehen hat (bewusst: es ist der Speicher
     # mit dem größten Nutzen, sobald es mitfährt).
+    if entladung_erzwungen:
+        # Bei Netz-Sollwert-Treibern (SMA, Victron) hält der Wechselrichter
+        # die Einspeisung fest — was das Auto nähme, entlüde die Hausbatterie
+        # zusätzlich, und der gemessene Export bliebe gleich (kein Signal).
+        return Entscheidung(0.0, "ruhe", "Plan speist aus der Hausbatterie ein — Auto wartet")
     if export_kw is None:
         return Entscheidung(0.0, "ruhe", "Netzleistung nicht lesbar — Auto wartet")
     ist = max(0.0, auto_ist_kw)
