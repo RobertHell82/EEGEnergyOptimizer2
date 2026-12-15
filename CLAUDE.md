@@ -981,18 +981,33 @@ plan. A departure already past counts as unknown (`abfahrt_abgelaufen` in
 `Forderungen.netz_begrenzung`. Executor `_auto_schritt` (after the heater, its
 added setpoint `_heizstab_zuwachs_kw` is taken off the export): Aus/pause
 first, then a switched-off/invalid setting ends a running automatic; grid
-charge waits during a forced discharge, and for cap drivers until the cap
-step of a run has capped the home battery to house-only
-(`_auto_netz_angefragt` → `_auto_entlastung_kw` → `_auto_deckel_lauf`, also
-outside the reserve with Spitzenkappung on); without a cap only while the
-battery does not discharge (else 20 runs blocked); during a home-battery grid
-charge it goes ahead. Its room: min(Spitzenkappung − 0.3, `netzladen_netzgrenze_kw`)
-(`_auto_netz_obergrenze_kw`); `_apply_grid_charge` subtracts
-`_auto_netz_last_kw`. „Haus decken“ regulates on the meter (`ist − export −
+charge is first decided without asking (`vorab`: box minimum power, room
+under the limit) and only a result „netz“ requests anything — else the cap
+flipped every 30 s for a car that could not charge (review 15.12.2026); it
+waits during a forced discharge, and for cap drivers until the cap step of a
+run has capped the home battery to house-only and the write was confirmed
+(`_auto_netz_angefragt` → `_auto_entlastung_kw` → `_auto_deckel_haelt` →
+`_auto_deckel_lauf`, also outside the reserve with Spitzenkappung on);
+without a cap only while the battery does not discharge — also before the
+first start (20 runs blocked if it discharges while charging). During a
+home-battery grid charge the car has priority: it records its wish
+(`_auto_netz_vorrang_kw`), `_apply_grid_charge` makes room in the next run
+(subtracts max(`_auto_netz_last_kw`, wish)), and until then the car takes
+only the room beside the written command. One meter limit for both
+(`_zaehlergrenze_kw`): `netzladen_netzgrenze_kw` and Spitzenkappung − 0.3 —
+with the battery stage, or with the bare switch as soon as the car charges
+from the grid. During a forced discharge the surplus branch rests too
+(SMA/Victron export looked like surplus). `plan_action._ohne_ueberschuss`
+counts a slot with `auto_p` as without surplus (PV·η stays in
+`consumption`, PV DC is always a hair above). `_auto_abziehen` leaves
+`AUTO_DECKUNG_REST_KW` (1 W) of the deficit, so a covered slot is clearly a
+deficit for `pv_enden` (±1e-17 moved the Ladeziel termin to sunset). „Haus decken“ regulates on the meter (`ist − export −
 battery − 0.1`), on ≥ 0.4 / off < 0.2 kW; surplus „hold at the minimum power“
 only without import and battery discharge. Controller
 `async_auto_setzen` / `async_auto_aus` (0 W + Nachlauf); the manual test
-has priority.
+has priority. A setpoint of 0 does not end a running Nachlauf (only ≠ 0
+takes over) — the executor's „ruhe“ cut every afterrun within 30 s and the
+hard stop never came.
 
 **Manual test (`ambibox_manual`)** is a second write path. Since 2.1.101 it
 writes to sidOS's **ESS block** (holding 4000 + 100·n: Target Power, Wake Up;
@@ -1010,7 +1025,11 @@ EV-block 0 W + `Stop Charge` once, activity entry, telemetry `ambibox_test`
 `nachlauf`; a new test cancels it, shutdown during it stops hard. Why:
 Ansfelden 12.12.2026 — after the stop of an 8-kW test the box charged on at
 9.8 kW for ~1 min in state 3 „Laden nach Tarif“ (which is what the Ambibox UI
-shows while we lead). The vendor PDF (v1.3.0) is not in the repo. Someone standing at
+shows while we lead). A Nachlauf that expires after the box ran on
+(`_nachlauf_treffer` ≥ 1) or never read quiet (`_nachlauf_ruhig`) reports:
+activity entry, `_manuell_fehler`, telemetry `ambibox_test`/`nachlauf_offen`.
+A failed start write also writes 0 W and starts a Nachlauf (the telegram may
+have arrived). The vendor PDF (v1.3.0) is not in the repo. Someone standing at
 the car starts charging or discharging at a chosen power for a chosen time;
 the schedule never touches the wallbox. Three safeguards hang on that path,
 because the device's behaviour is unknown: the setpoint is rewritten every
@@ -1264,7 +1283,7 @@ reasons, warnings, or job line. The "Gesetzte Steuerwerte" card is gone
 (2.1.24, also from expert mode — the user did not want it in the panel);
 `get_control_state` stays as a WebSocket command for debugging.
 
-Config entry version: 31 (migrations in `__init__.py`; v31 drops a saved `energie_ag_abschlag` of 0 — the panel stored an empty field as 0 until 2.1.104, and 0 means „no discount“; v30 fills empty Solcast sensor fields once from the registry — platform `solcast_solar`, `schedule.SOLCAST_UNIQUE_IDS`, only with exactly one Solcast entry and source Solcast or eigen — because since 2.1.69 `_solcast_detailed` reads **only the configured sensors**: no registry siblings, no attribute search. Grünbach mirrors Traun's Solcast sensors via `remote_homeassistant`, and with empty fields the attribute search read Traun's series from 13.10.2026 on, also for the borrowed p10). The own forecast
+Config entry version: 32 (migrations in `__init__.py`; v32 drops a saved `auto_kapazitaet_kwh` ≤ 0 — 2.1.104 stored the empty field as 0, and 2.1.105's range check then blocked every save; v31 drops a saved `energie_ag_abschlag` of 0 — the panel stored an empty field as 0 until 2.1.104, and 0 means „no discount“; v30 fills empty Solcast sensor fields once from the registry — platform `solcast_solar`, `schedule.SOLCAST_UNIQUE_IDS`, only with exactly one Solcast entry and source Solcast or eigen — because since 2.1.69 `_solcast_detailed` reads **only the configured sensors**: no registry siblings, no attribute search. Grünbach mirrors Traun's Solcast sensors via `remote_homeassistant`, and with empty fields the attribute search read Traun's series from 13.10.2026 on, also for the borrowed p10). The own forecast
 added no migration: `pv_flaechen` / `pv_verluste_pct` are optional keys,
 absent for every other source.
 
