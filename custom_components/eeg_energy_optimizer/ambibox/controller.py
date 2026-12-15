@@ -383,6 +383,9 @@ class AmbiboxController:
         self._nachlauf_bis: float | None = None
         self._nachlauf_treffer = 0
         self._nachlauf_hart = False
+        # Hat der Nachlauf nach der Frist eine frische Messung ohne Fluss
+        # gesehen? Ohne sie ist beim Ablauf offen, ob die Box aufgehört hat.
+        self._nachlauf_ruhig = False
         # Auto als Batterie (Beta): Sollwert der Automatik in kW (positiv =
         # laden), gesetzt vom Executor alle 30 s, nachgeschrieben im
         # Keepalive. None = Automatik führt nicht. Ein Handtest hat Vorrang.
@@ -580,7 +583,13 @@ class AmbiboxController:
     def _statustext(self) -> tuple[str, str]:
         """(Zustand, Einzelheiten) für Protokoll und Log."""
         if not self._gelesen:
-            return "Wallbox: nicht erreichbar", self.last_error or "keine Antwort"
+            # Das Protokoll lesen auch Nicht-Admins (und es geht als Event
+            # auf den Bus) — der rohe Treiberfehler nennt Host und Port.
+            grund = (
+                _ohne_adresse(self.last_error, self.host, ambibox_port(self._config))
+                if self.last_error else "keine Antwort"
+            )
+            return "Wallbox: nicht erreichbar", grund
         z = self._zustand
         teile: list[str] = []
         if z.leistung_kw is not None and z.richtung != "aus":
@@ -934,10 +943,6 @@ class AmbiboxController:
         # den awaits schrieb sonst 0 W oder gar Stop Charge NACH dem
         # Startsollwert. Ein Stopp in dieser Zeit erhöht ``_befehl_nr``.
         befehl = self._befehl_nr
-        nachlauf_vorher = (
-            self._nachlauf_seit, self._nachlauf_bis,
-            self._nachlauf_treffer, self._nachlauf_hart,
-        )
         self._start_laeuft = True
         try:
             # Aufwecken vor dem ersten Sollwert: Schläft die Box, ginge der
@@ -949,10 +954,27 @@ class AmbiboxController:
             self._start_laeuft = False
 
         if not geschrieben:
-            if self._nachlauf_bis is None:
-                (self._nachlauf_seit, self._nachlauf_bis,
-                 self._nachlauf_treffer, self._nachlauf_hart) = nachlauf_vorher
-            self._manuell_fehler = self._fehlertext()
+            # „Nicht bestätigt“ heißt nicht „nicht angekommen“: Bei einem
+            # Timeout (2 s, keine Wiederholung) kann die Box den Sollwert
+            # übernommen haben — dann lüde das Auto ohne laufenden Test, bis
+            # der Watchdog der Box greift. Also immer zurücknehmen, mit
+            # Nachlauf (der endet von selbst, sobald sidOS freigibt).
+            fehler = self._fehlertext()
+            if self._stillgelegt:
+                await self._null_nach_ueberholtem_start()
+            else:
+                try:
+                    await self._treiber.async_write_ess_target_power(0)
+                except Exception:  # noqa: BLE001
+                    _LOGGER.debug("Ambibox: 0 W nach gescheitertem Start fehlgeschlagen",
+                                  exc_info=True)
+                self._letzter_sollwert_w = 0
+                # Ein Test oder die Automatik kann in diesem await übernommen
+                # haben — dann gilt deren Sollwert, kein Nachlauf.
+                if not (self.manuell_aktiv or self._start_laeuft
+                        or self._auto_soll_kw is not None or self._stillgelegt):
+                    self._nachlauf_starten()
+            self._manuell_fehler = fehler
             self._handtest_melden("start_schreibfehler", {"richtung": richtung})
             self._melden()
             return False, f"Sollwert nicht angekommen: {self._manuell_fehler}"
@@ -961,15 +983,7 @@ class AmbiboxController:
         # während der beiden awaits oben), ist niemand mehr da, der den
         # Sollwert nachschreibt oder zurücknimmt — also gleich selbst.
         if self._stillgelegt:
-            try:
-                await self._treiber.async_write_ess_target_power(0)
-            except Exception:  # noqa: BLE001
-                _LOGGER.debug("Ambibox: 0 W nach überholtem Start fehlgeschlagen", exc_info=True)
-            self._letzter_sollwert_w = 0
-            try:
-                await self._treiber.async_close()
-            except Exception:  # noqa: BLE001
-                _LOGGER.debug("Ambibox: Fehler beim Schließen der Verbindung", exc_info=True)
+            await self._null_nach_ueberholtem_start()
             return False, "Die Integration wird gerade beendet."
 
         # Ein Stopp kam, während der Start noch schrieb: Er hat 0 W vor
@@ -1027,6 +1041,22 @@ class AmbiboxController:
             f"{dauer_text} gestartet."
         )
 
+    async def _null_nach_ueberholtem_start(self) -> None:
+        """Das Entladen hat einen Start überholt: 0 W, abgesichert wie jedes
+        andere Beenden (harter Stopp, wenn die 0 W nicht bestätigt sind),
+        dann die Verbindung schließen, die der Start neu aufgebaut hat."""
+        try:
+            ok = bool(await self._treiber.async_write_ess_target_power(0))
+        except Exception:  # noqa: BLE001
+            ok = False
+            _LOGGER.debug("Ambibox: 0 W nach überholtem Start fehlgeschlagen", exc_info=True)
+        self._letzter_sollwert_w = 0
+        await self._beim_beenden_absichern(ok)
+        try:
+            await self._treiber.async_close()
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Ambibox: Fehler beim Schließen der Verbindung", exc_info=True)
+
     def _fehlertext(self) -> str:
         """Letzter Treiberfehler ohne Host/Port (Panel, Status)."""
         return _ohne_adresse(
@@ -1082,14 +1112,27 @@ class AmbiboxController:
         ziel = self._manuell_bis_soc
         if ziel is None:
             return None
-        soc = self._zustand.soc_pct if self._gelesen else None
+        # Ein einzelner verfehlter Lesevorgang (2 s, keine Wiederholung) ist
+        # kein Ausfall des Ladestands — erst nach ``AMBIBOX_LESE_TOLERANZ_S``,
+        # wie bei der Automatik. Gezählt wird ohnehin nur eine neue Messung.
+        soc = self._zustand.soc_pct if self._lesen_frisch else None
         if soc is None:
             if self._manuell_soc_weg_seit is None:
-                self._manuell_soc_weg_seit = time.monotonic()
+                jetzt = time.monotonic()
+                # Die Zeitrechnung läuft ab dem letzten guten Lesen, nicht ab
+                # dem Ablauf der Toleranz.
+                self._manuell_soc_weg_seit = (
+                    jetzt if self._gelesen or self._gelesen_um is None
+                    else min(jetzt, self._gelesen_um)
+                )
+                ende = self._manuell_ende()
+                rest_min = (
+                    AMBIBOX_MANUAL_MAX_MINUTES if ende is None
+                    else max(0, math.ceil((ende - jetzt) / 60))
+                )
                 text = (
                     f"Ladestand des Autos nicht lesbar — Ziel {_de(ziel, 0)} % "
-                    f"nicht prüfbar, Test endet spätestens nach "
-                    f"{AMBIBOX_MANUAL_MAX_MINUTES} min"
+                    f"nicht prüfbar, Test endet spätestens in {rest_min} min"
                 )
                 _LOGGER.warning("Ambibox: %s | %s", text, self._log_codes())
                 self._eintragen("Wallbox: Handtest ohne Ladestand", text)
@@ -1265,6 +1308,7 @@ class AmbiboxController:
         self._nachlauf_bis = jetzt + AMBIBOX_NACHLAUF_S
         self._nachlauf_treffer = 0
         self._nachlauf_hart = False
+        self._nachlauf_ruhig = False
         self._nachlauf_lese_nr = self._lese_nr
 
     # -- Auto als Batterie (Beta) -----------------------------------------
@@ -1313,7 +1357,15 @@ class AmbiboxController:
             await self.async_auto_aus("Auto nicht steuerbar oder abgesteckt")
             return
         if self._auto_soll_kw is None:
-            # Ein laufender Nachlauf endet: ab jetzt führt die Automatik.
+            if self._nachlauf_bis is not None and abs(float(kw)) < 0.05:
+                # Ruhe ändert am Gerät nichts gegenüber dem Nachlauf, der
+                # ohnehin 0 W hält — er läuft weiter, samt Trefferzählung und
+                # hartem Stopp. Bis 2.1.105 löste schon „ruhe“ ihn ab: Der
+                # Executor ruft alle 30 s, der harte Stopp braucht ~35 s, und
+                # eine Box, die nach dem Handtest weiterlud, blieb unbemerkt.
+                return
+            # Ein laufender Nachlauf endet: ab jetzt führt die Automatik
+            # mit einem eigenen Sollwert.
             self._nachlauf_seit = self._nachlauf_bis = None
             await self._wecken()
             # Ein Handtest, der in den Weckruf fiel, hat Vorrang.
@@ -1443,9 +1495,13 @@ class AmbiboxController:
             self._nachlauf_seit = self._nachlauf_bis = None
             return
         if self._nachlauf_bis is not None and jetzt >= self._nachlauf_bis:
-            _LOGGER.info("Ambibox: Nachlauf nach %d s beendet | %s",
-                         int(AMBIBOX_NACHLAUF_S), self._log_codes())
+            offen = self._nachlauf_treffer >= 1 or not self._nachlauf_ruhig
             self._nachlauf_seit = self._nachlauf_bis = None
+            if not offen:
+                _LOGGER.info("Ambibox: Nachlauf nach %d s beendet | %s",
+                             int(AMBIBOX_NACHLAUF_S), self._log_codes())
+                return
+            self._nachlauf_offen_melden(fliesst)
             return
 
         try:
@@ -1458,6 +1514,8 @@ class AmbiboxController:
         if frisch and self._lese_nr != self._nachlauf_lese_nr:
             self._nachlauf_lese_nr = self._lese_nr
             self._nachlauf_treffer = self._nachlauf_treffer + 1 if fliesst else 0
+            if not fliesst:
+                self._nachlauf_ruhig = True
         if self._nachlauf_hart or self._nachlauf_treffer < AMBIBOX_NACHLAUF_TREFFER:
             return
 
@@ -1467,7 +1525,7 @@ class AmbiboxController:
             f"{laufzeit_s} s nach dem Stopp noch mit {_de(z.leistung_kw, 1)} kW "
             f"(sidOS: {z.ess_state_text or z.ess_state}) — Ladestation hart gestoppt."
         )
-        ok = await self._hart_stoppen()
+        ok = await self._hart_stoppen(im_nachlauf=True)
         if self._nachlauf_abgeloest():
             return
         if not ok:
@@ -1497,6 +1555,38 @@ class AmbiboxController:
                 _LOGGER.debug("Ambibox: Telemetrie-Meldung fehlgeschlagen", exc_info=True)
         self._melden()
 
+    def _nachlauf_offen_melden(self, fliesst: bool) -> None:
+        """Der Nachlauf ist abgelaufen, ohne dass die Box freigegeben hat —
+        und sie lief zuletzt weiter oder war nach der Frist nie ohne Fluss
+        zu sehen. Still auslaufen ließe ein Auto, das weiterlädt, unbemerkt."""
+        z = self._zustand
+        minuten = int(AMBIBOX_NACHLAUF_S // 60)
+        if self._nachlauf_treffer >= 1 and fliesst:
+            text = (
+                f"Die Wallbox {'lädt' if z.richtung == 'laden' else 'entlädt'} "
+                f"{minuten} min nach dem Stopp noch mit {_de(z.leistung_kw, 1)} kW"
+                + (" — trotz hartem Stopp" if self._nachlauf_hart else "")
+                + ". Bitte an der Wallbox prüfen."
+            )
+        else:
+            text = (
+                f"Die Wallbox hat {minuten} min nach dem Stopp nicht gemeldet, "
+                "dass sie aufgehört hat — bitte an der Wallbox prüfen."
+            )
+        _LOGGER.warning("Ambibox: %s | %s | Rohregister: %s",
+                        text, self._log_codes(), self.rohregister())
+        self._eintragen("Wallbox: Nachlauf ohne Freigabe", text)
+        self._manuell_fehler = text
+        self._handtest_melden("nachlauf_offen", {
+            "treffer": self._nachlauf_treffer,
+            "hart": self._nachlauf_hart,
+            "ruhig_gesehen": self._nachlauf_ruhig,
+            "gelesen": self._gelesen,
+            "richtung": z.richtung,
+            "kw": z.leistung_kw,
+        })
+        self._melden()
+
     def _nachlauf_abgeloest(self) -> bool:
         """Hat während eines awaits ein Test, die Automatik oder das Ende
         des Nachlaufs übernommen? Dann darf der Schritt nichts mehr tun —
@@ -1506,10 +1596,17 @@ class AmbiboxController:
             or self._start_laeuft or self._auto_soll_kw is not None
         )
 
-    async def _hart_stoppen(self) -> bool:
-        """Target Power 0 und Stop Charge an der Ladestation (EV-Block)."""
+    async def _hart_stoppen(self, im_nachlauf: bool = False) -> bool:
+        """Target Power 0 und Stop Charge an der Ladestation (EV-Block).
+
+        Aus dem Nachlauf: Hat im ersten await ein neuer Test oder die
+        Automatik übernommen, geht kein Stop Charge mehr hinaus — er landete
+        sonst zwischen Weckruf und Sollwert des neuen Tests.
+        """
         try:
             ok_null = await self._treiber.async_write_target_power(0)
+            if im_nachlauf and self._nachlauf_abgeloest():
+                return False
             ok_stopp = await self._treiber.async_stop_charge()
         except Exception:  # noqa: BLE001
             _LOGGER.debug("Ambibox: harter Stopp fehlgeschlagen", exc_info=True)
