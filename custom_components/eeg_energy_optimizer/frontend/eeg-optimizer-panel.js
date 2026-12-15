@@ -576,6 +576,10 @@ const speicherFehlerText = (err) => (err?.code === "unauthorized"
 // 1.10.2027 — wie schedule.py rechnet. Der Begutachtungsentwurf hatte 22–4 Uhr.
 const WINAP_FENSTER = "Okt–Mär, 23–5 Uhr, ab Oktober 2027";
 
+// Höchstens so lange wartet ein Dashboard-Render, solange ein Wallbox-Feld
+// der Statuskarte (Handtest, Abfahrtszeit) den Fokus hat (_render).
+const WALLBOX_FELD_AUFSCHUB_MS = 60000;
+
 const leseZahl = (el) => {
   // data-leer="vorgabe": ein geleertes Feld bleibt leer und das Backend nimmt
   // die Vorgabe. Sonst würde aus einer gelöschten Maximalreserve eine 0 —
@@ -3620,31 +3624,62 @@ class EegOptimizerPanel extends HTMLElement {
     }
   }
 
+  // Felder des Handtests prüfen, bevor etwas hinausgeht: min/max am Feld
+  // sind nur HTML-Attribute, und das Backend antwortete sonst mit der
+  // englischen Schema-Meldung („value must be at least 1 …“). Gibt die
+  // Nachricht oder { fehler } zurück.
+  _ambiboxManualNachricht(action) {
+    const msg = { type: "eeg_optimizer/ambibox_manual", action };
+    const gesetzt = (x) => x != null && String(x).trim() !== "";
+    if (action === "stop") {
+      msg.power_kw = Number(this._ambiboxManualKw) || 0;
+      return msg;
+    }
+    const kw = Number(this._ambiboxManualKw);
+    if (!gesetzt(this._ambiboxManualKw) || !Number.isFinite(kw) || kw <= 0) {
+      return { fehler: "Bitte eine Leistung in kW eintragen (größer als 0)." };
+    }
+    msg.power_kw = kw;
+    // Leere Felder gehen nicht mit: Ziel leer = nur nach Zeit, Dauer leer =
+    // Vorgabe des Backends (15 min, mit Ziel bis 8 h).
+    let mitZiel = false;
+    if (gesetzt(this._ambiboxManualBisSoc)) {
+      const soc = Number(this._ambiboxManualBisSoc);
+      if (!Number.isFinite(soc) || soc < 1 || soc > 100) {
+        return { fehler: "Der Ziel-Ladestand muss zwischen 1 und 100 % liegen." };
+      }
+      msg.bis_soc_pct = soc;
+      mitZiel = true;
+    }
+    if (gesetzt(this._ambiboxManualMin)) {
+      const min = Math.round(Number(this._ambiboxManualMin));
+      const grenze = mitZiel ? 480 : 60;
+      if (!Number.isFinite(min) || min < 1 || min > grenze) {
+        return { fehler: `Die Dauer muss zwischen 1 und ${grenze} Minuten liegen${mitZiel ? "" : " (mit Ziel-Ladestand bis 480)"}.` };
+      }
+      msg.minutes = min;
+    }
+    return msg;
+  }
+
   async _ambiboxManual(action) {
     if (!this._hass || this._ambiboxManualBusy) return;
+    const msg = this._ambiboxManualNachricht(action);
+    if (msg.fehler) {
+      this._ambiboxManualMeldung = { ok: false, text: msg.fehler };
+      this._render();
+      return;
+    }
     this._ambiboxManualBusy = true;
     this._ambiboxManualMeldung = null;
     this._render();
     try {
-      const msg = {
-        type: "eeg_optimizer/ambibox_manual",
-        action,
-        power_kw: Number(this._ambiboxManualKw) || 0,
-      };
-      // Leere Felder gehen nicht mit: Dauer leer = Vorgabe des Backends
-      // (15 min, mit Ziel bis 8 h), Ziel leer = nur nach Zeit.
-      const min = Number(this._ambiboxManualMin);
-      if (this._ambiboxManualMin != null && min > 0) msg.minutes = Math.round(min);
-      const soc = Number(this._ambiboxManualBisSoc);
-      if (action !== "stop" && this._ambiboxManualBisSoc != null && soc > 0) {
-        msg.bis_soc_pct = soc;
-      }
       const res = await this._hass.callWS(msg);
       this._ambiboxManualMeldung = res?.success
         ? { ok: true, text: res.message || "Erledigt." }
         : { ok: false, text: res?.error || "Fehlgeschlagen." };
     } catch (e) {
-      this._ambiboxManualMeldung = { ok: false, text: e?.message || String(e) };
+      this._ambiboxManualMeldung = { ok: false, text: speicherFehlerText(e) };
     } finally {
       this._ambiboxManualBusy = false;
       this._render();
@@ -8896,12 +8931,12 @@ class EegOptimizerPanel extends HTMLElement {
     const w = this._autoReglerWerte(d);
     const regler = (key, wert, titel) => `
           <input type="range" class="auto-regler-input" data-auto-regler="${key}" data-prefix="${prefix}"
-                 data-field="${prefix}${key}" min="0" max="100" step="5" value="${wert}"
+                 data-field="${prefix}${key}" min="0" max="100" step="1" value="${wert}"
                  aria-label="${titel}" title="${titel}">`;
     return `${kopf}
       <div class="field-group">
         <label>Kapazität des Autos (kWh) *</label>
-        <input type="number" data-field="${prefix}auto_kapazitaet_kwh" value="${d.auto_kapazitaet_kwh ?? ""}" min="1" max="250" step="1">
+        <input type="number" data-field="${prefix}auto_kapazitaet_kwh" data-leer="vorgabe" value="${zahlGesetzt(d.auto_kapazitaet_kwh) && Number(d.auto_kapazitaet_kwh) > 0 ? d.auto_kapazitaet_kwh : ""}" min="1" max="250" step="1">
         <div class="help-text">Die meisten Autos melden sie der Wallbox nicht. Nutzbare Kapazität laut Datenblatt.</div>
       </div>
       <div class="field-group auto-regler" data-auto-regler-box="${prefix}">
@@ -8951,6 +8986,26 @@ class EegOptimizerPanel extends HTMLElement {
     this._autoReglerSync(prefix);
   }
 
+  // Welcher der drei Regler (0 min, 1 haus, 2 max) bei gleichen Werten oben
+  // liegen soll, oder null. Je Gruppe gleicher Werte: der unterste darf nur
+  // nach unten, der oberste nur nach oben. Über 50 % ist „nach unten“ der
+  // wahrscheinliche Weg, sonst „nach oben“ — wer davon nicht wegkann (am
+  // Rand 0/100 oder am Nachbarn außerhalb der Gruppe), gibt an den anderen ab.
+  _autoReglerOben(werte) {
+    for (let lo = 0; lo < 2; lo++) {
+      if (werte[lo] !== werte[lo + 1]) continue;
+      const hi = werte[2] === werte[lo] ? 2 : lo + 1;
+      const v = werte[lo];
+      const runterGrenze = lo === 0 ? 0 : werte[lo - 1];
+      const raufGrenze = hi === 2 ? 100 : werte[hi + 1];
+      const runter = v > runterGrenze;
+      const rauf = v < raufGrenze;
+      if (v > 50) return runter ? lo : (rauf ? hi : lo);
+      return rauf ? hi : (runter ? lo : hi);
+    }
+    return null;
+  }
+
   _autoReglerSync(prefix) {
     const box = this._shadow?.querySelector(`[data-auto-regler-box="${prefix}"]`);
     if (!box) return;
@@ -8963,15 +9018,13 @@ class EegOptimizerPanel extends HTMLElement {
         ${FARBE.netz} 0% ${min}%, ${FARBE.pv} ${min}% ${haus}%,
         ${FARBE.haus} ${haus}% ${max}%, ${FARBE.aus} ${max}% 100%)`;
     }
-    // Zwei Regler auf demselben Wert: der obere muss der sein, der noch
-    // wegkann — sonst klemmt z. B. „Hausverbrauch ab" unter der Ladegrenze
-    // bei 100 % fest.
+    // Regler auf demselben Wert: oben (greifbar) muss einer liegen, der noch
+    // wegkann — sonst klemmt z. B. „Hausverbrauch ab" zwischen seinen
+    // Nachbarn fest und die anderen beiden liegen darunter (85/85/85).
     const inputs = [...box.querySelectorAll("[data-auto-regler]")];
-    const werte = [min, haus, max];
     inputs.forEach((el, i) => { el.style.zIndex = String(i + 2); });
-    for (let i = 0; i < 2; i++) {
-      if (werte[i] === werte[i + 1] && werte[i] > 50) inputs[i].style.zIndex = "10";
-    }
+    const oben = this._autoReglerOben([min, haus, max]);
+    if (oben != null && inputs[oben]) inputs[oben].style.zIndex = "10";
     // Ladestand des angesteckten Autos als Marke — zeigt, in welchem Bereich
     // es gerade steht.
     const socEl = box.querySelector("[data-auto-soc]");
@@ -12294,7 +12347,7 @@ class EegOptimizerPanel extends HTMLElement {
         <div><strong>Auto als Batterie:</strong> ${this._escapeHtml(String(a.automatik_grund || "wartet"))}</div>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px">
           <span${vorbei ? ' data-abfahrt-vorbei style="color:var(--warning-color,#ff9800)"' : ""}>Abfahrt: ${this._escapeHtml(abfahrtText)}</span>
-          <button class="btn-secondary btn-tap" data-action="auto-abfahrt" data-wert="morgen7" ${busy}>morgen 7:00</button>
+          <button class="btn-secondary btn-tap" data-action="auto-abfahrt" data-wert="morgen7" ${busy}>${new Date().getHours() < 7 ? "heute" : "morgen"} 7:00</button>
           <button class="btn-secondary btn-tap" data-action="auto-abfahrt" data-wert="2h" ${busy}>in 2 h</button>
           <input type="time" data-auto-abfahrt-zeit value="${this._escapeHtml(this._autoAbfahrtZeit || "")}" style="width:90px">
           <button class="btn-secondary btn-tap" data-action="auto-abfahrt" data-wert="zeit" ${busy}>setzen</button>
@@ -12308,7 +12361,10 @@ class EegOptimizerPanel extends HTMLElement {
     const jetzt = new Date();
     let wann = null;
     if (wert === "morgen7") {
-      wann = new Date(jetzt); wann.setDate(wann.getDate() + 1); wann.setHours(7, 0, 0, 0);
+      // Das nächste 7:00 — kurz nach Mitternacht ist „heute früh“ gemeint,
+      // nicht 30 h voraus (der Plan rechnete das Auto eine Nacht zu lang).
+      wann = new Date(jetzt); wann.setHours(7, 0, 0, 0);
+      if (wann <= jetzt) wann.setDate(wann.getDate() + 1);
     } else if (wert === "2h") {
       wann = new Date(jetzt.getTime() + 2 * 3600 * 1000);
     } else if (wert === "zeit") {
@@ -12344,6 +12400,9 @@ class EegOptimizerPanel extends HTMLElement {
 
   _autoHandbetrieb(a) {
     if (!this._config?.expert_mode) return "";
+    // ambibox_manual ist require_admin — ein Nicht-Admin bekäme nur
+    // „Unauthorized“. Ein laufender Test bleibt sichtbar, ohne Knopf.
+    const admin = this._hass?.user?.is_admin !== false;
     const laeuft = !!a.manuell_aktiv;
     // Test endet von selbst (Box „Fehler“, Gegenrichtung, Ziel): die alte
     // grüne Startmeldung gilt dann nicht mehr.
@@ -12370,13 +12429,14 @@ class EegOptimizerPanel extends HTMLElement {
           </div>
           ${a.manuell_soc_fehlt ? `<div style="font-size:12px;color:var(--warning-color,#ff9800);margin-bottom:6px">Ladestand des Autos nicht lesbar — das Ziel ist nicht prüfbar, der Test endet spätestens nach 60 min.</div>` : ""}
           ${a.manuell_fehler ? `<div style="font-size:12px;color:var(--error-color,#f44336);margin-bottom:6px">${this._escapeHtml(String(a.manuell_fehler))}</div>` : ""}
-          <button class="btn-secondary btn-tap" data-action="ambibox-stop" ${busy ? "disabled" : ""}>
+          ${admin ? `<button class="btn-secondary btn-tap" data-action="ambibox-stop" ${busy ? "disabled" : ""}>
             <ha-icon icon="mdi:stop" style="--mdc-icon-size:16px;vertical-align:middle"></ha-icon> Stoppen
-          </button>
+          </button>` : ""}
           ${meldungBox}
         </div>`;
     }
 
+    if (!admin) return "";
     const mitZiel = this._ambiboxManualBisSoc != null && Number(this._ambiboxManualBisSoc) > 0;
     // Rückspeisen braucht ISO 15118-20 oder eine vom Fahrzeug gemeldete
     // Entladeleistung (Prüfung im Backend) — der Knopf bleibt
@@ -12385,7 +12445,7 @@ class EegOptimizerPanel extends HTMLElement {
       <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--divider-color,#e0e0e0)">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px">
           <label style="display:flex;align-items:center;gap:4px">
-            <input type="number" data-manual="kw" value="${this._ambiboxManualKw}" min="0.5" max="22" step="0.5"
+            <input type="number" data-manual="kw" data-leer="vorgabe" value="${this._ambiboxManualKw ?? ""}" min="0.5" max="22" step="0.5"
                    style="width:70px;padding:4px 6px"> kW
           </label>
           <label style="display:flex;align-items:center;gap:4px">
@@ -14021,15 +14081,36 @@ class EegOptimizerPanel extends HTMLElement {
     }
     // Wallbox-Felder der Statuskarte (Handtest, Abfahrtszeit): Das Dashboard
     // rendert bei jeder Sensoränderung neu (Auto alle 15 s, Heizstab 10 s).
-    // Den Wert hält der input-Handler, hier nur den Fokus zurückgeben —
-    // sonst tippt man nach einem Render ins Leere.
+    // Ein neu erzeugtes Zahlenfeld bekommt den Cursor an den Anfang („1“
+    // getippt → „10 kW“), ein halb getipptes Zeitfeld ist leer (value "").
+    // Solange eines davon den Fokus hat, wird nicht gerendert — höchstens
+    // WALLBOX_FELD_AUFSCHUB_MS lang, damit ein vergessener Fokus das
+    // Dashboard nicht einfriert. Knöpfe daneben rendern selbst (der Fokus
+    // ist dann beim Knopf), sonst holt der nächste Sensor-Render nach.
     const fokus = this._shadow?.activeElement;
     const fokusSel = fokus?.dataset?.manual
       ? `[data-manual="${fokus.dataset.manual}"]`
       : fokus?.hasAttribute?.("data-auto-abfahrt-zeit") ? "[data-auto-abfahrt-zeit]" : null;
+    if (fokusSel) {
+      const jetzt = Date.now();
+      if (!this._wallboxFeldAufschub) this._wallboxFeldAufschub = { seit: jetzt };
+      if (jetzt - this._wallboxFeldAufschub.seit < WALLBOX_FELD_AUFSCHUB_MS) return;
+    }
+    this._wallboxFeldAufschub = null;
     try {
       this._renderInner();
-      if (fokusSel) this._shadow.querySelector(fokusSel)?.focus?.();
+      if (fokusSel) {
+        // Nach Ablauf des Aufschubs doch gerendert: Fokus zurück und den
+        // Cursor ans Ende (Wert neu setzen — setSelectionRange gibt es bei
+        // type="number" nicht).
+        const neu = this._shadow.querySelector(fokusSel);
+        neu?.focus?.();
+        if (neu && neu.type !== "time") {
+          const v = neu.value;
+          neu.value = "";
+          neu.value = v;
+        }
+      }
       this._measureCharts();
       // Verify render succeeded
     } catch (outerErr) {

@@ -1,0 +1,146 @@
+// Review 2.1.105 der Wallbox-Bedienung (rev2_4): Kapazität leer statt 0,
+// kein Render während der Eingabe, Regler-Ebenen bei gleichen Werten,
+// deutsche Prüfung des Handtests, keine Testknöpfe für Nicht-Admins,
+// „nächstes 7:00“, Regler ohne 5-%-Raster.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { neuesPanel, panelKlasse } from "./panel_harness.mjs";
+
+test("Kapazitätsfeld: data-leer, eine gespeicherte 0 erscheint als leer", () => {
+  const p = neuesPanel();
+  const html = p._autoBatterieFelder({ auto_batterie: true, auto_kapazitaet_kwh: 0 }, "settings_");
+  assert.match(html, /data-field="settings_auto_kapazitaet_kwh" data-leer="vorgabe" value=""/);
+  const mit = p._autoBatterieFelder({ auto_batterie: true, auto_kapazitaet_kwh: 60 }, "settings_");
+  assert.match(mit, /data-field="settings_auto_kapazitaet_kwh" data-leer="vorgabe" value="60"/);
+});
+
+test("Regler rasten auf 1 % (ein Altwert 82 bleibt 82)", () => {
+  const p = neuesPanel();
+  const html = p._autoBatterieFelder({ auto_batterie: true, auto_haus_ab_pct: 82 }, "settings_");
+  assert.doesNotMatch(html, /type="range"[^>]*step="5"/);
+  assert.match(html, /data-field="settings_auto_haus_ab_pct"[^>]*step="1" value="82"/);
+});
+
+function zSync(p, min, haus, max) {
+  const inputs = ["auto_min_pct", "auto_haus_ab_pct", "auto_max_pct"]
+    .map(k => ({ dataset: { autoRegler: k }, style: {} }));
+  const box = { querySelector: () => null, querySelectorAll: () => inputs };
+  p._settingsData = { auto_min_pct: min, auto_haus_ab_pct: haus, auto_max_pct: max };
+  p._shadow = { querySelector: (s) => (s.includes("data-auto-regler-box") ? box : null) };
+  p._autoReglerSync("settings_");
+  const z = inputs.map(i => Number(i.style.zIndex));
+  return z.indexOf(Math.max(...z));
+}
+
+test("gleiche Werte: oben liegt ein Regler, der noch wegkann", () => {
+  const p = neuesPanel();
+  // Drei gleich über 50 %: der Mindestladezustand (kann nach unten).
+  assert.equal(zSync(p, 85, 85, 85), 0);
+  assert.equal(zSync(p, 100, 100, 100), 0);
+  // Drei gleich bis 50 %: die Ladegrenze (kann nach oben).
+  assert.equal(zSync(p, 50, 50, 50), 2);
+  assert.equal(zSync(p, 0, 0, 0), 2);
+  // Paare: am Rand gibt der festsitzende ab.
+  assert.equal(zSync(p, 50, 100, 100), 1, "Ladegrenze kann über 100 nicht hinaus");
+  assert.equal(zSync(p, 0, 0, 100), 1, "Mindestladezustand kann unter 0 nicht");
+  assert.equal(zSync(p, 30, 30, 100), 1);
+  assert.equal(zSync(p, 60, 60, 100), 0);
+  assert.equal(zSync(p, 20, 80, 80), 1);
+});
+
+test("Handtest: Grenzwerte werden deutsch abgewiesen, nichts geht hinaus", async () => {
+  const p = neuesPanel();
+  const gesendet = [];
+  p._hass = { callWS: async (m) => { gesendet.push(m); return { success: true }; } };
+  const fall = async (kw, min, soc) => {
+    p._ambiboxManualKw = kw; p._ambiboxManualMin = min; p._ambiboxManualBisSoc = soc;
+    p._ambiboxManualMeldung = null;
+    await p._ambiboxManual("charge");
+    return p._ambiboxManualMeldung;
+  };
+  assert.match((await fall(3, 0.4, null)).text, /Dauer muss zwischen 1 und 60/);
+  assert.match((await fall(3, null, 0.5)).text, /Ziel-Ladestand muss zwischen 1 und 100/);
+  assert.match((await fall(3, null, 150)).text, /Ziel-Ladestand/);
+  assert.match((await fall(3, 600, null)).text, /zwischen 1 und 60 Minuten/);
+  assert.match((await fall(null, null, null)).text, /Leistung/);
+  assert.match((await fall(0, null, null)).text, /Leistung/);
+  assert.equal(gesendet.length, 0);
+  await fall(3, 300, 80);
+  assert.deepEqual(JSON.parse(JSON.stringify(gesendet[0])), {
+    type: "eeg_optimizer/ambibox_manual", action: "charge",
+    power_kw: 3, bis_soc_pct: 80, minutes: 300,
+  });
+  // Stopp geht immer, auch mit leerer Leistung.
+  p._ambiboxManualKw = null;
+  await p._ambiboxManual("stop");
+  assert.equal(gesendet[1].action, "stop");
+});
+
+test("Handtest: Unauthorized wird als „nur für Administratoren“ gezeigt", async () => {
+  const p = neuesPanel();
+  p._ambiboxManualKw = 3;
+  p._hass = { callWS: async () => { const e = new Error("Unauthorized"); e.code = "unauthorized"; throw e; } };
+  await p._ambiboxManual("charge");
+  assert.equal(p._ambiboxManualMeldung.text, "nur für Administratoren");
+});
+
+test("Nicht-Admin sieht keine Testknöpfe", () => {
+  const p = neuesPanel();
+  p._config = { expert_mode: true };
+  p._hass = { user: { is_admin: false } };
+  assert.equal(p._autoHandbetrieb({ manuell_aktiv: false }), "");
+  const laeuft = p._autoHandbetrieb({ manuell_aktiv: true, manuell_kw: 3 });
+  assert.match(laeuft, /Handbetrieb/);
+  assert.doesNotMatch(laeuft, /ambibox-stop/);
+  p._hass = { user: { is_admin: true } };
+  assert.match(p._autoHandbetrieb({ manuell_aktiv: false }), /ambibox-charge/);
+});
+
+test("Leeres kW-Feld bleibt leer statt 0", () => {
+  const p = neuesPanel();
+  p._ambiboxManualFeld({ value: "", dataset: { manual: "kw", leer: "vorgabe" } });
+  assert.equal(p._ambiboxManualKw, null);
+  p._config = { expert_mode: true };
+  assert.match(p._autoHandbetrieb({}), /data-manual="kw" data-leer="vorgabe" value=""/);
+});
+
+test("„7:00“ ist das nächste 7:00 — nie mehr als 24 h voraus", async () => {
+  // Der vm-Kontext hat sein eigenes Date; geprüft wird die Eigenschaft, die
+  // zu jeder Uhrzeit gelten muss (um 00:30 war es vorher 30,5 h voraus).
+  const p = neuesPanel();
+  const gesendet = [];
+  p._hass = { callWS: async (m) => { gesendet.push(m); return { success: true }; } };
+  const vorher = Date.now();
+  await p._autoAbfahrtSetzen("morgen7");
+  const wann = new Date(gesendet[0].abfahrt);
+  assert.equal(wann.getHours(), 7);
+  assert.equal(wann.getMinutes(), 0);
+  assert.ok(wann.getTime() > vorher);
+  assert.ok(wann.getTime() - vorher <= 24 * 3600 * 1000);
+});
+
+test("kein Dashboard-Render, solange ein Wallbox-Feld den Fokus hat", () => {
+  const p = neuesPanel();
+  const render = panelKlasse().prototype._render;
+  let inner = 0;
+  p._renderInner = () => { inner++; };
+  p._measureCharts = () => {};
+  const feld = { dataset: { manual: "kw" }, hasAttribute: () => false };
+  p._shadow = { activeElement: feld, querySelector: () => null };
+  render.call(p);
+  render.call(p);
+  assert.equal(inner, 0, "aufgeschoben");
+  // Nach Ablauf des Aufschubs doch, mit Fokus zurück und Cursor ans Ende.
+  p._wallboxFeldAufschub.seit -= 61000;
+  const neu = { type: "number", value: "1", focus() { this.fokus = true; } };
+  p._shadow.querySelector = () => neu;
+  render.call(p);
+  assert.equal(inner, 1);
+  assert.equal(neu.fokus, true);
+  assert.equal(neu.value, "1");
+  // Fokus woanders: sofort.
+  p._shadow = { activeElement: null, querySelector: () => null };
+  render.call(p);
+  assert.equal(inner, 2);
+  assert.equal(p._wallboxFeldAufschub, null);
+});

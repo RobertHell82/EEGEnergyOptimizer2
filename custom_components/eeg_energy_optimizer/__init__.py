@@ -1819,6 +1819,29 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         else:
             hass.config_entries.async_update_entry(entry, data=new_data, version=31)
 
+    if entry.version < 32:
+        # v32 — Ebenso die Kapazität des Autos („Auto als Batterie“): In
+        # 2.1.104 stand das Feld leer im Reiter, und das Speichern schrieb
+        # ``auto_kapazitaet_kwh: 0``. Seit 2.1.105 prüft ``save_config`` den
+        # Bereich 1–250 kWh, und die 0 hätte jedes Speichern blockiert. Eine
+        # Kapazität 0 gibt es nicht — sie heißt „nicht eingetragen“.
+        new_data = {**entry.data}
+        new_options = dict(getattr(entry, "options", None) or {})
+        for ablage in (new_data, new_options):
+            roh = ablage.get("auto_kapazitaet_kwh")
+            try:
+                leer = roh is not None and (roh == "" or float(roh) <= 0.0)
+            except (TypeError, ValueError):
+                leer = False
+            if leer:
+                ablage.pop("auto_kapazitaet_kwh", None)
+        if new_options != dict(getattr(entry, "options", None) or {}):
+            hass.config_entries.async_update_entry(
+                entry, data=new_data, options=new_options, version=32,
+            )
+        else:
+            hass.config_entries.async_update_entry(entry, data=new_data, version=32)
+
     return True
 
 

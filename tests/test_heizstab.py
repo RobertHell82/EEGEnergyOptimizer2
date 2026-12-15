@@ -1275,3 +1275,30 @@ async def test_nicht_endlicher_sollwert_wird_null(kw):
     await hz.async_set_sollwert(kw, "Rechenfehler")
     assert hz.sollwert_kw == 0.0
     t.async_set_power.assert_awaited_with(0)
+
+
+# ---------------------------------------------------------------------------
+# letzter_fehler ohne Adresse (Review rev2_4 Fund 4): das Attribut des
+# Heizstab-Sensors liest jeder angemeldete Benutzer.
+# ---------------------------------------------------------------------------
+
+
+def test_ohmpilot_fehlertext_ohne_adresse():
+    from custom_components.eeg_energy_optimizer.heizstab.ohmpilot_modbus import (
+        OhmpilotModbus,
+    )
+
+    mb = OhmpilotModbus("192.168.7.42", port=502)
+    mb._record_error("connect", "Verbindung fehlgeschlagen")
+    assert mb.last_error == "connect: Verbindung fehlgeschlagen"
+    mb._record_error(
+        "connect", OSError("Failed to connect[AsyncModbusTcpClient 192.168.7.42:502]")
+    )
+    assert "192.168" not in mb.last_error and ":502" not in mb.last_error
+    assert "<Gerät>" in mb.last_error
+
+    mb = OhmpilotModbus("ohmpilot.lan", port=1502)
+    mb._record_error("read_power", "keine Antwort von ohmpilot.lan:1502")
+    assert "ohmpilot.lan" not in mb.last_error
+    mb._record_error("read_power", "Timeout von ohmpilot.lan")
+    assert "ohmpilot.lan" not in mb.last_error

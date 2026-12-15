@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 
 try:
@@ -34,6 +35,11 @@ except ImportError:  # pragma: no cover — Testumgebung ohne pymodbus
         """Platzhalter, damit die except-Zweige unten gültig bleiben."""
 
 _LOGGER = logging.getLogger(__name__)
+
+# IPv4[:Port], [IPv6][:Port], Name:Port — wie ``sensor.ohne_adresse``.
+_ADRESSE_RE = re.compile(
+    r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?|\[[0-9a-fA-F:]+\](?::\d+)?|\b[\w.-]+:\d{2,5}\b"
+)
 
 # Register-Adressen (pymodbus 0-basiert)
 # Empirisch verifizierte Werte am echten Gerät (Fronius Ohmpilot, Slave 1):
@@ -68,10 +74,21 @@ class OhmpilotModbus:
         self.last_error: str | None = None
 
     def _record_error(self, where: str, exc: Exception | str) -> None:
-        """Erfasst einen Modbus-Fehler für Diagnose-Sensor-Attribute."""
+        """Erfasst einen Modbus-Fehler für Diagnose-Sensor-Attribute.
+
+        ``last_error`` landet im Attribut ``letzter_fehler`` des Heizstab-
+        Sensors, das jeder angemeldete Benutzer liest (und der Recorder
+        speichert) — dort ohne Adresse und Port. Das HA-Log behält sie.
+        """
         msg = f"{where}: {type(exc).__name__}: {exc}" if isinstance(exc, BaseException) else f"{where}: {exc}"
-        self.last_error = msg[:300]
+        self.last_error = self._ohne_adresse(msg)[:300]
         _LOGGER.warning("Ohmpilot Modbus Fehler [%s]: %s", where, msg)
+
+    def _ohne_adresse(self, text: str) -> str:
+        host = str(self._host or "").strip()
+        if host:
+            text = text.replace(f"{host}:{self._port}", "<Gerät>").replace(host, "<Gerät>")
+        return _ADRESSE_RE.sub("<Gerät>", text)
 
     @property
     def connected(self) -> bool:
@@ -96,7 +113,8 @@ class OhmpilotModbus:
                 _LOGGER.info("Ohmpilot Modbus verbunden: %s:%s", self._host, self._port)
                 self.last_error = None  # Verbindung wieder ok
             else:
-                self._record_error("connect", f"Verbindung fehlgeschlagen {self._host}:{self._port}")
+                self._record_error("connect", "Verbindung fehlgeschlagen")
+                _LOGGER.debug("Ohmpilot nicht erreichbar: %s:%s", self._host, self._port)
             return result
         except Exception as exc:
             self._record_error("connect", exc)

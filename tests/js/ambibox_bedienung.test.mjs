@@ -29,7 +29,7 @@ test("Handtest-Felder: Wert ohne Render übernommen, Dauer-Platzhalter im DOM", 
   // Der nächste Render zeigt die getippten Werte.
   p._config = { expert_mode: true };
   const html = p._autoHandbetrieb({ manuell_aktiv: false });
-  assert.match(html, /data-manual="kw" value="7"/);
+  assert.match(html, /data-manual="kw" data-leer="vorgabe" value="7"/);
 });
 
 test("Abfahrtszeit überlebt den Render und wird aus dem Zustand gesendet", async () => {

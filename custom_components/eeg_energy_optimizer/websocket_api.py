@@ -17,6 +17,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
+    CONF_AUTO_BATTERIE,
     CONF_AUTO_KAPAZITAET_KWH,
     CONF_AUTO_NETZ_KW,
     AMBIBOX_MANUAL_MAX_MINUTES,
@@ -580,17 +581,36 @@ AUTO_KAPAZITAET_BEREICH = (1.0, 250.0)
 
 def _auto_bereich_pruefen(daten: dict) -> str | None:
     """Ladeleistung und Kapazität des Autos auf ihren Bereich prüfen und als
-    Zahl normiert zurückschreiben. Fehlende Schlüssel bleiben unberührt."""
+    Zahl normiert zurückschreiben. Fehlende Schlüssel bleiben unberührt.
+
+    0 oder leer heißt „nicht eingetragen“ und fällt weg (die Kapazität
+    meldet dann ``einstellung_pruefen`` als fehlend, die Ladeleistung nimmt
+    ihre Vorgabe). Geprüft wird nur bei eingeschaltetem „Auto als Batterie“:
+    2.1.104 speicherte ein leeres Kapazitätsfeld als 0, und ein solcher
+    Altwert zu einem unsichtbaren Feld darf nicht jedes Speichern sperren.
+    """
+    an = bool(daten.get(CONF_AUTO_BATTERIE))
     for schluessel, (lo, hi), name, einheit in (
-        (CONF_AUTO_NETZ_KW, AUTO_NETZ_KW_BEREICH, "Ladeleistung aus dem Netz", "kW"),
-        (CONF_AUTO_KAPAZITAET_KWH, AUTO_KAPAZITAET_BEREICH, "Akkugröße des Autos", "kWh"),
+        (CONF_AUTO_NETZ_KW, AUTO_NETZ_KW_BEREICH,
+         "Ladeleistung unter dem Mindestladezustand", "kW"),
+        (CONF_AUTO_KAPAZITAET_KWH, AUTO_KAPAZITAET_BEREICH, "Kapazität des Autos", "kWh"),
     ):
-        if daten.get(schluessel) in (None, ""):
+        if schluessel not in daten:
             continue
+        roh = daten[schluessel]
         try:
-            wert = float(daten[schluessel])
+            wert = None if roh in (None, "") else float(roh)
         except (TypeError, ValueError):
+            if not an:
+                daten.pop(schluessel, None)
+                continue
             return f"{name}: keine Zahl"
+        if wert is None or not math.isfinite(wert) or wert <= 0:
+            daten.pop(schluessel, None)
+            continue
+        if not an:
+            daten[schluessel] = wert
+            continue
         if not (lo <= wert <= hi):
             return f"{name} muss zwischen {lo:g} und {hi:g} {einheit} liegen."
         daten[schluessel] = wert
