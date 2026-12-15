@@ -12,6 +12,28 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [2.1.106] - 2026-12-15
+
+Zweites Review von „Auto als Batterie“ und der Wallbox-Anbindung.
+
+### Geändert
+
+- **Neue Einstellungsversion 32:** Eine gespeicherte Auto-Kapazität von 0 kWh wird einmalig entfernt, siehe unten.
+
+### Behoben
+
+- **Einstellungen ließen sich nicht mehr speichern**, wenn in 2.1.104 die Akkugröße des Autos leer geblieben war: gespeichert war dann 0 kWh, und 2.1.105 lehnte damit jedes Speichern ab, auch bei ausgeschaltetem „Auto als Batterie“. 0 und leer gelten jetzt als „nicht eingetragen“; geprüft wird der Bereich nur noch mit eingeschalteter Automatik.
+- **Auto als Batterie: Hausbatterie lud das Auto mit.** Bei Wechselrichtern ohne Entladedeckel startete das Netzladen des Autos auch, während die Hausbatterie entlud, und die Prüfung griff erst einen Lauf später; nach jeder Sperre wiederholte sich das. Jetzt startet es erst, wenn die Hausbatterie nicht entlädt. Mit Entladedeckel zählt der Deckel erst, wenn er wirklich geschrieben ist.
+- **Auto als Batterie: Entladedeckel wechselte alle 30 Sekunden**, wenn das Auto unter dem Mindestladezustand stand, aber nicht laden konnte (kein Platz unter der Zählergrenze oder Mindestleistung der Wallbox zu hoch). Der Deckel wird jetzt nur angefragt, wenn das Auto auch laden kann.
+- **Auto als Batterie bei SMA und Victron:** Während einer geplanten Einspeisung nahm das Auto vermeintlichen PV-Überschuss, den die Hausbatterie nachlieferte. Das Auto wartet jetzt.
+- **Zählergrenze beim gleichzeitigen Netzladen:** Startete das Auto während einer Netzladung der Hausbatterie, lagen einen Lauf lang beide über der Grenze. Jetzt macht die Hausbatterie zuerst Platz, dann startet das Auto. Ist die Spitzenkappung nur über Verbraucher eingeschaltet, gilt ihre Grenze jetzt auch für die Netzladung der Hausbatterie, solange das Auto aus dem Netz lädt.
+- **Dämmerung mit „Auto als Batterie“:** Slots, in denen das Auto einen Teil des Hauses deckt, wurden zu „Laden blockiert“ statt „Normalbetrieb“.
+- **Ladeziel-Termin sprang mit „Auto als Batterie“** auf den Sonnenuntergang: In vom Auto gedeckten Slots entschied ein Rundungsfehler, ob dort noch PV-Überschuss ist. Das Auto lässt jetzt 1 W des Defizits stehen.
+- **Wallbox-Nachlauf nach dem Handtest:** „Auto als Batterie“ beendete ihn nach spätestens 30 Sekunden, der harte Stopp bei einer weiterladenden Box war damit kaum erreichbar. Der Nachlauf läuft jetzt zu Ende, erst ein Sollwert ungleich 0 löst ihn ab. Läuft er nach 3 Minuten aus, obwohl die Box weiterlief oder nie ruhig gemeldet wurde, gibt es einen Eintrag im Aktivitätsprotokoll, einen Hinweis in der Statuskarte und eine Telemetriemeldung (`ambibox_test` / `nachlauf_offen`).
+- **Wallbox: gescheiterter Start** wird jetzt mit 0 W und Nachlauf zurückgenommen, weil der Befehl die Box trotzdem erreicht haben kann. Ein harter Stopp schickt kein „Stop Charge“ mehr, wenn währenddessen ein neuer Test begonnen hat. Ein einzelner Lesefehler beendet einen Test mit Ziel nicht mehr sofort.
+- **Keine Geräteadressen mehr** im Aktivitätsprotokoll („Wallbox: nicht erreichbar“) und im Fehlertext des Heizstabs.
+- **Wallbox-Bedienung im Panel:** Der Cursor springt beim Tippen nicht mehr an den Anfang (aus „1“ wurde „10 kW“), eine halb getippte Abfahrt bleibt stehen. Die drei Regler blockieren sich nicht mehr, wenn sie auf demselben Wert stehen, und rasten in 1-%-Schritten. Der Handtest prüft Leistung, Dauer und Ziel vor dem Senden mit deutscher Meldung. Nicht-Admins sehen keine Testknöpfe mehr. „morgen 7:00“ nimmt nach Mitternacht das nächste 7:00.
+
 ## [2.1.105] - 2026-12-15
 
 ### Neu
