@@ -17,6 +17,8 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
+    CONF_AUTO_KAPAZITAET_KWH,
+    CONF_AUTO_NETZ_KW,
     AMBIBOX_MANUAL_MAX_MINUTES,
     AMBIBOX_MANUAL_MAX_MINUTES_ZIEL,
     CONF_AMBIBOX_CHARGE_SIGN,
@@ -569,6 +571,31 @@ def _ohne_endpunkte(config: dict) -> dict:
     return {k: v for k, v in config.items() if not _nur_fuer_admins(k)}
 
 
+
+# Grenzen der Felder „Auto als Batterie“ — dieselben wie die min/max im
+# Panel, die nur HTML-Attribute sind und beim Speichern nicht greifen.
+AUTO_NETZ_KW_BEREICH = (1.4, 22.0)
+AUTO_KAPAZITAET_BEREICH = (1.0, 250.0)
+
+
+def _auto_bereich_pruefen(daten: dict) -> str | None:
+    """Ladeleistung und Kapazität des Autos auf ihren Bereich prüfen und als
+    Zahl normiert zurückschreiben. Fehlende Schlüssel bleiben unberührt."""
+    for schluessel, (lo, hi), name, einheit in (
+        (CONF_AUTO_NETZ_KW, AUTO_NETZ_KW_BEREICH, "Ladeleistung aus dem Netz", "kW"),
+        (CONF_AUTO_KAPAZITAET_KWH, AUTO_KAPAZITAET_BEREICH, "Akkugröße des Autos", "kWh"),
+    ):
+        if daten.get(schluessel) in (None, ""):
+            continue
+        try:
+            wert = float(daten[schluessel])
+        except (TypeError, ValueError):
+            return f"{name}: keine Zahl"
+        if not (lo <= wert <= hi):
+            return f"{name} muss zwischen {lo:g} und {hi:g} {einheit} liegen."
+        daten[schluessel] = wert
+    return None
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "eeg_optimizer/get_config",
@@ -833,7 +860,7 @@ async def ws_save_config(
         new_data.pop("ambibox_steuerweg", None)
         from .ambibox.auto_batterie import einstellung_pruefen
 
-        fehler_auto = einstellung_pruefen(new_data)
+        fehler_auto = einstellung_pruefen(new_data) or _auto_bereich_pruefen(new_data)
         if fehler_auto:
             connection.send_error(msg["id"], "invalid_config", fehler_auto)
             return
@@ -3866,8 +3893,24 @@ async def ws_ambibox_abfahrt(
             return
         if wann.tzinfo is None:
             wann = wann.astimezone()
+        # Vergangen zählt im Plan nicht (das Auto fiele still heraus), mehr
+        # als eine Woche ist ein Tippfehler.
+        from datetime import timedelta, timezone
+
+        jetzt = datetime.now(timezone.utc)
+        if wann <= jetzt or wann > jetzt + timedelta(days=7):
+            connection.send_error(
+                msg["id"],
+                "invalid_format",
+                "Die Abfahrt muss in der Zukunft liegen, höchstens 7 Tage voraus.",
+            )
+            return
     ambibox.abfahrt_setzen(wann)
-    connection.send_result(msg["id"], {"success": True, "status": ambibox.status()})
+    # Nicht status(): der trägt Host/Port, und dieser Befehl ist für jeden
+    # Benutzer offen. Das Panel liest den Zustand ohnehin aus den Sensoren.
+    connection.send_result(
+        msg["id"], {"success": True, "abfahrt": wann.isoformat() if wann else None}
+    )
 
 
 @websocket_api.require_admin

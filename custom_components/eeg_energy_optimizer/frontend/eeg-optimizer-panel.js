@@ -1419,6 +1419,18 @@ class EegOptimizerPanel extends HTMLElement {
         this._verbraucherEingabe(verbraucher);
         return;
       }
+      // Handtest der Wallbox und Abfahrtszeit: schon beim Tippen übernehmen,
+      // ohne Render — die Werte müssen den nächsten Dashboard-Render
+      // überleben, und ein Render hier ersetzte den Knopf daneben.
+      const manuell = e.target.closest("[data-manual]");
+      if (manuell) {
+        this._ambiboxManualFeld(manuell);
+        return;
+      }
+      if (e.target.closest("[data-auto-abfahrt-zeit]")) {
+        this._autoAbfahrtZeit = e.target.value || null;
+        return;
+      }
       // Ladestand-Regler „Auto als Batterie“: klemmen und live nachziehen.
       const autoRegler = e.target.closest("[data-auto-regler]");
       if (autoRegler) {
@@ -1510,17 +1522,11 @@ class EegOptimizerPanel extends HTMLElement {
       // nur zum Knopf daneben — deshalb vor der data-field-Auswertung.
       const manuell = e.target.closest("[data-manual]");
       if (manuell) {
-        const roh = String(manuell.value ?? "").trim();
-        // data-leer="vorgabe": leer heißt „nichts eingetragen“, nicht 0.
-        const wert = roh === "" && manuell.dataset.leer === "vorgabe"
-          ? null : Number(roh.replace(",", "."));
-        if (manuell.dataset.manual === "kw") this._ambiboxManualKw = wert;
-        else if (manuell.dataset.manual === "min") this._ambiboxManualMin = wert;
-        else if (manuell.dataset.manual === "soc") {
-          this._ambiboxManualBisSoc = wert;
-          // Der Platzhalter der Dauer hängt am Ziel (15 min / 8 h).
-          this._render();
-        }
+        this._ambiboxManualFeld(manuell);
+        return;
+      }
+      if (e.target.closest("[data-auto-abfahrt-zeit]")) {
+        this._autoAbfahrtZeit = e.target.value || null;
         return;
       }
       // Auswahlfelder über dem Diagramm — kein data-field, sie gehören zu
@@ -3592,6 +3598,28 @@ class EegOptimizerPanel extends HTMLElement {
   // vorerst nur gelesen.
   // Laden/Entladen von Hand. Der einzige Weg, auf dem diese Integration
   // die Wallbox beschreibt — immer von jemandem ausgelöst, der davorsteht.
+  // Ein Feld des Handtests übernehmen (input und change). Kein Render: der
+  // ersetzte den Laden-Knopf zwischen mousedown und click, der Klick
+  // verpuffte. Was am Ziel hängt (Platzhalter/max der Dauer), wird im DOM
+  // nachgezogen.
+  _ambiboxManualFeld(feld) {
+    const roh = String(feld.value ?? "").trim();
+    // data-leer="vorgabe": leer heißt „nichts eingetragen“, nicht 0.
+    const wert = roh === "" && feld.dataset.leer === "vorgabe"
+      ? null : Number(roh.replace(",", "."));
+    if (feld.dataset.manual === "kw") this._ambiboxManualKw = wert;
+    else if (feld.dataset.manual === "min") this._ambiboxManualMin = wert;
+    else if (feld.dataset.manual === "soc") {
+      this._ambiboxManualBisSoc = wert;
+      const mitZiel = wert != null && Number(wert) > 0;
+      const dauer = this._shadow?.querySelector('[data-manual="min"]');
+      if (dauer) {
+        dauer.setAttribute("placeholder", mitZiel ? "480" : "15");
+        dauer.setAttribute("max", mitZiel ? "480" : "60");
+      }
+    }
+  }
+
   async _ambiboxManual(action) {
     if (!this._hass || this._ambiboxManualBusy) return;
     this._ambiboxManualBusy = true;
@@ -12253,18 +12281,22 @@ class EegOptimizerPanel extends HTMLElement {
   _autoBatterieZeile(a) {
     if (!this._config?.auto_batterie) return "";
     const abfahrt = a.abfahrt ? new Date(a.abfahrt) : null;
-    const abfahrtText = abfahrt
-      ? `${abfahrt.toLocaleString("de-AT", { weekday: "short", hour: "2-digit", minute: "2-digit" })}${a.abfahrt_quelle === "box" ? " (laut Wallbox)" : ""}`
+    const gueltig = abfahrt && Number.isFinite(abfahrt.getTime());
+    // Eine vorbeigegangene Abfahrt zählt im Plan nicht mehr — nicht so tun,
+    // als wäre sie noch aktiv.
+    const vorbei = gueltig && abfahrt.getTime() <= Date.now();
+    const abfahrtText = gueltig
+      ? `${abfahrt.toLocaleString("de-AT", { weekday: "short", hour: "2-digit", minute: "2-digit" })}${a.abfahrt_quelle === "box" ? " (laut Wallbox)" : ""}${vorbei ? " — abgelaufen, bitte neu setzen" : ""}`
       : "unbekannt";
     const busy = this._autoAbfahrtBusy ? "disabled" : "";
     return `
       <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--divider-color,#e0e0e0);font-size:12px">
         <div><strong>Auto als Batterie:</strong> ${this._escapeHtml(String(a.automatik_grund || "wartet"))}</div>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px">
-          <span>Abfahrt: ${this._escapeHtml(abfahrtText)}</span>
+          <span${vorbei ? ' data-abfahrt-vorbei style="color:var(--warning-color,#ff9800)"' : ""}>Abfahrt: ${this._escapeHtml(abfahrtText)}</span>
           <button class="btn-secondary btn-tap" data-action="auto-abfahrt" data-wert="morgen7" ${busy}>morgen 7:00</button>
           <button class="btn-secondary btn-tap" data-action="auto-abfahrt" data-wert="2h" ${busy}>in 2 h</button>
-          <input type="time" data-auto-abfahrt-zeit style="width:90px">
+          <input type="time" data-auto-abfahrt-zeit value="${this._escapeHtml(this._autoAbfahrtZeit || "")}" style="width:90px">
           <button class="btn-secondary btn-tap" data-action="auto-abfahrt" data-wert="zeit" ${busy}>setzen</button>
           <button class="btn-secondary btn-tap" data-action="auto-abfahrt" data-wert="keine" ${busy}>weiß nicht</button>
         </div>
@@ -12280,21 +12312,30 @@ class EegOptimizerPanel extends HTMLElement {
     } else if (wert === "2h") {
       wann = new Date(jetzt.getTime() + 2 * 3600 * 1000);
     } else if (wert === "zeit") {
-      const feld = this.shadowRoot?.querySelector("[data-auto-abfahrt-zeit]");
-      const [h, m] = String(feld?.value || "").split(":").map(Number);
-      if (!Number.isFinite(h) || !Number.isFinite(m)) return;
+      // Zustand statt DOM: das Feld kann seit der Eingabe neu gerendert sein.
+      const feld = this._shadow?.querySelector("[data-auto-abfahrt-zeit]");
+      const [h, m] = String(this._autoAbfahrtZeit || feld?.value || "").split(":").map(Number);
+      if (!Number.isFinite(h) || !Number.isFinite(m)) {
+        this._showValidationError("Bitte zuerst eine Uhrzeit für die Abfahrt eintragen.");
+        return;
+      }
       wann = new Date(jetzt); wann.setHours(h, m, 0, 0);
       if (wann <= jetzt) wann.setDate(wann.getDate() + 1);
     }
     this._autoAbfahrtBusy = true;
     this._render();
     try {
-      await this._hass.callWS({
+      const res = await this._hass.callWS({
         type: "eeg_optimizer/ambibox_abfahrt",
         abfahrt: wann ? wann.toISOString() : null,
       });
+      if (res && res.success === false) {
+        this._showValidationError(`Abfahrt nicht gesetzt: ${res.error || "Fehlgeschlagen."}`);
+      } else if (wert === "zeit") {
+        this._autoAbfahrtZeit = null;
+      }
     } catch (e) {
-      console.warn("Abfahrt nicht gesetzt", e);
+      this._showValidationError(`Abfahrt nicht gesetzt: ${e?.message || e}`);
     } finally {
       this._autoAbfahrtBusy = false;
       this._render();
@@ -12304,6 +12345,12 @@ class EegOptimizerPanel extends HTMLElement {
   _autoHandbetrieb(a) {
     if (!this._config?.expert_mode) return "";
     const laeuft = !!a.manuell_aktiv;
+    // Test endet von selbst (Box „Fehler“, Gegenrichtung, Ziel): die alte
+    // grüne Startmeldung gilt dann nicht mehr.
+    if (this._ambiboxManualWarAktiv && !laeuft && this._ambiboxManualMeldung?.ok) {
+      this._ambiboxManualMeldung = null;
+    }
+    this._ambiboxManualWarAktiv = laeuft;
     const busy = this._ambiboxManualBusy;
     const meldung = this._ambiboxManualMeldung;
     const meldungBox = meldung
@@ -12358,8 +12405,11 @@ class EegOptimizerPanel extends HTMLElement {
           </button>
         </div>
         <div class="help-text" style="margin-top:4px">
-          Testbetrieb: Der Sollwert wird nachgeschrieben und endet nach der eingestellten Zeit von selbst. Mit „bis … %“ endet er, sobald das Auto den Ladestand erreicht — die Zeit bleibt das Sicherheitsnetz, leer bis 8 h. Der Optimierungsplan steuert die Wallbox nicht.
+          Testbetrieb: Der Sollwert wird nachgeschrieben und endet nach der eingestellten Zeit von selbst. Mit „bis … %“ endet er, sobald das Auto den Ladestand erreicht — die Zeit bleibt das Sicherheitsnetz, leer bis 8 h. ${this._config?.auto_batterie
+            ? "Solange der Test läuft, ruht die Automatik „Auto als Batterie“; danach übernimmt sie wieder."
+            : "Der Optimierungsplan steuert die Wallbox nicht."}
         </div>
+        ${a.manuell_fehler ? `<div data-manuell-fehler style="font-size:12px;margin-top:6px;color:var(--error-color,#f44336)">Letzter Test beendet: ${this._escapeHtml(String(a.manuell_fehler))}</div>` : ""}
         ${meldungBox}
       </div>`;
   }
@@ -13969,8 +14019,17 @@ class EegOptimizerPanel extends HTMLElement {
       this._schedAuswahl.nachholen = true;
       return;
     }
+    // Wallbox-Felder der Statuskarte (Handtest, Abfahrtszeit): Das Dashboard
+    // rendert bei jeder Sensoränderung neu (Auto alle 15 s, Heizstab 10 s).
+    // Den Wert hält der input-Handler, hier nur den Fokus zurückgeben —
+    // sonst tippt man nach einem Render ins Leere.
+    const fokus = this._shadow?.activeElement;
+    const fokusSel = fokus?.dataset?.manual
+      ? `[data-manual="${fokus.dataset.manual}"]`
+      : fokus?.hasAttribute?.("data-auto-abfahrt-zeit") ? "[data-auto-abfahrt-zeit]" : null;
     try {
       this._renderInner();
+      if (fokusSel) this._shadow.querySelector(fokusSel)?.focus?.();
       this._measureCharts();
       // Verify render succeeded
     } catch (outerErr) {

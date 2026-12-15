@@ -21,6 +21,8 @@ Sensoren:
 
 from __future__ import annotations
 
+import re
+
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
@@ -189,6 +191,16 @@ def _device_info(entry_id: str) -> DeviceInfo:
 # ---------------------------------------------------------------------------
 # Sensor 1: Verbrauchsprofil (slow)
 # ---------------------------------------------------------------------------
+
+
+_ADRESSE_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?|\[[0-9a-fA-F:]+\](?::\d+)?|\b[\w.-]+:\d{2,5}\b")
+
+
+def ohne_adresse(text: Any) -> Any:
+    """Host/Port aus einer Fehlermeldung nehmen (sichtbar für jeden Benutzer)."""
+    if not isinstance(text, str):
+        return text
+    return _ADRESSE_RE.sub("<Wallbox>", text)
 
 class VerbrauchsprofilSensor(SensorEntity):
     """Exposes hourly averages per weekday as attributes for dashboard charts."""
@@ -1402,7 +1414,6 @@ class HeizstabLeistungSensor(_HeizstabSensor):
         st = self._controller.status()
         return {
             "verfuegbar": st.get("verfuegbar"),
-            "host": st.get("host"),
             "letzter_fehler": st.get("last_error"),
             "schreibfehler": st.get("write_failures"),
         }
@@ -1557,7 +1568,11 @@ class AutoStatusSensor(_AutoSensor):
 
     # Beta-Diagnose der Ambibox: ändert sich alle 15 s und gehört nicht in
     # die Datenbank.
-    _unrecorded_attributes = frozenset({"rohregister"})
+    # abfahrt/abfahrt_in_s/manuell_restsekunden laufen mit jedem Lesen weiter
+    # und erzeugten jedes Mal einen neuen Attributsatz in der Datenbank.
+    _unrecorded_attributes = frozenset(
+        {"rohregister", "abfahrt", "abfahrt_in_s", "manuell_restsekunden"}
+    )
 
     _attr_name = "Auto Status"
     _attr_icon = "mdi:car-electric"
@@ -1617,9 +1632,11 @@ class AutoStatusSensor(_AutoSensor):
             "manuell_soc_fehlt": st.get("manuell_soc_fehlt"),
             "manuell_sollwert_w": st.get("manuell_sollwert_w"),
             "manuell_fehler": st.get("manuell_fehler"),
-            "host": st.get("host"),
+            # Kein Host/Port: die Attribute liest jeder Benutzer (und der
+            # Recorder) — get_config nimmt dieselben Schlüssel für
+            # Nicht-Admins heraus (_ohne_endpunkte).
             "anschluss": st.get("connector"),
-            "letzter_fehler": st.get("last_error"),
+            "letzter_fehler": ohne_adresse(st.get("last_error")),
             "rohregister": self._controller.rohregister(),
         }
 
