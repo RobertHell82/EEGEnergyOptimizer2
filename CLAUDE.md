@@ -961,21 +961,36 @@ without any polling of its own.
 
 **Auto als Batterie (Beta, `auto_batterie`, `ambibox/auto_batterie.py`)**
 — Harald/Sommer idea, interim version (decision 12.12.2026). Car "present" =
-connected, steerable, SOC and ESS block (`auto_verfuegbar`). Thresholds
-`auto_min_pct` (below: grid charge at `auto_netz_kw`, home battery capped via
-the discharge limit to house-only, `_auto_entlastung_kw`, cap drivers only;
-under the Spitzenkappung limit), `auto_max_pct` (PV surplus: regulate export
-≈ 0.3 kW, the home battery takes first), `auto_haus_ab_pct` (the window up to
-`auto_max_pct` × `auto_kapazitaet_kwh` joins the LP battery in `HAConfig`
-— capacity, free room, power — only in mode Ein without pause; after
-`opt()` `_auto_aufteilen` splits LIFO, car last in / first out, writes the
-home share back to `battery`/`battery_p` and adds `auto_p`/`auto_kwh` per
-slot, so SOC, reasons and executor stay home-battery). No `LOCAL CHANGE`.
-Departure (`ambibox_abfahrt` WS, open like the pause; else the box's
-seconds-to-departure) limits the counted content to the house deficit and
-the room to the PV surplus until then — `opt()` has one scalar capacity.
-Executor `_auto_schritt` after the heater: `auto_p > 0` → car covers house
-deficit (not during forced discharge), never exports. Controller
+connected, steerable, SOC and ESS block (`auto_verfuegbar`). Operator
+decisions (13.12.2026): Mindestladung, Ladeziel and reserve count the home
+battery only; the car never exports and never charges the home battery; its
+grid charge below the minimum has priority at the meter limit; the home
+battery never feeds it. Hence the car is **not** part of the LP battery
+(until 2.1.104 it was — window added to capacity/free/power in `HAConfig`,
+split LIFO after `opt()`): its usable content above `auto_haus_ab_pct`
+(`plan_beitrag`, × `ENTLADE_WIRKUNGSGRAD` 0.9, only with V2H discharge power,
+only mode Ein without pause) lowers the house load `opt()` sees
+(`HAConfig._auto_abziehen` → `haus_deckung`: earliest deficit slots first, at
+most `consumption − PV·η` **on opt()'s interpolated raster** — on the support
+points alone the interpolation crossed the PV and the LP exported car energy;
+until departure). Slots carry `auto_p`/`auto_kwh`; `consumption` is the rest
+(balance PV + battery + grid holds). Free room in the car is unknown to the
+plan. A departure already past counts as unknown (`abfahrt_abgelaufen` in
+`info`). Below `auto_min_pct` `netz_bedarf` gives kW until min + 1 % →
+`ScheduleInputs.auto_netz_kw/_bis` → `Vorgaben`, added to the house load in
+`Forderungen.netz_begrenzung`. Executor `_auto_schritt` (after the heater, its
+added setpoint `_heizstab_zuwachs_kw` is taken off the export): Aus/pause
+first, then a switched-off/invalid setting ends a running automatic; grid
+charge waits during a forced discharge, and for cap drivers until the cap
+step of a run has capped the home battery to house-only
+(`_auto_netz_angefragt` → `_auto_entlastung_kw` → `_auto_deckel_lauf`, also
+outside the reserve with Spitzenkappung on); without a cap only while the
+battery does not discharge (else 20 runs blocked); during a home-battery grid
+charge it goes ahead. Its room: min(Spitzenkappung − 0.3, `netzladen_netzgrenze_kw`)
+(`_auto_netz_obergrenze_kw`); `_apply_grid_charge` subtracts
+`_auto_netz_last_kw`. „Haus decken“ regulates on the meter (`ist − export −
+battery − 0.1`), on ≥ 0.4 / off < 0.2 kW; surplus „hold at the minimum power“
+only without import and battery discharge. Controller
 `async_auto_setzen` / `async_auto_aus` (0 W + Nachlauf); the manual test
 has priority.
 
@@ -1018,6 +1033,23 @@ discharge test and the test kept writing for an hour. Every abort by the box
 (and by the opposite direction) goes to the telemetry as `ambibox_test`
 (`message_hash` = `box_fehler` / `nicht_steuerbar` / `gegenrichtung`,
 threshold 1 in the backend).
+
+Review fixes 12/2026 (`tests/test_ambibox_review_fixes.py`): a start clears
+„Auto als Batterie“ (no 0 W — after the test it restarts with a fresh
+executor value), is refused while a test runs or without a fresh read, and is
+serialised against stop/keepalive/afterrun via `_start_laeuft` /
+`_befehl_nr` (a stop during the start's awaits takes the setpoint back).
+SoC or capacity 0.0 = not reported (None). The afterrun counts only reads
+made after its grace (`_lese_nr`/`_gelesen_um`); the hard stop retries until
+acknowledged, and at unload/reload it only goes out if 0 W was not confirmed
+or the afterrun already saw the box run on. The auto setpoint has an age
+limit (`AUTO_SOLLWERT_MAX_ALTER_S` = 120 s, telemetry `auto_batterie`/
+`veraltet`); a missed read is tolerated for 45 s, a missed ESS block twice.
+Modbus: `timeout=2, retries=0`, side blocks only on the open connection,
+overlapping read/keepalive runs are skipped, write errors count in
+`write_failures` (not `read_failures`), telemetry carries `last_error_art`
+only, after 3 failures in a row. `status()` has no host/port. The aborted-setup
+cleanup shuts the Ambibox down (`data["ambibox_takte"]`).
 
 **Protocol:** every status change of the box (`_signatur`: reachable, car
 plugged in, session state, control mode, direction, error flags, replug —
