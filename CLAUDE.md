@@ -959,15 +959,24 @@ the *Auto* sensors rather than calling a WebSocket command: the controller
 writes them on every poll and the panel is subscribed, so the display is live
 without any polling of its own.
 
-Panel layout (12/2026): the status card's **Auto box** (`_renderAutoZeile`:
-big SOC, power, kWh, bar with the departure target; `_autoBatterieZeile`
-with the automatic's reason and the departure chips; `_autoTestHinweis` —
-only a hint with „Beenden" while a manual test runs), a value **Auto** in the
-value grid (`_autoHlv`) and an **Auto node** in the energy flow (`_autoFluss`
-→ `_renderEnergyFlow(…, auto)`: car after the heater and before the home
-battery for PV, before the battery for the house when feeding back, grid
-shares capped so no grid kW counts twice; without a wallbox the output is
-byte-identical, `tests/js/energiefluss_auto.test.mjs`). Value grid and flow
+Panel layout (12/2026): the car's **power** is shown like the heater's — a
+value **Auto** in the value grid (`_autoHlv`) and an **Auto node** in the
+energy flow (`_autoFluss` → `_renderEnergyFlow(…, auto)`), both in
+`AUTO_FARBE` (violet; blue is the house). The node sits top left, mirroring
+the heater: PV→Auto a short horizontal, grid↔Auto a short vertical above the
+grid node (title above the circle), Auto→Haus (V2H) a diagonal drawn only
+while it flows; the day totals move to the bottom left when the node is
+there. Decomposition: car after the heater and before the home battery for
+PV, before the battery for the house when feeding back, grid shares capped
+so no grid kW counts twice; without a wallbox the output is byte-identical
+(`tests/js/energiefluss_auto.test.mjs`). The status card's **Auto box**
+(`_renderAutoZeile`) carries no power: SOC and session state in the head,
+bar with the departure target, kWh; with „Auto als Batterie"
+`_autoBatterieZeile` adds the rows Automatik and Abfahrt — the departure
+chips open via „ändern" (`_autoAbfahrtOffen`, closed again after a
+successful set) and are open by themselves without a valid future departure
+or while a time is being typed; `_autoTestHinweis` is only a hint with
+„Beenden" while a manual test runs. Value grid and flow
 read the power from `hausAttr.auto_leistung_kw` (one point in time, see
 **Status card**), the `auto_ladeleistung` sensor only as fallback. The
 **manual test lives in the settings** (tab Wallbox, card „Testbetrieb",

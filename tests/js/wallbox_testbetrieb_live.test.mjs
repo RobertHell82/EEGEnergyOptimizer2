@@ -144,3 +144,46 @@ test("_autoHlv: Leistung aus hausAttr.auto_leistung_kw, Sensor nur als Rückfall
   html = p._autoHlv();
   assert.match(html, /2,00 kW/);
 });
+
+test("Auto-Box: keine Leistung (steht bei den Messwerten), Ladestand und Zustand im Kopf", () => {
+  const p = neuesPanel();
+  const states = {
+    [ST]: { state: "Lädt", attributes: { verbunden: true, richtung: "laden", energie_kwh: 30 } },
+    "sensor.lst": { state: "4.2", attributes: {} },
+    "sensor.soc": { state: "57", attributes: {} },
+  };
+  p._readState = (id) => states[id];
+  p._entityIds = { auto_status: ST, auto_ladeleistung: "sensor.lst", auto_ladestand: "sensor.soc" };
+  p._config = { wallbox_type: "ambibox" };
+  const html = p._renderAutoZeile();
+  assert.match(html, /class="auto-box aktiv"/);
+  assert.match(html, /auto-soc">57 %/);
+  assert.match(html, /auto-zustand">Lädt/);
+  assert.doesNotMatch(html, /4,20 kW|4,2 kW/);
+});
+
+test("Abfahrt: Auswahl nur offen, wenn nötig oder nach „ändern“", () => {
+  const p = neuesPanel();
+  p._config = { auto_batterie: true };
+  const kommt = { abfahrt: new Date(Date.now() + 5 * 3600e3).toISOString() };
+  let html = p._autoBatterieZeile(kommt);
+  assert.doesNotMatch(html, /data-auto-abfahrt-zeit/);
+  assert.match(html, /data-action="auto-abfahrt-aendern"[^>]*>ändern</);
+  p._autoAbfahrtOffen = true;
+  html = p._autoBatterieZeile(kommt);
+  assert.match(html, /data-auto-abfahrt-zeit/);
+  assert.match(html, />schließen</);
+  p._autoAbfahrtOffen = false;
+  // keine oder abgelaufene Abfahrt: offen, ohne „ändern“
+  assert.match(p._autoBatterieZeile({}), /data-auto-abfahrt-zeit/);
+  const vorbei = p._autoBatterieZeile({ abfahrt: new Date(Date.now() - 60e3).toISOString() });
+  assert.match(vorbei, /data-auto-abfahrt-zeit/);
+  assert.doesNotMatch(vorbei, /auto-abfahrt-aendern/);
+});
+
+test("_dauerText rundet erst auf Minuten: kein „8 h 60 min“", () => {
+  const p = neuesPanel();
+  assert.equal(p._dauerText(9 * 3600 - 1), "9 h");
+  assert.equal(p._dauerText(3600 + 89), "1 h 1 min");
+  assert.equal(p._dauerText(20), "1 min");
+});

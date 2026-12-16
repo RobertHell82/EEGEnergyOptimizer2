@@ -56,17 +56,17 @@
 <h3>Anzeige in der Statuskarte</h3>
 <p>Das Auto hat eine eigene Box in der Statuskarte:</p>
 <ul>
-<li><strong>Angesteckt:</strong> groß der Ladestand in %, daneben „lädt mit … kW", „speist zurück mit … kW" oder der Zustand der Ladesitzung, darunter die Energie im Akku. Ein Balken zeigt den Ladestand. Meldet das Auto einen Zielladestand, steht er als Strich im Balken und als „Ziel … %", wenn bekannt mit der Zeit bis zur Abfahrt.</li>
+<li><strong>Angesteckt:</strong> „Auto" mit Ladestand in %, rechts der Zustand der Ladesitzung („Lädt", „Pausiert" …). Darunter ein Balken mit dem Ladestand und die Energie im Akku. Meldet das Auto einen Zielladestand, steht er als Strich im Balken und als „Ziel … %", wenn bekannt mit der Zeit bis zur Abfahrt. Die Leistung steht nicht in der Box, sondern wie beim Heizstab bei den Messwerten (siehe unten).</li>
 <li><strong>Nicht angesteckt:</strong> „Kein Fahrzeug angesteckt", wenn nötig mit „Stecker ziehen und neu anstecken".</li>
 <li><strong>Wallbox antwortet nicht:</strong> „Wallbox nicht erreichbar" mit Adresse und letztem Fehler.</li>
 <li><strong>Störungen</strong> der Wallbox oder der Fahrzeugbatterie stehen rot darunter.</li>
-<li><strong>Mit „Auto als Batterie“</strong> kommen zwei Abschnitte dazu: was die Automatik gerade tut, und die Abfahrt mit den Knöpfen „morgen 7:00“, „in 2 h“, einer eigenen Uhrzeit und „weiß nicht“ (siehe unten).</li>
+<li><strong>Mit „Auto als Batterie“</strong> kommen zwei Zeilen dazu: <strong>Automatik</strong> (was sie gerade tut) und <strong>Abfahrt</strong>. Mit <strong>ändern</strong> öffnen sich die Knöpfe „morgen 7:00“, „in 2 h“, eine eigene Uhrzeit und „weiß nicht“ (siehe unten). Ist keine Abfahrt gesetzt oder ist sie abgelaufen, stehen die Knöpfe gleich offen.</li>
 <li><strong>Läuft ein Testbetrieb</strong>, steht unten in der Box ein Hinweis mit Richtung, Leistung und Restzeit und dem Knopf <strong>Beenden</strong>.</li>
 </ul>
 <p>Auch die übrige Statuskarte kennt das Auto:</p>
 <ul>
-<li><strong>Werte-Ansicht:</strong> ein eigener Wert <strong>Auto</strong> mit der Leistung und „lädt“, „speist zurück“ oder „steht“, dazu der Ladestand.</li>
-<li><strong>Energiefluss:</strong> ein Kreis <strong>Auto</strong> mit Ladestand und Leistung (↓ lädt, ↑ speist zurück). Die Leitungen zeigen, woher die Ladung kommt (PV oder Netz) und ob das Auto das Haus versorgt. Ohne angestecktes Auto bleibt der Kreis blass mit „kein Auto“.</li>
+<li><strong>Werte-Ansicht:</strong> ein eigener Wert <strong>Auto</strong> (violett) mit der Leistung und „lädt“, „speist zurück“ oder „steht“, dazu der Ladestand.</li>
+<li><strong>Energiefluss:</strong> ein Kreis <strong>Auto</strong> oben links, gegenüber dem Heizstab, mit der Leistung (↓ lädt, ↑ speist zurück) und dem Ladestand, der auch als Rand umläuft. Kurze Leitungen führen zur PV und zum Netz darunter; versorgt das Auto das Haus, erscheint dafür eine eigene Leitung. Die Tageswerte stehen mit Wallbox unten links. Ohne angestecktes Auto bleibt der Kreis blass mit „kein Auto“.</li>
 </ul>
 <p>Die Leistung des Autos stammt in Werte-Ansicht und Energiefluss aus derselben Messung wie PV, Batterie und Netz, damit die Summe zum Hausverbrauch passt. Ob das Auto lädt oder zurückspeist, liest der Optimizer aus dem Batteriezustand, den die Ambibox meldet. Die Anzeige stimmt also, egal welches Vorzeichen das Gerät verwendet.</p>
 <p>Dazu gibt es vier Sensoren:</p>

@@ -120,6 +120,10 @@ const SPITZENKAPPUNG_BATTERIE_TREIBER = [
   "kostal_plenticore", "sigenergy_sigenstor", "victron_ess",
 ];
 
+// Erkennungsfarbe des Autos (Wallbox) — Werte-Raster, Energiefluss und
+// Auto-Box. Nicht Blau: das ist das Haus.
+const AUTO_FARBE = "#7E57C2";
+
 // Nur der Startwert, bis _resolveEntityIds die Registry gelesen hat. Der
 // Statussensor steht in beiden Schreibweisen drin — Bestandsinstallationen
 // haben ..._entscheidung, frische ..._fahrplan_status.
@@ -3304,6 +3308,10 @@ class EegOptimizerPanel extends HTMLElement {
         break;
       case "auto-abfahrt":
         this._autoAbfahrtSetzen(dataset.wert);
+        break;
+      case "auto-abfahrt-aendern":
+        this._autoAbfahrtOffen = !this._autoAbfahrtOffen;
+        this._render();
         break;
       case "test-ambibox":
         this._probeAmbiboxConnection(dataset.prefix || "");
@@ -12186,8 +12194,10 @@ class EegOptimizerPanel extends HTMLElement {
   _dauerText(sekunden) {
     const s = Number(sekunden);
     if (!Number.isFinite(s) || s <= 0) return null;
-    const std = Math.floor(s / 3600);
-    const min = Math.round((s % 3600) / 60);
+    // Erst auf ganze Minuten runden, dann teilen — sonst „8 h 60 min“.
+    const ges = Math.round(s / 60);
+    const std = Math.floor(ges / 60);
+    const min = ges % 60;
     if (std >= 24) return `${Math.round(std / 24)} Tage`;
     if (std > 0) return min > 0 ? `${std} h ${min} min` : `${std} h`;
     return `${Math.max(min, 1)} min`;
@@ -12199,69 +12209,53 @@ class EegOptimizerPanel extends HTMLElement {
     // Quelle sind die Auto-Sensoren: Der Controller schreibt sie mit jedem
     // Lesevorgang fort (alle 15 s), und das Panel hängt an der
     // State-Subscription. Damit ist die Anzeige live, ohne eigenen Abruf.
+    // Die Leistung steht nicht hier, sondern wie beim Heizstab bei den
+    // Messwerten (Werte-Raster, Energiefluss) — dort aus demselben Zeitstand
+    // wie PV, Batterie und Netz. Hier: Ladestand, Ziel, Automatik, Abfahrt.
     if (!this._config?.wallbox_type) return "";
+
+    const box = (klasse, kopfRechts, inhalt = "") => `
+      <div class="auto-box${klasse ? ` ${klasse}` : ""}">
+        <div class="auto-kopf">
+          <ha-icon class="auto-icon" icon="mdi:car-electric"></ha-icon>
+          <span class="auto-titel">Auto</span>
+          ${kopfRechts}
+        </div>${inhalt}
+      </div>`;
 
     const statusState = this._readState(this._entityIds?.auto_status);
     if (!statusState) {
-      return `<div style="font-size:13px;color:var(--secondary-text-color);margin-top:10px">
-        <ha-icon icon="mdi:car-electric" style="--mdc-icon-size:16px;vertical-align:middle"></ha-icon>
-        Wallbox eingerichtet, aber die Auto-Sensoren fehlen noch — nach dem Einrichten einmal neu starten.
-      </div>`;
+      return box("ruhig", `<span class="auto-zustand">Sensoren fehlen noch — nach dem Einrichten einmal neu starten</span>`);
     }
 
     const a = statusState.attributes || {};
     const zustand = statusState.state || "";
-    const socState = this._readState(this._entityIds?.auto_ladestand);
-    const leistungState = this._readState(this._entityIds?.auto_ladeleistung);
-    const soc = parseFloat(socState?.state);
-    const leistung = parseFloat(leistungState?.state);
-    const rahmen = (inhalt, farbe) => `
-      <div style="display:flex;align-items:center;gap:10px;margin-top:10px;padding:8px 12px;border-radius:6px;
-                  background:var(--secondary-background-color,#f5f5f5);border-left:3px solid ${farbe || "var(--primary-color,#03a9f4)"};font-size:13px">
-        <ha-icon icon="mdi:car-electric" style="--mdc-icon-size:18px;color:${farbe || "var(--primary-color,#03a9f4)"};flex-shrink:0"></ha-icon>
-        <div style="flex:1;min-width:0">${inhalt}</div>
-      </div>`;
 
     // Die Wallbox antwortet nicht: Das ist eine Aussage über die Anlage und
     // gehört genauso in die Statuskarte wie ein Fahrzeug.
     if (zustand === "Ambibox nicht erreichbar" || zustand === "unavailable") {
-      return rahmen(
-        `Wallbox nicht erreichbar${a.host ? ` (${this._escapeHtml(String(a.host))})` : ""}`
-        + (a.letzter_fehler ? `<div style="color:var(--secondary-text-color);font-size:12px">${this._escapeHtml(String(a.letzter_fehler))}</div>` : ""),
-        "var(--warning-color,#ff9800)"
-      );
+      return box("warnung", `<span class="auto-zustand">Wallbox nicht erreichbar</span>`,
+        a.letzter_fehler ? `<div class="auto-sub">${this._escapeHtml(String(a.letzter_fehler))}</div>` : "");
     }
 
     const stoerungen = Array.isArray(a.fehler) && a.fehler.length
-      ? `<div style="color:var(--error-color,#f44336);font-size:12px;margin-top:2px">
-           ${a.fehler.map(f => this._escapeHtml(String(f))).join(", ")}
-         </div>`
+      ? `<div class="auto-stoerung">${a.fehler.map(f => this._escapeHtml(String(f))).join(", ")}</div>`
       : "";
 
     if (!a.verbunden) {
-      return rahmen(
-        `Kein Fahrzeug angesteckt`
-        + (a.neu_anstecken_noetig
-          ? `<div style="color:var(--warning-color,#ff9800);font-size:12px;margin-top:2px">Stecker ziehen und neu anstecken</div>`
-          : "")
-        + stoerungen,
-        "var(--secondary-text-color)"
-      );
+      return box("ruhig", `<span class="auto-zustand">Kein Fahrzeug angesteckt</span>`,
+        (a.neu_anstecken_noetig ? `<div class="auto-sub vorbei">Stecker ziehen und neu anstecken</div>` : "")
+        + stoerungen);
     }
 
-    // Angestecktes Fahrzeug: oben groß der Ladestand mit Balken (Strich =
-    // Abfahrtsziel), daneben was gerade fließt. Darunter — nur mit „Auto als
-    // Batterie“ — Automatik und Abfahrt. Der Testbetrieb steht seit dem
-    // Umbau in den Einstellungen (Reiter Wallbox); hier nur ein Hinweis,
-    // solange einer läuft.
+    // Angestecktes Fahrzeug: Ladestand im Kopf, Balken mit Strich am
+    // Abfahrtsziel, darunter Energie und Ziel. Mit „Auto als Batterie“ dazu
+    // Automatik und Abfahrt; läuft ein Testbetrieb (Einstellungen → Wallbox),
+    // ein Hinweis mit „Beenden“.
+    const soc = parseFloat(this._readState(this._entityIds?.auto_ladestand)?.state);
     const socBekannt = Number.isFinite(soc);
     const ziel = Number(a.abfahrt_soc_pct);
     const zielBekannt = Number.isFinite(ziel) && ziel > 0;
-    const richtung = a.richtung === "laden" ? "lädt"
-      : a.richtung === "entladen" ? "speist zurück" : null;
-    const farbe = a.richtung === "laden" ? "#1e88e5"
-      : a.richtung === "entladen" ? "#ef6c00" : "var(--secondary-text-color)";
-    const fliesst = richtung && Number.isFinite(leistung) && Math.abs(leistung) > 0.01;
     const abfahrt = this._dauerText(a.abfahrt_in_s);
     const zielText = zielBekannt ? `Ziel ${fmtDe(ziel, 0)} %${abfahrt ? ` in ${abfahrt}` : ""}` : "";
     const unterzeile = [
@@ -12273,21 +12267,12 @@ class EegOptimizerPanel extends HTMLElement {
           <div class="auto-balken-fuell" style="width:${Math.max(0, Math.min(100, soc))}%"></div>
           ${zielBekannt ? `<div class="auto-balken-ziel" style="left:${Math.max(0, Math.min(100, ziel))}%" title="${this._escapeHtml(zielText)}"></div>` : ""}
         </div>` : "";
+    const aktiv = a.richtung === "laden" || a.richtung === "entladen";
 
-    return `
-      <div class="auto-box" style="--auto-farbe:${fliesst ? farbe : "var(--primary-color,#03a9f4)"}">
-        <div class="auto-kopf">
-          <ha-icon class="auto-icon" icon="mdi:car-electric"></ha-icon>
-          <div class="auto-soc">${socBekannt ? `${fmtDe(soc, 0)}<small> %</small>` : "—"}</div>
-          <div class="auto-kopf-text">
-            <div class="auto-leistung"${fliesst ? ` style="color:${farbe}"` : ""}>${fliesst
-              ? `${richtung} mit <strong>${fmtDe(Math.abs(leistung), 2)} kW</strong>`
-              : this._escapeHtml(zustand)}</div>
-            ${unterzeile ? `<div class="auto-sub">${unterzeile}</div>` : ""}
-          </div>
-        </div>
-        ${balken}${stoerungen}${this._autoBatterieZeile(a)}${this._autoTestHinweis(a)}
-      </div>`;
+    return box(aktiv ? "aktiv" : "",
+      `<span class="auto-soc">${socBekannt ? `${fmtDe(soc, 0)} %` : "—"}</span>
+          <span class="auto-zustand">${this._escapeHtml(zustand)}</span>`,
+      `${balken}${unterzeile ? `<div class="auto-sub">${unterzeile}</div>` : ""}${stoerungen}${this._autoBatterieZeile(a)}${this._autoTestHinweis(a)}`);
   }
 
   _renderSpitzeZeile() {
@@ -12339,9 +12324,10 @@ class EegOptimizerPanel extends HTMLElement {
   }
 
   // Auto als Batterie (Beta): was die Automatik gerade tut, und die Abfahrt.
-  // Die Abfahrt steht groß da; darunter Schnellwahl als gleich hohe Chips
-  // (aktiv = entspricht der gesetzten Abfahrt) und die eigene Uhrzeit als
-  // Feld mit eingebautem „Setzen“.
+  // Die Auswahl der Abfahrt (Schnellwahl, eigene Uhrzeit, „weiß nicht“)
+  // steht nur offen, wenn etwas zu tun ist — keine oder eine abgelaufene
+  // Abfahrt, eine halb getippte Uhrzeit — oder nach „ändern“. Sonst nähme
+  // sie der Statuskarte den Platz für etwas, das einmal am Tag passiert.
   _autoBatterieZeile(a) {
     if (!this._config?.auto_batterie) return "";
     const abfahrt = a.abfahrt ? new Date(a.abfahrt) : null;
@@ -12361,6 +12347,7 @@ class EegOptimizerPanel extends HTMLElement {
     const um7 = kommend && abfahrt.getHours() === 7 && abfahrt.getMinutes() === 0
       && abfahrt.getTime() - jetzt <= 24 * 3600 * 1000;
     const eigeneAktiv = kommend && !um7;
+    const offen = !kommend || !!this._autoAbfahrtOffen || !!this._autoAbfahrtZeit;
     const busy = this._autoAbfahrtBusy ? "disabled" : "";
     const chip = (w, text, aktiv, icon) => `
           <button class="auto-chip${aktiv ? " aktiv" : ""}" data-action="auto-abfahrt" data-wert="${w}" aria-pressed="${aktiv ? "true" : "false"}" ${busy}>
@@ -12368,17 +12355,19 @@ class EegOptimizerPanel extends HTMLElement {
           </button>`;
     return `
       <div class="auto-abschnitt">
-        <div class="auto-automatik">
-          <ha-icon icon="mdi:home-battery-outline"></ha-icon>
-          <span><span class="auto-label">Auto als Batterie</span><br>${this._escapeHtml(String(a.automatik_grund || "wartet"))}</span>
+        <div class="auto-zeile">
+          <span class="auto-label">Automatik</span>
+          <span class="auto-zeile-wert">${this._escapeHtml(String(a.automatik_grund || "wartet"))}</span>
         </div>
-      </div>
-      <div class="auto-abschnitt">
         <div class="auto-zeile">
           <span class="auto-label">Abfahrt</span>
-          <span class="auto-abfahrt-wert${vorbei ? " vorbei" : ""}"${vorbei ? " data-abfahrt-vorbei" : ""}>${this._escapeHtml(wert)}</span>
-          ${zusatz ? `<span class="auto-sub${vorbei ? " vorbei" : ""}">${this._escapeHtml(zusatz)}</span>` : ""}
+          <span class="auto-zeile-wert">
+            <strong class="auto-abfahrt-wert${vorbei ? " vorbei" : ""}"${vorbei ? " data-abfahrt-vorbei" : ""}>${this._escapeHtml(wert)}</strong>
+            ${zusatz ? `<span class="auto-sub${vorbei ? " vorbei" : ""}">${this._escapeHtml(zusatz)}</span>` : ""}
+          </span>
+          ${kommend ? `<button class="auto-link" data-action="auto-abfahrt-aendern" aria-expanded="${offen ? "true" : "false"}">${offen ? "schließen" : "ändern"}</button>` : ""}
         </div>
+        ${offen ? `
         <div class="auto-wahl">
           ${chip("morgen7", `${new Date().getHours() < 7 ? "heute" : "morgen"} 7:00`, um7, "mdi:weather-sunset-up")}
           ${chip("2h", "in 2 h", false, "mdi:timer-outline")}
@@ -12388,12 +12377,13 @@ class EegOptimizerPanel extends HTMLElement {
             <button data-action="auto-abfahrt" data-wert="zeit" ${busy}>Setzen</button>
           </div>
           ${chip("keine", "weiß nicht", !gueltig, "mdi:help-circle-outline")}
-        </div>
+        </div>` : ""}
       </div>`;
   }
 
   // Läuft ein Testbetrieb (Einstellungen → Wallbox), zeigt die Statuskarte
-  // nur einen kompakten Hinweis mit „Beenden“.
+  // nur einen kompakten Hinweis mit „Beenden“ — stoppen soll man ihn auch
+  // vom Dashboard aus können.
   _autoTestHinweis(a) {
     if (!this._config?.expert_mode || !a?.manuell_aktiv) return "";
     const admin = this._hass?.user?.is_admin !== false;
@@ -12403,7 +12393,7 @@ class EegOptimizerPanel extends HTMLElement {
       <div class="auto-test-hinweis" data-auto-test-hinweis>
         <ha-icon icon="mdi:test-tube"></ha-icon>
         <span style="flex:1;min-width:0">Testbetrieb: ${richtung} mit ${fmtDe(Number(a.manuell_kw) || 0, 1)} kW${rest ? ` · noch ${rest}` : ""}</span>
-        ${admin ? `<button class="auto-chip" data-action="ambibox-stop" ${this._ambiboxManualBusy ? "disabled" : ""}>
+        ${admin ? `<button class="auto-chip klein" data-action="ambibox-stop" ${this._ambiboxManualBusy ? "disabled" : ""}>
           <ha-icon icon="mdi:stop"></ha-icon>Beenden</button>` : ""}
       </div>`;
   }
@@ -12414,7 +12404,7 @@ class EegOptimizerPanel extends HTMLElement {
     const inhalt = this._autoTestbetriebInhalt();
     this._autoTestbetriebStand = this._autoTestbetriebStandVon(inhalt);
     return `
-      <div class="card" style="margin-bottom:16px">
+      <div class="card auto-testkarte" style="margin-bottom:16px">
         <h3 class="settings-karte-titel" style="margin:0 0 4px">Testbetrieb</h3>
         <div class="help-text" style="margin-bottom:12px">
           Das Auto von Hand laden oder zurückspeisen lassen, um die Wallbox zu prüfen.
@@ -12497,8 +12487,10 @@ class EegOptimizerPanel extends HTMLElement {
       });
       if (res && res.success === false) {
         this._showValidationError(`Abfahrt nicht gesetzt: ${res.error || "Fehlgeschlagen."}`);
-      } else if (wert === "zeit") {
-        this._autoAbfahrtZeit = null;
+      } else {
+        // Gesetzt: Auswahl wieder zu, die Abfahrt steht in der Zeile.
+        this._autoAbfahrtOffen = false;
+        if (wert === "zeit") this._autoAbfahrtZeit = null;
       }
     } catch (e) {
       this._showValidationError(`Abfahrt nicht gesetzt: ${e?.message || e}`);
@@ -12628,10 +12620,10 @@ class EegOptimizerPanel extends HTMLElement {
       const laedt = kw > 0;
       wert = `${fmtDe(fliesst ? Math.abs(kw) : 0, 2)} kW`;
       zusatz = !fliesst ? "steht" : laedt ? "lädt" : "speist zurück";
-      if (fliesst) farbe = laedt ? "color:#1e88e5" : "color:#ef6c00";
+      if (fliesst) farbe = "val-auto";
       if (Number.isFinite(soc)) zusatz += ` · ${fmtDe(soc, 0)} %`;
     }
-    return `<div class="hlv hlv-clickable" data-action="show-entity" data-entity="${ent}"><span class="hlv-label">Auto</span><span class="hlv-val" style="${farbe}">${wert} <small>(${zusatz})</small></span></div>`;
+    return `<div class="hlv hlv-clickable" data-action="show-entity" data-entity="${ent}"><span class="hlv-label">Auto</span><span class="hlv-val ${farbe}">${wert} <small>(${zusatz})</small></span></div>`;
   }
 
   _renderActivityTimeline() {
@@ -12953,12 +12945,13 @@ class EegOptimizerPanel extends HTMLElement {
       bat:   { cx: 300, cy: 334, r: R },
       heiz:  { cx: 460, cy: 74,  r: 36 },
     };
-    // Auto unter dem Haus, etwas zur Seite gerückt: so laufen die geraden
-    // Leitungen von PV und Netz an Haus- und Batteriekreis vorbei. Der
-    // Haustitel wandert dafür über den Kreis (siehe node()), sonst läge
-    // die Leitung Haus↔Auto genau auf ihm.
+    // Auto oben links, gespiegelt zum Heizstab: PV→Auto ist eine kurze
+    // Waagrechte, Netz↔Auto (Netzladen unter der Mindestladung, nachts
+    // häufig) eine kurze Senkrechte genau über dem Netz. Nur die
+    // Rückspeisung ins Haus läuft schräg — und nur, solange sie fließt.
+    // Die Tageswerte, die sonst dort stehen, rücken nach unten links.
     if (autoAn) {
-      positions.auto = narrow ? { cx: 290, cy: 360, r: 34 } : { cx: 450, cy: 334, r: 36 };
+      positions.auto = narrow ? { cx: 64, cy: 70, r: 34 } : { cx: 150, cy: 74, r: 36 };
     }
     Object.entries(positions).forEach(([k, p]) => { p.key = k; });
 
@@ -12969,10 +12962,10 @@ class EegOptimizerPanel extends HTMLElement {
       battery: "M16.67,4H15V2H9V4H7.33A1.33,1.33 0 0,0 6,5.33V20.67C6,21.4 6.6,22 7.33,22H16.67A1.33,1.33 0 0,0 18,20.67V5.33C18,4.6 17.4,4 16.67,4Z",
       home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
       grid: "M8.28,5.45L6.5,4.55L7.76,2H16.23L17.5,4.55L15.72,5.44L15,4H9L8.28,5.45M18.62,8H14.09L13.3,5H10.7L9.91,8H5.38L4.1,10.55L5.89,11.44L6.62,10H17.38L18.1,11.45L19.89,10.56L18.62,8M17.77,22H15.7L15.46,21.1L12,15.9L8.53,21.1L8.3,22H6.23L9.12,11H11.19L10.83,12.35L12,14.1L13.16,12.35L12.81,11H14.88L17.77,22M11.4,15L10.5,13.65L9.32,18.13L11.4,15M14.68,18.12L13.5,13.64L12.6,15L14.68,18.12Z",
+      // mdi:car-electric — wie in der Auto-Box darunter
+      auto: "M18,10H6L7.5,5.5H16.5M16.5,16A1.5,1.5 0 0,1 15,14.5A1.5,1.5 0 0,1 16.5,13A1.5,1.5 0 0,1 18,14.5A1.5,1.5 0 0,1 16.5,16M7.5,16A1.5,1.5 0 0,1 6,14.5A1.5,1.5 0 0,1 7.5,13A1.5,1.5 0 0,1 9,14.5A1.5,1.5 0 0,1 7.5,16M18.92,5C18.72,4.42 18.16,4 17.5,4H6.5C5.84,4 5.28,4.42 5.08,5L3,11V19A1,1 0 0,0 4,20H5A1,1 0 0,0 6,19V18H18V19A1,1 0 0,0 19,20H20A1,1 0 0,0 21,19V11L18.92,5M12.5,11V13H15L11.5,19V17H9L12.5,11Z",
       // mdi:heating-coil — dasselbe Symbol wie an den Sensoren und im
       // Einstellungs-Tab, damit der Heizstab überall gleich aussieht.
-      // mdi:car-electric
-      auto: "M18,10H6L7.5,5.5H16.5M16.5,16A1.5,1.5 0 0,1 15,14.5A1.5,1.5 0 0,1 16.5,13A1.5,1.5 0 0,1 18,14.5A1.5,1.5 0 0,1 16.5,16M7.5,16A1.5,1.5 0 0,1 6,14.5A1.5,1.5 0 0,1 7.5,13A1.5,1.5 0 0,1 9,14.5A1.5,1.5 0 0,1 7.5,16M18.92,5C18.72,4.42 18.16,4 17.5,4H6.5C5.84,4 5.28,4.42 5.08,5L3,11V19A1,1 0 0,0 4,20H5A1,1 0 0,0 6,19V18H18V19A1,1 0 0,0 19,20H20A1,1 0 0,0 21,19V11L18.92,5M12.5,11V13H15L11.5,19V17H9L12.5,11Z",
       heizstab: "M19 17C20.21 17 22 16.2 22 14S20.21 11 19 11H17V9H19C21.2 9 22 7.21 22 6C22 3.8 20.21 3 19 3H17V2H16V3H8V2H7V3H2V5H7V7H5C3.79 7 2 7.8 2 10S3.79 13 5 13H7V15H5C3.79 15 2 15.8 2 18S3.79 21 5 21H7V22H8V21H16V22H17V21H22V19H17V17H19M19 13C19.45 13 20 13.19 20 14S19.45 15 19 15H17V13H19M16 11H8V9H16V11M19 5C19.45 5 20 5.2 20 6C20 6.45 19.81 7 19 7H17V5H19M8 5H16V7H8V5M5 11C4.55 11 4 10.81 4 10S4.55 9 5 9H7V11H5M8 13H16V15H8V13M5 19C4.55 19 4 18.81 4 18S4.55 17 5 17H7V19H5M16 19H8V17H16V19Z",
     };
 
@@ -13046,13 +13039,14 @@ class EegOptimizerPanel extends HTMLElement {
         { from: positions.pv,   to: positions.heiz, value: pvToHeiz,     color: "#FFC107" },
         { from: positions.grid, to: positions.heiz, value: heizFromGrid, color: "#F44336", nurAktiv: true },
       ] : []),
-      // Auto: Haus↔Auto und PV→Auto immer als Spur (die Wallbox hängt am
-      // Haus, PV ist die übliche Quelle); Netz↔Auto nur, wenn etwas fließt.
+      // Auto: PV→Auto und Netz↔Auto sind kurz und immer als Spur da;
+      // Auto→Haus (Rückspeisung) kreuzt das Kreuz und erscheint wie
+      // Netz→Heizstab nur, solange etwas fließt. Farbe = Quelle.
       ...(autoAn ? [
         { from: positions.pv,   to: positions.auto,  value: pvToAuto,     color: "#FFC107" },
-        { from: positions.auto, to: positions.house, value: hausFromAuto, color: "#7E57C2" },
-        { from: positions.grid, to: positions.auto,  value: autoFromGrid, color: "#F44336", nurAktiv: true },
-        { from: positions.auto, to: positions.grid,  value: autoToGrid,   color: "#4CAF50", nurAktiv: true },
+        { from: positions.grid, to: positions.auto,  value: autoFromGrid, color: "#F44336" },
+        { from: positions.auto, to: positions.grid,  value: autoToGrid,   color: AUTO_FARBE },
+        { from: positions.auto, to: positions.house, value: hausFromAuto, color: AUTO_FARBE, nurAktiv: true },
       ] : []),
     ];
 
@@ -13137,14 +13131,9 @@ class EegOptimizerPanel extends HTMLElement {
           start += len;
         });
       }
-      // Titel wie bei HA außerhalb: PV darüber, alle anderen darunter. Mit
-      // Auto hängt das unter dem Haus — dessen Titel rückt dann am Handy
-      // über den Kreis, breit rechts daneben (darüber stünde er dicht unter
-      // „Heizstab“).
-      const hausSeite = autoAn && pos.key === "house" && !narrow;
-      const titleY = pos.key === "pv" || (autoAn && pos.key === "house" && narrow) ? cy - r - 9
-        : hausSeite ? cy + 5 : cy + r + 17;
-      const titleX = hausSeite ? cx + r + 9 : cx;
+      // Titel wie bei HA außerhalb: PV darüber, alle anderen darunter. Das
+      // Auto auch darüber — unter ihm läuft die Leitung zum Netz.
+      const titleY = pos.key === "pv" || pos.key === "auto" ? cy - r - 9 : cy + r + 17;
       // Schein um aktive Kreise als breiter, blasser Rand statt
       // Weichzeichner: das SVG wird bei jeder Sensoränderung neu gebaut, ein
       // Filter jedes Mal neu gerastert.
@@ -13156,7 +13145,7 @@ class EegOptimizerPanel extends HTMLElement {
         ${icon}
         <text class="ef-node-main${klein ? " klein" : ""}" x="${cx}" y="${cy + (klein ? 10 : 12)}" text-anchor="middle" fill="var(--primary-text-color)">${mainText}</text>
         ${subText ? `<text class="ef-node-sub" x="${cx}" y="${cy + (klein ? 23 : 27)}" text-anchor="middle" fill="${subColor || "var(--secondary-text-color)"}">${subText}</text>` : ""}
-        <text class="ef-node-title" x="${titleX}" y="${titleY}" text-anchor="${hausSeite ? "start" : "middle"}" fill="var(--secondary-text-color)">${title}</text>
+        <text class="ef-node-title" x="${cx}" y="${titleY}" text-anchor="middle" fill="var(--secondary-text-color)">${title}</text>
       </g>`;
     };
 
@@ -13186,7 +13175,7 @@ class EegOptimizerPanel extends HTMLElement {
     // eine Herkunft, die die Messung nicht hergibt, wird nicht erfunden.
     const hausRing = haus > 0.02 ? [
       { anteil: pvToHaus / haus, color: "#FFC107" },
-      ...(autoAn ? [{ anteil: hausFromAuto / haus, color: "#7E57C2" }] : []),
+      ...(autoAn ? [{ anteil: hausFromAuto / haus, color: AUTO_FARBE }] : []),
       { anteil: hausFromBat / haus, color: "#FF9800" },
       { anteil: hausFromGrid / haus, color: "#F44336" },
     ] : null;
@@ -13225,32 +13214,31 @@ class EegOptimizerPanel extends HTMLElement {
              "#c62828", heizKw > 0.02, ids.heizEntity)
       : "";
 
-    // Auto — wie die Batterie: Ladestand groß, Leistung mit Pfeil darunter,
-    // der Rand zeigt den Ladestand. Dieselben Begriffe wie im Werte-Raster
-    // (_autoHlv). Ohne verbundenes Auto blass mit „kein Auto“.
+    // Auto — wie der Heizstab: Leistung groß, darunter der Ladestand, der
+    // auch als Rand umläuft (wie bei der Batterie). Richtung als Pfeil wie
+    // bei der Batterie (↓ lädt, ↑ speist zurück). Ohne Auto blass.
     let autoNode = "";
     if (autoAn) {
       const aSoc = auto.verbunden && auto.soc != null && isFinite(Number(auto.soc)) ? Number(auto.soc) : null;
-      let aSub = auto.verbunden ? "steht" : "kein Auto";
-      let aAccent = "#9E9E9E";
-      // Eine Nachkommastelle: der kleine Kreis fasst „↓ 6,00 kW“ nicht
-      // (die genaue Zahl steht in der Flussliste darunter).
-      if (autoCharge > 0.02) { aSub = `↓ ${fmtDe(autoCharge, 1)} kW`; aAccent = "#1e88e5"; }
-      else if (autoDischarge > 0.02) { aSub = `↑ ${fmtDe(autoDischarge, 1)} kW`; aAccent = "#7E57C2"; }
       const aAktiv = autoCharge > 0.02 || autoDischarge > 0.02;
-      autoNode = node(positions.auto, ICON_PATHS.auto, "Auto", aSoc != null ? `${Math.round(aSoc)} %` : "—",
-                      aSub, aAccent, aAktiv, ids.autoEntity,
-                      { subColor: aAktiv ? aAccent : null,
-                        ring: aSoc != null ? [{ anteil: aSoc / 100, color: aAktiv ? aAccent : "#1e88e5" }] : null });
+      const aMain = !auto.verbunden ? "—"
+        : autoCharge > 0.02 ? `↓ ${fmtDe(autoCharge, 1)} kW`
+        : autoDischarge > 0.02 ? `↑ ${fmtDe(autoDischarge, 1)} kW` : "0 kW";
+      const aSub = !auto.verbunden ? "kein Auto" : aSoc != null ? `${Math.round(aSoc)} %` : "";
+      autoNode = node(positions.auto, ICON_PATHS.auto, "Auto", aMain, aSub,
+                      aAktiv ? AUTO_FARBE : "#9E9E9E", aAktiv, ids.autoEntity,
+                      { ring: aSoc != null ? [{ anteil: aSoc / 100, color: aAktiv ? AUTO_FARBE : "#9E9E9E" }] : null });
     }
 
-    // Tageswerte oben links neben der PV — dort laufen keine Leitungen.
+    // Tageswerte oben links neben der PV — dort laufen keine Leitungen;
+    // sitzt dort das Auto, unten links unter dem Netz (ebenfalls frei).
     // Sie kommen aus der Energiebilanz (Bilanztag ab 04:00); fehlt die,
     // bleibt das Feld weg statt Nullen zu zeigen.
     let tagNode = "";
     if (tag) {
-      const tx = narrow ? 8 : 28, ty = narrow ? 12 : 22;
       const tw = 176, zh = narrow ? 36 : 24;
+      const tx = narrow ? 8 : 28;
+      const ty = !autoAn ? (narrow ? 12 : 22) : H - 3 * zh - (narrow ? 2 : 8);
       const zeilen = [
         ["Produktion", tag.pv, "#fbc02d"],
         ["Netzbezug", tag.bezug, "#F44336"],
@@ -14732,43 +14720,48 @@ class EegOptimizerPanel extends HTMLElement {
         .hlv-val { font-size: 15px; font-weight: 600; }
         .hlv-val small { font-weight: 400; font-size: 12px; opacity: 0.7; }
         /* Auto in der Statuskarte (Wallbox) und Testbetrieb in den Einstellungen */
-        .auto-box { margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: var(--secondary-background-color, #f5f5f5); border-left: 3px solid var(--auto-farbe, var(--primary-color, #03a9f4)); font-size: 13px; }
-        .auto-kopf { display: flex; align-items: center; gap: 12px; }
-        .auto-icon { --mdc-icon-size: 24px; color: var(--auto-farbe, var(--primary-color, #03a9f4)); flex-shrink: 0; }
-        .auto-soc { font-size: 26px; font-weight: 600; line-height: 1; white-space: nowrap; }
-        .auto-soc small { font-size: 14px; font-weight: 400; color: var(--secondary-text-color); }
-        .auto-kopf-text { flex: 1; min-width: 0; }
-        .auto-leistung { font-size: 14px; }
-        .auto-leistung strong { font-weight: 600; }
+        .val-auto { color: #7E57C2; }
+        .auto-box { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--secondary-background-color, #f5f5f5); border-left: 3px solid var(--divider-color, #e0e0e0); font-size: 13px; }
+        .auto-box.aktiv { border-left-color: #7E57C2; }
+        .auto-box.warnung { border-left-color: var(--warning-color, #ff9800); }
+        .auto-kopf { display: flex; align-items: center; gap: 8px; min-width: 0; }
+        .auto-icon { --mdc-icon-size: 18px; color: var(--secondary-text-color); flex-shrink: 0; }
+        .auto-box.aktiv .auto-icon { color: #7E57C2; }
+        .auto-box.warnung .auto-icon { color: var(--warning-color, #ff9800); }
+        .auto-titel { font-weight: 500; }
+        .auto-soc { font-weight: 600; white-space: nowrap; }
+        .auto-zustand { margin-left: auto; color: var(--secondary-text-color); text-align: right; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .auto-box.ruhig .auto-zustand, .auto-box.warnung .auto-zustand { margin-left: 0; text-align: left; white-space: normal; }
         .auto-sub { font-size: 12px; color: var(--secondary-text-color); }
-        .auto-sub.vorbei { color: var(--warning-color, #ff9800); }
-        .auto-balken { position: relative; height: 6px; border-radius: 3px; background: var(--divider-color, #e0e0e0); overflow: hidden; margin: 10px 0 2px; }
+        .auto-sub.vorbei, .auto-abfahrt-wert.vorbei { color: var(--warning-color, #ff9800); }
+        .auto-stoerung { font-size: 12px; color: var(--error-color, #f44336); margin-top: 4px; }
+        .auto-balken { position: relative; height: 6px; border-radius: 3px; background: var(--divider-color, #e0e0e0); overflow: hidden; margin: 8px 0 4px; }
         .auto-balken-fuell { position: absolute; inset: 0 auto 0 0; background: #7cb342; border-radius: 3px; }
         .auto-balken-ziel { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--primary-text-color); opacity: .55; }
-        .auto-abschnitt { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--divider-color, #e0e0e0); }
-        .auto-automatik { display: flex; align-items: flex-start; gap: 10px; }
-        .auto-automatik ha-icon { --mdc-icon-size: 20px; color: var(--secondary-text-color); flex-shrink: 0; margin-top: 2px; }
-        .auto-zeile { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-        .auto-label { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--secondary-text-color); }
-        .auto-abfahrt-wert { font-size: 16px; font-weight: 600; }
-        .auto-abfahrt-wert.vorbei { color: var(--warning-color, #ff9800); }
-        .auto-wahl { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-        .auto-chip { min-height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid var(--divider-color, #e0e0e0); background: var(--card-background-color, #fff); color: var(--primary-text-color); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; box-sizing: border-box; transition: background .15s, border-color .15s, color .15s; }
-        .auto-chip ha-icon { --mdc-icon-size: 18px; }
+        .auto-abschnitt { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--divider-color, #e0e0e0); display: flex; flex-direction: column; gap: 4px; }
+        .auto-zeile { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+        .auto-label { flex: 0 0 72px; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--secondary-text-color); }
+        .auto-zeile-wert { flex: 1; min-width: 0; }
+        .auto-abfahrt-wert { font-weight: 600; margin-right: 6px; }
+        .auto-link { border: 0; background: none; padding: 0 2px; color: var(--primary-color, #03a9f4); font: inherit; font-size: 12px; cursor: pointer; flex-shrink: 0; }
+        .auto-wahl { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+        .auto-chip { min-height: 36px; padding: 0 12px; border-radius: 18px; border: 1px solid var(--divider-color, #e0e0e0); background: var(--card-background-color, #fff); color: var(--primary-text-color); font: inherit; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; box-sizing: border-box; }
+        .auto-chip.klein { min-height: 30px; padding: 0 10px; }
+        .auto-chip ha-icon { --mdc-icon-size: 16px; }
         .auto-chip:hover:not(:disabled) { border-color: var(--primary-color, #03a9f4); }
         .auto-chip.aktiv { background: var(--primary-color, #03a9f4); border-color: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff); }
         .auto-chip:disabled { opacity: .5; cursor: default; }
-        .auto-zeit { display: inline-flex; align-items: stretch; height: 44px; border-radius: 22px; border: 1px solid var(--divider-color, #e0e0e0); background: var(--card-background-color, #fff); padding-left: 14px; overflow: hidden; box-sizing: border-box; }
+        .auto-zeit { display: inline-flex; align-items: stretch; height: 36px; border-radius: 18px; border: 1px solid var(--divider-color, #e0e0e0); background: var(--card-background-color, #fff); padding-left: 12px; overflow: hidden; box-sizing: border-box; }
         .auto-zeit:focus-within, .auto-zeit.aktiv { border-color: var(--primary-color, #03a9f4); }
-        .auto-zeit ha-icon { --mdc-icon-size: 18px; color: var(--secondary-text-color); align-self: center; }
-        .auto-zeit input { border: 0; background: transparent; color: var(--primary-text-color); font: inherit; font-size: 14px; padding: 0 6px; width: 96px; min-width: 0; outline: none; }
-        .auto-zeit button { border: 0; border-left: 1px solid var(--divider-color, #e0e0e0); background: transparent; color: var(--primary-color, #03a9f4); font: inherit; font-size: 13px; font-weight: 600; padding: 0 16px; cursor: pointer; }
+        .auto-zeit ha-icon { --mdc-icon-size: 16px; color: var(--secondary-text-color); align-self: center; }
+        .auto-zeit input { border: 0; background: transparent; color: var(--primary-text-color); font: inherit; font-size: 13px; padding: 0 6px; width: 92px; min-width: 0; outline: none; }
+        .auto-zeit button { border: 0; border-left: 1px solid var(--divider-color, #e0e0e0); background: transparent; color: var(--primary-color, #03a9f4); font: inherit; font-size: 13px; font-weight: 600; padding: 0 12px; cursor: pointer; }
         .auto-zeit button:hover:not(:disabled) { background: rgba(127, 127, 127, .12); }
         .auto-zeit button:disabled { opacity: .5; cursor: default; }
-        .auto-test-hinweis { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 4px 4px 4px 12px; border-radius: 24px; background: rgba(239, 108, 0, .14); font-size: 12px; }
+        .auto-test-hinweis { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 3px 3px 3px 10px; border-radius: 18px; background: rgba(239, 108, 0, .14); font-size: 12px; }
         .auto-test-hinweis ha-icon, .auto-test-laeuft > ha-icon { --mdc-icon-size: 18px; color: #ef6c00; flex-shrink: 0; }
-        .auto-test-hinweis .auto-chip { min-height: 36px; }
         .auto-test-laeuft { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 8px 8px 14px; border-radius: 12px; background: rgba(239, 108, 0, .12); font-size: 13px; }
+        .auto-testkarte .help-text { font-size: 12px; color: var(--secondary-text-color); }
         .auto-test-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
         .auto-test-feld { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--secondary-text-color); }
         .auto-test-feld .eingabe { display: flex; align-items: center; height: 44px; box-sizing: border-box; border: 1px solid var(--divider-color, #e0e0e0); border-radius: 8px; background: var(--card-background-color, #fff); padding-right: 12px; color: var(--secondary-text-color); font-size: 13px; }

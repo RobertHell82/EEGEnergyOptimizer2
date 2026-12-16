@@ -87,3 +87,32 @@ test("_autoFluss: nur mit Wallbox, Leistung aus dem Hausverbrauchs-Attribut", ()
   states["sensor.st"].attributes.verbunden = false;
   assert.equal(p._autoFluss({ auto_leistung_kw: 3 }).kw, 0);
 });
+
+test("Auto sitzt oben links: kurze Spuren zu PV und Netz, Auto→Haus nur aktiv", () => {
+  const p = panel();
+  const ruhig = p._renderEnergyFlow(2, 0, 0, 2, 50, {}, null, false,
+    { pv: 1, bezug: 2, export: 3 }, { kw: 0, soc: 40, verbunden: true });
+  // Spuren: PV–Auto und Netz–Auto als graue Linie, Auto–Haus nicht
+  const spuren = [...ruhig.matchAll(/<path d="M(\S+) (\S+) L(\S+) (\S+)" stroke="var\(--divider-color/g)];
+  const autoKreis = { x: 150, y: 74 };
+  const nahAuto = (x, y) => Math.hypot(x - autoKreis.x, y - autoKreis.y) < 40;
+  const anAuto = spuren.filter(m => nahAuto(+m[1], +m[2]) || nahAuto(+m[3], +m[4]));
+  assert.equal(anAuto.length, 2, "PV–Auto und Netz–Auto");
+  // Tageswerte rücken nach unten (sonst lägen sie unter dem Auto)
+  const tagY = Number(ruhig.match(/<g class="ef-tag">[\s\S]*?<circle cx="\S+" cy="(\S+)"/)[1]);
+  assert.ok(tagY > 300, `Tageswerte unten, nicht y=${tagY}`);
+  // Ohne Auto bleiben sie oben
+  const ohne = p._renderEnergyFlow(2, 0, 0, 2, 50, {}, null, false, { pv: 1, bezug: 2, export: 3 });
+  assert.ok(Number(ohne.match(/<g class="ef-tag">[\s\S]*?<circle cx="\S+" cy="(\S+)"/)[1]) < 100);
+  // Titel „Auto“ über dem Kreis
+  assert.match(ruhig, /<text class="ef-node-title" x="150" y="29"[^>]*>Auto</);
+});
+
+test("Auto-Kreis: Leistung groß, Ladestand darunter, Auto-Farbe", () => {
+  const p = panel();
+  const html = p._renderEnergyFlow(0, 0, -3, 0.5, 50, {}, null, false, null,
+    { kw: 2.5, soc: 30, verbunden: true });
+  assert.match(html, />↓ 2,5 kW</);
+  assert.match(html, />30 %</);
+  assert.match(html, /#7E57C2/);
+});
