@@ -959,6 +959,26 @@ the *Auto* sensors rather than calling a WebSocket command: the controller
 writes them on every poll and the panel is subscribed, so the display is live
 without any polling of its own.
 
+Panel layout (12/2026): the status card's **Auto box** (`_renderAutoZeile`:
+big SOC, power, kWh, bar with the departure target; `_autoBatterieZeile`
+with the automatic's reason and the departure chips; `_autoTestHinweis` —
+only a hint with „Beenden" while a manual test runs), a value **Auto** in the
+value grid (`_autoHlv`) and an **Auto node** in the energy flow (`_autoFluss`
+→ `_renderEnergyFlow(…, auto)`: car after the heater and before the home
+battery for PV, before the battery for the house when feeding back, grid
+shares capped so no grid kW counts twice; without a wallbox the output is
+byte-identical, `tests/js/energiefluss_auto.test.mjs`). Value grid and flow
+read the power from `hausAttr.auto_leistung_kw` (one point in time, see
+**Status card**), the `auto_ladeleistung` sensor only as fallback. The
+**manual test lives in the settings** (tab Wallbox, card „Testbetrieb",
+`_autoTestbetriebKarte`, expert mode). The settings page does not re-render
+on hass updates, so `_setHassInner` calls `_autoTestbetriebAktualisieren()`
+when the `auto_status` state object changes: it rewrites only the card's
+`[data-auto-testbetrieb]` container, and while the form is shown before and
+after only `[data-auto-test-rest]` (buttons, hints, „Letzter Test beendet")
+— the form node stays, so unsaved values, focus and caret survive
+(`tests/js/wallbox_testbetrieb_live.test.mjs`).
+
 **Auto als Batterie (Beta, `auto_batterie`, `ambibox/auto_batterie.py`)**
 — Harald/Sommer idea, interim version (decision 12.12.2026). Car "present" =
 connected, steerable, SOC and ESS block (`auto_verfuegbar`). Operator

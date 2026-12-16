@@ -7613,6 +7613,15 @@ class EegOptimizerPanel extends HTMLElement {
         this._render();
       }
     }
+
+    // Einstellungen: kein Neurendern der Seite (ungespeicherte Eingaben,
+    // Fokus) — nur die Testbetrieb-Karte im Reiter Wallbox zieht nach.
+    if (oldHass && this._view === "settings") {
+      const eid = this._entityIds?.auto_status;
+      if (eid && oldHass.states?.[eid] !== hass?.states?.[eid]) {
+        this._autoTestbetriebAktualisieren();
+      }
+    }
   }
 
   set panel(panel) {
@@ -11518,7 +11527,8 @@ class EegOptimizerPanel extends HTMLElement {
           Batterie. ${anleitungLink("wallbox", "Wallbox")}
         </div>
         ${this._wallboxFields(d, "settings_")}
-      </div>`;
+      </div>
+      ${this._autoTestbetriebKarte()}`;
 
     // --- Tab: Spitzenkappung ---
     const spitzenkappungTab = `
@@ -12239,44 +12249,45 @@ class EegOptimizerPanel extends HTMLElement {
       );
     }
 
-    // Angestecktes Fahrzeug: Ladestand als schmaler Balken, daneben in einer
-    // Zeile das Wesentliche. Die Details, die selten jemand braucht
-    // (Protokoll, Gesundheit, Zyklen), stehen in den Sensor-Attributen.
+    // Angestecktes Fahrzeug: oben groß der Ladestand mit Balken (Strich =
+    // Abfahrtsziel), daneben was gerade fließt. Darunter — nur mit „Auto als
+    // Batterie“ — Automatik und Abfahrt. Der Testbetrieb steht seit dem
+    // Umbau in den Einstellungen (Reiter Wallbox); hier nur ein Hinweis,
+    // solange einer läuft.
     const socBekannt = Number.isFinite(soc);
     const ziel = Number(a.abfahrt_soc_pct);
     const zielBekannt = Number.isFinite(ziel) && ziel > 0;
-    const balken = socBekannt ? `
-      <div style="position:relative;height:8px;border-radius:4px;background:var(--divider-color,#e0e0e0);overflow:hidden;margin:6px 0 4px;max-width:320px">
-        <div style="position:absolute;inset:0 auto 0 0;width:${Math.max(0, Math.min(100, soc))}%;background:#7cb342"></div>
-        ${zielBekannt ? `<div style="position:absolute;top:0;bottom:0;left:${Math.max(0, Math.min(100, ziel))}%;width:2px;background:var(--primary-text-color);opacity:.55"></div>` : ""}
-      </div>` : "";
-
     const richtung = a.richtung === "laden" ? "lädt"
       : a.richtung === "entladen" ? "speist zurück" : null;
     const farbe = a.richtung === "laden" ? "#1e88e5"
       : a.richtung === "entladen" ? "#ef6c00" : "var(--secondary-text-color)";
-
-    const teile = [];
-    if (socBekannt) {
-      teile.push(`<strong>${fmtDe(soc, 0)} %</strong>`
-        + (a.energie_kwh != null ? ` <span style="color:var(--secondary-text-color)">(${fmtDe(a.energie_kwh, 1)} kWh)</span>` : ""));
-    }
-    if (richtung && Number.isFinite(leistung) && Math.abs(leistung) > 0.01) {
-      teile.push(`<span style="color:${farbe}">${richtung} mit ${fmtDe(Math.abs(leistung), 2)} kW</span>`);
-    } else {
-      teile.push(`<span style="color:var(--secondary-text-color)">${this._escapeHtml(zustand)}</span>`);
-    }
+    const fliesst = richtung && Number.isFinite(leistung) && Math.abs(leistung) > 0.01;
     const abfahrt = this._dauerText(a.abfahrt_in_s);
-    if (zielBekannt && abfahrt) {
-      teile.push(`<span style="color:var(--secondary-text-color)">Ziel ${fmtDe(ziel, 0)} % in ${abfahrt}</span>`);
-    } else if (zielBekannt) {
-      teile.push(`<span style="color:var(--secondary-text-color)">Ziel ${fmtDe(ziel, 0)} %</span>`);
-    }
+    const zielText = zielBekannt ? `Ziel ${fmtDe(ziel, 0)} %${abfahrt ? ` in ${abfahrt}` : ""}` : "";
+    const unterzeile = [
+      a.energie_kwh != null ? `${fmtDe(a.energie_kwh, 1)} kWh im Akku` : "",
+      zielText,
+    ].filter(Boolean).join(" · ");
+    const balken = socBekannt ? `
+        <div class="auto-balken">
+          <div class="auto-balken-fuell" style="width:${Math.max(0, Math.min(100, soc))}%"></div>
+          ${zielBekannt ? `<div class="auto-balken-ziel" style="left:${Math.max(0, Math.min(100, ziel))}%" title="${this._escapeHtml(zielText)}"></div>` : ""}
+        </div>` : "";
 
-    return rahmen(
-      `<div>Auto: ${teile.join(" · ")}</div>${balken}${stoerungen}${this._autoBatterieZeile(a)}${this._autoHandbetrieb(a)}`,
-      farbe === "var(--secondary-text-color)" ? null : farbe
-    );
+    return `
+      <div class="auto-box" style="--auto-farbe:${fliesst ? farbe : "var(--primary-color,#03a9f4)"}">
+        <div class="auto-kopf">
+          <ha-icon class="auto-icon" icon="mdi:car-electric"></ha-icon>
+          <div class="auto-soc">${socBekannt ? `${fmtDe(soc, 0)}<small> %</small>` : "—"}</div>
+          <div class="auto-kopf-text">
+            <div class="auto-leistung"${fliesst ? ` style="color:${farbe}"` : ""}>${fliesst
+              ? `${richtung} mit <strong>${fmtDe(Math.abs(leistung), 2)} kW</strong>`
+              : this._escapeHtml(zustand)}</div>
+            ${unterzeile ? `<div class="auto-sub">${unterzeile}</div>` : ""}
+          </div>
+        </div>
+        ${balken}${stoerungen}${this._autoBatterieZeile(a)}${this._autoTestHinweis(a)}
+      </div>`;
   }
 
   _renderSpitzeZeile() {
@@ -12327,33 +12338,132 @@ class EegOptimizerPanel extends HTMLElement {
       </div>`;
   }
 
-  // Laden und Entladen von Hand. Nur im Expertenmodus: Es ist ein Testweg,
-  // kein Alltagsknopf — der Fahrplan steuert die Wallbox nicht, und was die
-  // Box aus einem Sollwert macht, ist noch nicht abschließend geklärt.
   // Auto als Batterie (Beta): was die Automatik gerade tut, und die Abfahrt.
+  // Die Abfahrt steht groß da; darunter Schnellwahl als gleich hohe Chips
+  // (aktiv = entspricht der gesetzten Abfahrt) und die eigene Uhrzeit als
+  // Feld mit eingebautem „Setzen“.
   _autoBatterieZeile(a) {
     if (!this._config?.auto_batterie) return "";
     const abfahrt = a.abfahrt ? new Date(a.abfahrt) : null;
     const gueltig = abfahrt && Number.isFinite(abfahrt.getTime());
     // Eine vorbeigegangene Abfahrt zählt im Plan nicht mehr — nicht so tun,
     // als wäre sie noch aktiv.
-    const vorbei = gueltig && abfahrt.getTime() <= Date.now();
-    const abfahrtText = gueltig
-      ? `${abfahrt.toLocaleString("de-AT", { weekday: "short", hour: "2-digit", minute: "2-digit" })}${a.abfahrt_quelle === "box" ? " (laut Wallbox)" : ""}${vorbei ? " — abgelaufen, bitte neu setzen" : ""}`
+    const jetzt = Date.now();
+    const vorbei = gueltig && abfahrt.getTime() <= jetzt;
+    const kommend = gueltig && !vorbei;
+    const wert = gueltig
+      ? abfahrt.toLocaleString("de-AT", { weekday: "short", hour: "2-digit", minute: "2-digit" })
       : "unbekannt";
+    const inDauer = kommend ? this._dauerText((abfahrt.getTime() - jetzt) / 1000) : null;
+    const zusatz = !gueltig ? "Plan rechnet ohne Abfahrt"
+      : vorbei ? "abgelaufen, bitte neu setzen"
+      : [inDauer ? `in ${inDauer}` : "", a.abfahrt_quelle === "box" ? "laut Wallbox" : ""].filter(Boolean).join(" · ");
+    const um7 = kommend && abfahrt.getHours() === 7 && abfahrt.getMinutes() === 0
+      && abfahrt.getTime() - jetzt <= 24 * 3600 * 1000;
+    const eigeneAktiv = kommend && !um7;
     const busy = this._autoAbfahrtBusy ? "disabled" : "";
+    const chip = (w, text, aktiv, icon) => `
+          <button class="auto-chip${aktiv ? " aktiv" : ""}" data-action="auto-abfahrt" data-wert="${w}" aria-pressed="${aktiv ? "true" : "false"}" ${busy}>
+            ${icon ? `<ha-icon icon="${icon}"></ha-icon>` : ""}${text}
+          </button>`;
     return `
-      <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--divider-color,#e0e0e0);font-size:12px">
-        <div><strong>Auto als Batterie:</strong> ${this._escapeHtml(String(a.automatik_grund || "wartet"))}</div>
-        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px">
-          <span${vorbei ? ' data-abfahrt-vorbei style="color:var(--warning-color,#ff9800)"' : ""}>Abfahrt: ${this._escapeHtml(abfahrtText)}</span>
-          <button class="btn-secondary btn-tap" data-action="auto-abfahrt" data-wert="morgen7" ${busy}>${new Date().getHours() < 7 ? "heute" : "morgen"} 7:00</button>
-          <button class="btn-secondary btn-tap" data-action="auto-abfahrt" data-wert="2h" ${busy}>in 2 h</button>
-          <input type="time" data-auto-abfahrt-zeit value="${this._escapeHtml(this._autoAbfahrtZeit || "")}" style="width:90px">
-          <button class="btn-secondary btn-tap" data-action="auto-abfahrt" data-wert="zeit" ${busy}>setzen</button>
-          <button class="btn-secondary btn-tap" data-action="auto-abfahrt" data-wert="keine" ${busy}>weiß nicht</button>
+      <div class="auto-abschnitt">
+        <div class="auto-automatik">
+          <ha-icon icon="mdi:home-battery-outline"></ha-icon>
+          <span><span class="auto-label">Auto als Batterie</span><br>${this._escapeHtml(String(a.automatik_grund || "wartet"))}</span>
+        </div>
+      </div>
+      <div class="auto-abschnitt">
+        <div class="auto-zeile">
+          <span class="auto-label">Abfahrt</span>
+          <span class="auto-abfahrt-wert${vorbei ? " vorbei" : ""}"${vorbei ? " data-abfahrt-vorbei" : ""}>${this._escapeHtml(wert)}</span>
+          ${zusatz ? `<span class="auto-sub${vorbei ? " vorbei" : ""}">${this._escapeHtml(zusatz)}</span>` : ""}
+        </div>
+        <div class="auto-wahl">
+          ${chip("morgen7", `${new Date().getHours() < 7 ? "heute" : "morgen"} 7:00`, um7, "mdi:weather-sunset-up")}
+          ${chip("2h", "in 2 h", false, "mdi:timer-outline")}
+          <div class="auto-zeit${eigeneAktiv ? " aktiv" : ""}">
+            <ha-icon icon="mdi:clock-outline"></ha-icon>
+            <input type="time" data-auto-abfahrt-zeit value="${this._escapeHtml(this._autoAbfahrtZeit || "")}" aria-label="Eigene Abfahrtszeit">
+            <button data-action="auto-abfahrt" data-wert="zeit" ${busy}>Setzen</button>
+          </div>
+          ${chip("keine", "weiß nicht", !gueltig, "mdi:help-circle-outline")}
         </div>
       </div>`;
+  }
+
+  // Läuft ein Testbetrieb (Einstellungen → Wallbox), zeigt die Statuskarte
+  // nur einen kompakten Hinweis mit „Beenden“.
+  _autoTestHinweis(a) {
+    if (!this._config?.expert_mode || !a?.manuell_aktiv) return "";
+    const admin = this._hass?.user?.is_admin !== false;
+    const rest = this._dauerText(a.manuell_restsekunden);
+    const richtung = a.manuell_richtung === "entladen" ? "Entladen" : "Laden";
+    return `
+      <div class="auto-test-hinweis" data-auto-test-hinweis>
+        <ha-icon icon="mdi:test-tube"></ha-icon>
+        <span style="flex:1;min-width:0">Testbetrieb: ${richtung} mit ${fmtDe(Number(a.manuell_kw) || 0, 1)} kW${rest ? ` · noch ${rest}` : ""}</span>
+        ${admin ? `<button class="auto-chip" data-action="ambibox-stop" ${this._ambiboxManualBusy ? "disabled" : ""}>
+          <ha-icon icon="mdi:stop"></ha-icon>Beenden</button>` : ""}
+      </div>`;
+  }
+
+  // Einstellungen → Wallbox: der Testbetrieb als eigene Karte.
+  _autoTestbetriebKarte() {
+    if (!this._config?.expert_mode || !this._config?.wallbox_type) return "";
+    const inhalt = this._autoTestbetriebInhalt();
+    this._autoTestbetriebStand = this._autoTestbetriebStandVon(inhalt);
+    return `
+      <div class="card" style="margin-bottom:16px">
+        <h3 class="settings-karte-titel" style="margin:0 0 4px">Testbetrieb</h3>
+        <div class="help-text" style="margin-bottom:12px">
+          Das Auto von Hand laden oder zurückspeisen lassen, um die Wallbox zu prüfen.
+        </div>
+        <div data-auto-testbetrieb>${inhalt}</div>
+      </div>`;
+  }
+
+  _autoTestbetriebInhalt() {
+    const st = this._readState(this._entityIds?.auto_status);
+    const a = st?.attributes || {};
+    return !st
+      ? `<div class="help-text">Die Auto-Sensoren fehlen noch — nach dem Einrichten einmal neu starten.</div>`
+      : (!a.verbunden && !a.manuell_aktiv)
+        ? `<div class="help-text">Kein Fahrzeug angesteckt — zum Testen ein Auto anstecken.</div>`
+        : this._autoHandbetrieb(a);
+  }
+
+  // Was sich an der Karte ändern kann, ohne das Formular anzufassen: Mit
+  // Formular nur der Teil darunter (Knöpfe, Hinweise, „Letzter Test
+  // beendet“) — die Feldwerte stehen ohnehin im DOM und in _ambiboxManual*,
+  // ein Vergleich darüber löste bei jedem Tastendruck aus.
+  _autoTestbetriebStandVon(inhalt) {
+    const i = inhalt.indexOf("<div data-auto-test-rest>");
+    return i < 0 ? { form: false, html: inhalt } : { form: true, html: inhalt.slice(i) };
+  }
+
+  // Die Einstellungsseite rendert bei hass-Updates nicht neu (sie hielte
+  // ungespeicherte Eingaben und den Fokus nicht). Damit Restzeit, Zustand
+  // und das Testende (Ziel erreicht, Zeit um, Box-Fehler) trotzdem ohne
+  // Reiterwechsel erscheinen, wird nur diese Karte nachgezogen — und läuft
+  // das Formular vorher wie nachher, nur der Teil darunter: Felder, Fokus
+  // und Cursor bleiben, wie sie sind.
+  _autoTestbetriebAktualisieren() {
+    const box = this._shadow?.querySelector?.("[data-auto-testbetrieb]");
+    if (!box) return false;
+    const inhalt = this._autoTestbetriebInhalt();
+    const neu = this._autoTestbetriebStandVon(inhalt);
+    const alt = this._autoTestbetriebStand;
+    if (alt && alt.form === neu.form && alt.html === neu.html) return false;
+    const rest = neu.form && alt?.form ? box.querySelector("[data-auto-test-rest]") : null;
+    if (rest) {
+      // neu.html ist der Rest-Container samt Inhalt — nur der Inhalt hinein.
+      rest.innerHTML = neu.html.slice("<div data-auto-test-rest>".length, -"</div>".length);
+    } else {
+      box.innerHTML = inhalt;
+    }
+    this._autoTestbetriebStand = neu;
+    return true;
   }
 
   async _autoAbfahrtSetzen(wert) {
@@ -12398,6 +12508,9 @@ class EegOptimizerPanel extends HTMLElement {
     }
   }
 
+  // Laden und Entladen von Hand (Testbetrieb). Nur im Expertenmodus: Es ist
+  // ein Testweg, kein Alltagsknopf — steht deshalb in den Einstellungen
+  // (Reiter Wallbox), nicht in der Statuskarte.
   _autoHandbetrieb(a) {
     if (!this._config?.expert_mode) return "";
     // ambibox_manual ist require_admin — ein Nicht-Admin bekäme nur
@@ -12413,7 +12526,7 @@ class EegOptimizerPanel extends HTMLElement {
     const busy = this._ambiboxManualBusy;
     const meldung = this._ambiboxManualMeldung;
     const meldungBox = meldung
-      ? `<div style="font-size:12px;margin-top:6px;color:${meldung.ok ? "var(--success-color,#4caf50)" : "var(--error-color,#f44336)"}">
+      ? `<div style="font-size:12px;margin-top:10px;color:${meldung.ok ? "var(--success-color,#4caf50)" : "var(--error-color,#f44336)"}">
            ${this._escapeHtml(meldung.text)}
          </div>`
       : "";
@@ -12422,18 +12535,19 @@ class EegOptimizerPanel extends HTMLElement {
       const rest = this._dauerText(a.manuell_restsekunden);
       const richtung = a.manuell_richtung === "entladen" ? "Entladen" : "Laden";
       return `
-        <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--divider-color,#e0e0e0)">
-          <div style="font-size:12px;margin-bottom:6px">
-            <strong>Handbetrieb:</strong> ${richtung} mit ${fmtDe(Number(a.manuell_kw) || 0, 1)} kW${a.manuell_bis_soc_pct != null ? ` bis ${fmtDe(Number(a.manuell_bis_soc_pct), 0)} %` : ""}${rest ? `, endet ${a.manuell_bis_soc_pct != null ? "spätestens " : ""}in ${rest}` : ""}
+        <div class="auto-test-laeuft">
+          <ha-icon icon="mdi:test-tube"></ha-icon>
+          <div style="flex:1;min-width:0">
+            <strong>Handbetrieb läuft:</strong> ${richtung} mit ${fmtDe(Number(a.manuell_kw) || 0, 1)} kW${a.manuell_bis_soc_pct != null ? ` bis ${fmtDe(Number(a.manuell_bis_soc_pct), 0)} %` : ""}${rest ? `, endet ${a.manuell_bis_soc_pct != null ? "spätestens " : ""}in ${rest}` : ""}
             ${a.manuell_sollwert_w != null ? `<span style="color:var(--secondary-text-color)"> (Sollwert ${a.manuell_sollwert_w} W)</span>` : ""}
           </div>
-          ${a.manuell_soc_fehlt ? `<div style="font-size:12px;color:var(--warning-color,#ff9800);margin-bottom:6px">Ladestand des Autos nicht lesbar — das Ziel ist nicht prüfbar, der Test endet spätestens nach 60 min.</div>` : ""}
-          ${a.manuell_fehler ? `<div style="font-size:12px;color:var(--error-color,#f44336);margin-bottom:6px">${this._escapeHtml(String(a.manuell_fehler))}</div>` : ""}
-          ${admin ? `<button class="btn-secondary btn-tap" data-action="ambibox-stop" ${busy ? "disabled" : ""}>
-            <ha-icon icon="mdi:stop" style="--mdc-icon-size:16px;vertical-align:middle"></ha-icon> Stoppen
+          ${admin ? `<button class="auto-chip" data-action="ambibox-stop" ${busy ? "disabled" : ""}>
+            <ha-icon icon="mdi:stop"></ha-icon>Stoppen
           </button>` : ""}
-          ${meldungBox}
-        </div>`;
+        </div>
+        ${a.manuell_soc_fehlt ? `<div style="font-size:12px;color:var(--warning-color,#ff9800);margin-top:8px">Ladestand des Autos nicht lesbar — das Ziel ist nicht prüfbar, der Test endet spätestens nach 60 min.</div>` : ""}
+        ${a.manuell_fehler ? `<div style="font-size:12px;color:var(--error-color,#f44336);margin-top:8px">${this._escapeHtml(String(a.manuell_fehler))}</div>` : ""}
+        ${meldungBox}`;
     }
 
     if (!admin) return "";
@@ -12442,36 +12556,82 @@ class EegOptimizerPanel extends HTMLElement {
     // Entladeleistung (Prüfung im Backend) — der Knopf bleibt
     // trotzdem sichtbar und sagt beim Klick, warum es nicht geht.
     return `
-      <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--divider-color,#e0e0e0)">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px">
-          <label style="display:flex;align-items:center;gap:4px">
-            <input type="number" data-manual="kw" data-leer="vorgabe" value="${this._ambiboxManualKw ?? ""}" min="0.5" max="22" step="0.5"
-                   style="width:70px;padding:4px 6px"> kW
-          </label>
-          <label style="display:flex;align-items:center;gap:4px">
-            <input type="number" data-manual="min" data-leer="vorgabe" value="${this._ambiboxManualMin ?? ""}" min="1" max="${mitZiel ? 480 : 60}" step="1"
-                   placeholder="${mitZiel ? "480" : "15"}" style="width:60px;padding:4px 6px"> min
-          </label>
-          <label style="display:flex;align-items:center;gap:4px" title="Optional: endet, sobald das Auto diesen Ladestand erreicht">
-            bis
-            <input type="number" data-manual="soc" data-leer="vorgabe" value="${this._ambiboxManualBisSoc ?? ""}" min="1" max="100" step="1"
-                   placeholder="–" style="width:56px;padding:4px 6px"> %
-          </label>
-          <button class="btn-secondary btn-tap" data-action="ambibox-charge" ${busy ? "disabled" : ""}>
-            <ha-icon icon="mdi:battery-charging" style="--mdc-icon-size:16px;vertical-align:middle"></ha-icon> Laden
-          </button>
-          <button class="btn-secondary btn-tap" data-action="ambibox-discharge" ${busy ? "disabled" : ""}>
-            <ha-icon icon="mdi:home-battery" style="--mdc-icon-size:16px;vertical-align:middle"></ha-icon> Entladen
-          </button>
-        </div>
-        <div class="help-text" style="margin-top:4px">
-          Testbetrieb: Der Sollwert wird nachgeschrieben und endet nach der eingestellten Zeit von selbst. Mit „bis … %“ endet er, sobald das Auto den Ladestand erreicht — die Zeit bleibt das Sicherheitsnetz, leer bis 8 h. ${this._config?.auto_batterie
-            ? "Solange der Test läuft, ruht die Automatik „Auto als Batterie“; danach übernimmt sie wieder."
-            : "Der Optimierungsplan steuert die Wallbox nicht."}
-        </div>
-        ${a.manuell_fehler ? `<div data-manuell-fehler style="font-size:12px;margin-top:6px;color:var(--error-color,#f44336)">Letzter Test beendet: ${this._escapeHtml(String(a.manuell_fehler))}</div>` : ""}
-        ${meldungBox}
-      </div>`;
+      <div class="auto-test-form">
+        <label class="auto-test-feld">Leistung
+          <span class="eingabe">
+            <input type="number" data-manual="kw" data-leer="vorgabe" value="${this._ambiboxManualKw ?? ""}" min="0.5" max="22" step="0.5" placeholder="3">kW
+          </span>
+        </label>
+        <label class="auto-test-feld">Dauer
+          <span class="eingabe">
+            <input type="number" data-manual="min" data-leer="vorgabe" value="${this._ambiboxManualMin ?? ""}" min="1" max="${mitZiel ? 480 : 60}" step="1" placeholder="${mitZiel ? "480" : "15"}">min
+          </span>
+        </label>
+        <label class="auto-test-feld" title="Optional: endet, sobald das Auto diesen Ladestand erreicht">Bis Ladestand (optional)
+          <span class="eingabe">
+            <input type="number" data-manual="soc" data-leer="vorgabe" value="${this._ambiboxManualBisSoc ?? ""}" min="1" max="100" step="1" placeholder="–">%
+          </span>
+        </label>
+      </div>
+      <div data-auto-test-rest>
+      <div class="auto-test-knoepfe">
+        <button class="auto-chip" data-action="ambibox-charge" ${busy ? "disabled" : ""}>
+          <ha-icon icon="mdi:battery-charging"></ha-icon>Laden
+        </button>
+        <button class="auto-chip" data-action="ambibox-discharge" ${busy ? "disabled" : ""}>
+          <ha-icon icon="mdi:home-battery"></ha-icon>Entladen
+        </button>
+      </div>
+      <div class="help-text" style="margin-top:10px">
+        Endet nach der eingestellten Zeit von selbst; mit „bis … %“ schon beim Ladestand — die Zeit bleibt das Sicherheitsnetz (leer: bis 8 h). ${this._config?.auto_batterie
+          ? "Solange der Test läuft, ruht die Automatik „Auto als Batterie“; danach übernimmt sie wieder."
+          : "Der Optimierungsplan steuert die Wallbox nicht."}
+      </div>
+      ${a.manuell_fehler ? `<div data-manuell-fehler style="font-size:12px;margin-top:8px;color:var(--error-color,#f44336)">Letzter Test beendet: ${this._escapeHtml(String(a.manuell_fehler))}</div>` : ""}
+      ${meldungBox}</div>`;
+  }
+
+  // Auto-Knoten im Energieflussdiagramm: dieselbe Quelle wie _autoHlv
+  // (nur mit Wallbox und vorhandenem Status-Sensor). Die Leistung kommt aus
+  // dem Hausverbrauchs-Attribut — derselbe Zeitstand wie PV/Batterie/Netz,
+  // mit dem sensor.py den Hausverbrauch ohne Auto rechnet; fehlt es, aus
+  // dem Ladeleistungs-Sensor (Laden +, Rückspeisen −).
+  _autoFluss(hausAttr = {}) {
+    if (!this._config?.wallbox_type) return null;
+    const st = this._readState(this._entityIds?.auto_status);
+    if (!st) return null;
+    const a = st.attributes || {};
+    const verbunden = !!a.verbunden;
+    let kw = hausAttr.auto_leistung_kw != null ? Number(hausAttr.auto_leistung_kw)
+      : parseFloat(this._readState(this._entityIds?.auto_ladeleistung)?.state);
+    if (!Number.isFinite(kw) || !verbunden) kw = 0;
+    const soc = parseFloat(this._readState(this._entityIds?.auto_ladestand)?.state);
+    return { kw, soc: Number.isFinite(soc) ? soc : null, verbunden };
+  }
+
+  // Auto als eigener Wert im Werte-Raster der Statuskarte. Die Leistung
+  // kommt wie im Energiefluss aus dem Hausverbrauchs-Attribut (ein
+  // Zeitpunkt mit PV/Batterie/Netz, Laden +, Rückspeisen −); der
+  // Ladeleistungs-Sensor nur, wenn das Attribut fehlt.
+  _autoHlv(hausAttr = {}) {
+    if (!this._config?.wallbox_type) return "";
+    const st = this._readState(this._entityIds?.auto_status);
+    if (!st) return "";
+    const a = st.attributes || {};
+    const soc = parseFloat(this._readState(this._entityIds?.auto_ladestand)?.state);
+    const kw = hausAttr?.auto_leistung_kw != null ? Number(hausAttr.auto_leistung_kw)
+      : parseFloat(this._readState(this._entityIds?.auto_ladeleistung)?.state);
+    const ent = this._entityIds?.auto_ladeleistung || this._entityIds?.auto_status;
+    let wert = "—", zusatz = "kein Auto", farbe = "";
+    if (a.verbunden) {
+      const fliesst = Number.isFinite(kw) && Math.abs(kw) > 0.01;
+      const laedt = kw > 0;
+      wert = `${fmtDe(fliesst ? Math.abs(kw) : 0, 2)} kW`;
+      zusatz = !fliesst ? "steht" : laedt ? "lädt" : "speist zurück";
+      if (fliesst) farbe = laedt ? "color:#1e88e5" : "color:#ef6c00";
+      if (Number.isFinite(soc)) zusatz += ` · ${fmtDe(soc, 0)} %`;
+    }
+    return `<div class="hlv hlv-clickable" data-action="show-entity" data-entity="${ent}"><span class="hlv-label">Auto</span><span class="hlv-val" style="${farbe}">${wert} <small>(${zusatz})</small></span></div>`;
   }
 
   _renderActivityTimeline() {
@@ -12688,7 +12848,7 @@ class EegOptimizerPanel extends HTMLElement {
     return `${legend}<svg data-cw="bar" viewBox="0 0 ${width} ${height}" style="width:100%;height:auto;">${yLines}${bars}</svg>`;
   }
 
-  _renderEnergyFlow(pvKw, batKw, gridKw, hausKw, socVal, ids = {}, heiz = null, hausGeklemmt = false, tag = null) {
+  _renderEnergyFlow(pvKw, batKw, gridKw, hausKw, socVal, ids = {}, heiz = null, hausGeklemmt = false, tag = null, auto = null) {
     // --- Decompose flows from the four signed values ---
     const pv = Math.max(pvKw, 0);
     const batCharge = Math.max(batKw, 0);          // battery charging (sink)
@@ -12702,6 +12862,14 @@ class EegOptimizerPanel extends HTMLElement {
     // PV = Haus + Heizstab + Ladung − Entladung + Einspeisung − Bezug.
     const heizAn = !!heiz;
     const heizKw = Math.max(Number(heiz?.kw) || 0, 0);
+    // Auto an der Wallbox: wie der Heizstab nicht im Hausverbrauch
+    // (sensor.py: roh = PV − Batterie − Netz − Heizstab − Auto). Lädt es,
+    // ist es eine Senke, speist es zurück, eine Quelle. Ohne Wallbox sind
+    // beide 0 — dann rechnet alles unten exakt wie vorher.
+    const autoAn = !!auto;
+    const autoKwRoh = Number(auto?.kw) || 0;
+    const autoCharge = autoAn ? Math.max(autoKwRoh, 0) : 0;
+    const autoDischarge = autoAn ? Math.max(-autoKwRoh, 0) : 0;
 
     // Priority: PV → Haus → Heizstab → Batterie → Netz. Der Heizstab steht
     // vor der Batterie, weil die Steuerung ihn nur aus Überschuss speist
@@ -12711,6 +12879,10 @@ class EegOptimizerPanel extends HTMLElement {
     let pvLeft = pv - pvToHaus;
     const pvToHeiz = Math.min(pvLeft, heizKw);
     pvLeft -= pvToHeiz;
+    // Das Auto nach dem Heizstab und vor der Hausbatterie: es lädt nur aus
+    // Überschuss oder gezielt aus dem Netz, nie aus der Hausbatterie.
+    const pvToAuto = Math.min(pvLeft, autoCharge);
+    pvLeft -= pvToAuto;
     const pvToBat = Math.min(pvLeft, batCharge);
     pvLeft -= pvToBat;
     const pvToGrid = Math.min(pvLeft, gridExport);
@@ -12719,18 +12891,33 @@ class EegOptimizerPanel extends HTMLElement {
     // gemessenen Bezug gedeckelt: Stammen die Werte aus verschiedenen
     // Sekunden, bliebe sonst ein Rest, den Ring und Liste als Netzbezug
     // zeigten, während der Netzkreis „Einspeisung" sagt.
-    const hausFromBat = Math.min(haus - pvToHaus, batDischarge);
-    const hausFromGrid = Math.min(Math.max(haus - pvToHaus - hausFromBat, 0), gridImport);
+    // Ein rückspeisendes Auto deckt das Haus vor der Batterie — so plant es
+    // auch „Auto als Batterie“ (haus_deckung).
+    const hausFromAuto = Math.min(haus - pvToHaus, autoDischarge);
+    const hausFromBat = Math.min(haus - pvToHaus - hausFromAuto, batDischarge);
+    const hausFromGrid = Math.min(Math.max(haus - pvToHaus - hausFromAuto - hausFromBat, 0), gridImport);
     // Rest des Heizstabs aus dem Netz — das gibt es nur beim Komfortheizen
     // unter der Mindesttemperatur. Aus der Batterie heizt die Steuerung nie,
     // deshalb gedeckelt auf den Bezug, der nach dem Haus übrig ist: sonst
     // zeichnete eine Rundungsdifferenz einen Netzfluss, den es nicht gibt.
     const heizFromGrid = Math.min(Math.max(heizKw - pvToHeiz, 0),
                                   Math.max(gridImport - hausFromGrid, 0));
-    // Battery filled by something other than PV (rare: from grid)
-    const batFromGrid = Math.max(batCharge - pvToBat, 0);
+    // Rest des Autos aus dem Netz (Netzladen unter der Mindestladung),
+    // gedeckelt auf den Bezug, der nach Haus und Heizstab übrig ist.
+    const autoFromGrid = Math.min(Math.max(autoCharge - pvToAuto, 0),
+                                  Math.max(gridImport - hausFromGrid - heizFromGrid, 0));
+    // Battery filled by something other than PV (rare: from grid). Mit Auto
+    // auf den restlichen Bezug gedeckelt, damit kein Netz-kW doppelt zählt.
+    const batFromGrid = autoAn
+      ? Math.min(Math.max(batCharge - pvToBat, 0),
+                 Math.max(gridImport - hausFromGrid - heizFromGrid - autoFromGrid, 0))
+      : Math.max(batCharge - pvToBat, 0);
     // Battery discharge beyond house demand feeds the grid (Nacht-Entladung)
     const batToGrid = Math.min(Math.max(batDischarge - hausFromBat, 0), Math.max(gridExport - pvToGrid, 0));
+    // Rückspeisung über den Hausbedarf hinaus ginge ins Netz — die
+    // Steuerung tut das nie, gezeigt wird aber, was gemessen ist.
+    const autoToGrid = Math.min(Math.max(autoDischarge - hausFromAuto, 0),
+                                Math.max(gridExport - pvToGrid - batToGrid, 0));
 
     // --- Layout ---
     // Kreuz wie die Energieverteilung von Home Assistant: PV oben, Netz
@@ -12766,6 +12953,13 @@ class EegOptimizerPanel extends HTMLElement {
       bat:   { cx: 300, cy: 334, r: R },
       heiz:  { cx: 460, cy: 74,  r: 36 },
     };
+    // Auto unter dem Haus, etwas zur Seite gerückt: so laufen die geraden
+    // Leitungen von PV und Netz an Haus- und Batteriekreis vorbei. Der
+    // Haustitel wandert dafür über den Kreis (siehe node()), sonst läge
+    // die Leitung Haus↔Auto genau auf ihm.
+    if (autoAn) {
+      positions.auto = narrow ? { cx: 290, cy: 360, r: 34 } : { cx: 450, cy: 334, r: 36 };
+    }
     Object.entries(positions).forEach(([k, p]) => { p.key = k; });
 
     // MDI-Pfade (24×24) nativ eingebettet — <foreignObject> mit ha-icon wird von
@@ -12777,6 +12971,8 @@ class EegOptimizerPanel extends HTMLElement {
       grid: "M8.28,5.45L6.5,4.55L7.76,2H16.23L17.5,4.55L15.72,5.44L15,4H9L8.28,5.45M18.62,8H14.09L13.3,5H10.7L9.91,8H5.38L4.1,10.55L5.89,11.44L6.62,10H17.38L18.1,11.45L19.89,10.56L18.62,8M17.77,22H15.7L15.46,21.1L12,15.9L8.53,21.1L8.3,22H6.23L9.12,11H11.19L10.83,12.35L12,14.1L13.16,12.35L12.81,11H14.88L17.77,22M11.4,15L10.5,13.65L9.32,18.13L11.4,15M14.68,18.12L13.5,13.64L12.6,15L14.68,18.12Z",
       // mdi:heating-coil — dasselbe Symbol wie an den Sensoren und im
       // Einstellungs-Tab, damit der Heizstab überall gleich aussieht.
+      // mdi:car-electric
+      auto: "M18,10H6L7.5,5.5H16.5M16.5,16A1.5,1.5 0 0,1 15,14.5A1.5,1.5 0 0,1 16.5,13A1.5,1.5 0 0,1 18,14.5A1.5,1.5 0 0,1 16.5,16M7.5,16A1.5,1.5 0 0,1 6,14.5A1.5,1.5 0 0,1 7.5,13A1.5,1.5 0 0,1 9,14.5A1.5,1.5 0 0,1 7.5,16M18.92,5C18.72,4.42 18.16,4 17.5,4H6.5C5.84,4 5.28,4.42 5.08,5L3,11V19A1,1 0 0,0 4,20H5A1,1 0 0,0 6,19V18H18V19A1,1 0 0,0 19,20H20A1,1 0 0,0 21,19V11L18.92,5M12.5,11V13H15L11.5,19V17H9L12.5,11Z",
       heizstab: "M19 17C20.21 17 22 16.2 22 14S20.21 11 19 11H17V9H19C21.2 9 22 7.21 22 6C22 3.8 20.21 3 19 3H17V2H16V3H8V2H7V3H2V5H7V7H5C3.79 7 2 7.8 2 10S3.79 13 5 13H7V15H5C3.79 15 2 15.8 2 18S3.79 21 5 21H7V22H8V21H16V22H17V21H22V19H17V17H19M19 13C19.45 13 20 13.19 20 14S19.45 15 19 15H17V13H19M16 11H8V9H16V11M19 5C19.45 5 20 5.2 20 6C20 6.45 19.81 7 19 7H17V5H19M8 5H16V7H8V5M5 11C4.55 11 4 10.81 4 10S4.55 9 5 9H7V11H5M8 13H16V15H8V13M5 19C4.55 19 4 18.81 4 18S4.55 17 5 17H7V19H5M16 19H8V17H16V19Z",
     };
 
@@ -12799,8 +12995,8 @@ class EegOptimizerPanel extends HTMLElement {
     // Liefert den Pfad und seine Länge in viewBox-Pixeln (für das Tempo
     // der Punkte) aus derselben Geometrie.
     const bahnVon = (from, to) => {
-      // Heizstab: gerade Linie von Kreisrand zu Kreisrand
-      if (from.key === "heiz" || to.key === "heiz") {
+      // Heizstab und Auto: gerade Linie von Kreisrand zu Kreisrand
+      if (from.key === "heiz" || to.key === "heiz" || from.key === "auto" || to.key === "auto") {
         const dx = to.cx - from.cx, dy = to.cy - from.cy;
         const abstand = Math.hypot(dx, dy) || 1;
         const ux = dx / abstand, uy = dy / abstand;
@@ -12850,6 +13046,14 @@ class EegOptimizerPanel extends HTMLElement {
         { from: positions.pv,   to: positions.heiz, value: pvToHeiz,     color: "#FFC107" },
         { from: positions.grid, to: positions.heiz, value: heizFromGrid, color: "#F44336", nurAktiv: true },
       ] : []),
+      // Auto: Haus↔Auto und PV→Auto immer als Spur (die Wallbox hängt am
+      // Haus, PV ist die übliche Quelle); Netz↔Auto nur, wenn etwas fließt.
+      ...(autoAn ? [
+        { from: positions.pv,   to: positions.auto,  value: pvToAuto,     color: "#FFC107" },
+        { from: positions.auto, to: positions.house, value: hausFromAuto, color: "#7E57C2" },
+        { from: positions.grid, to: positions.auto,  value: autoFromGrid, color: "#F44336", nurAktiv: true },
+        { from: positions.auto, to: positions.grid,  value: autoToGrid,   color: "#4CAF50", nurAktiv: true },
+      ] : []),
     ];
 
     // Bei „Bewegung reduzieren" gar keine Punkte anlegen.
@@ -12893,7 +13097,7 @@ class EegOptimizerPanel extends HTMLElement {
     // Leistung je Leitung als Text unter dem Diagramm: ein <title> zeigt
     // sich auf Touch-Geräten nie, und Beschriftungen auf den Leitungen
     // überdecken sich im Kreuz, wo die Spuren eng nebeneinander laufen.
-    const NAMEN = { pv: "PV", house: "Haus", bat: "Batterie", grid: "Netz", heiz: "Heizstab" };
+    const NAMEN = { pv: "PV", house: "Haus", bat: "Batterie", grid: "Netz", heiz: "Heizstab", auto: "Auto" };
     const flussListe = flows.filter(f => f.value > 0.02).map(f =>
       `<span class="ef-fluss"><span class="ef-fluss-punkt" style="background:${f.color}"></span>${NAMEN[f.from.key]} → ${NAMEN[f.to.key]} <b>${fmtDe(f.value, 2)} kW</b></span>`
     ).join("");
@@ -12933,8 +13137,14 @@ class EegOptimizerPanel extends HTMLElement {
           start += len;
         });
       }
-      // Titel wie bei HA außerhalb: PV darüber, alle anderen darunter
-      const titleY = pos.key === "pv" ? cy - r - 9 : cy + r + 17;
+      // Titel wie bei HA außerhalb: PV darüber, alle anderen darunter. Mit
+      // Auto hängt das unter dem Haus — dessen Titel rückt dann am Handy
+      // über den Kreis, breit rechts daneben (darüber stünde er dicht unter
+      // „Heizstab“).
+      const hausSeite = autoAn && pos.key === "house" && !narrow;
+      const titleY = pos.key === "pv" || (autoAn && pos.key === "house" && narrow) ? cy - r - 9
+        : hausSeite ? cy + 5 : cy + r + 17;
+      const titleX = hausSeite ? cx + r + 9 : cx;
       // Schein um aktive Kreise als breiter, blasser Rand statt
       // Weichzeichner: das SVG wird bei jeder Sensoränderung neu gebaut, ein
       // Filter jedes Mal neu gerastert.
@@ -12946,7 +13156,7 @@ class EegOptimizerPanel extends HTMLElement {
         ${icon}
         <text class="ef-node-main${klein ? " klein" : ""}" x="${cx}" y="${cy + (klein ? 10 : 12)}" text-anchor="middle" fill="var(--primary-text-color)">${mainText}</text>
         ${subText ? `<text class="ef-node-sub" x="${cx}" y="${cy + (klein ? 23 : 27)}" text-anchor="middle" fill="${subColor || "var(--secondary-text-color)"}">${subText}</text>` : ""}
-        <text class="ef-node-title" x="${cx}" y="${titleY}" text-anchor="middle" fill="var(--secondary-text-color)">${title}</text>
+        <text class="ef-node-title" x="${titleX}" y="${titleY}" text-anchor="${hausSeite ? "start" : "middle"}" fill="var(--secondary-text-color)">${title}</text>
       </g>`;
     };
 
@@ -12976,6 +13186,7 @@ class EegOptimizerPanel extends HTMLElement {
     // eine Herkunft, die die Messung nicht hergibt, wird nicht erfunden.
     const hausRing = haus > 0.02 ? [
       { anteil: pvToHaus / haus, color: "#FFC107" },
+      ...(autoAn ? [{ anteil: hausFromAuto / haus, color: "#7E57C2" }] : []),
       { anteil: hausFromBat / haus, color: "#FF9800" },
       { anteil: hausFromGrid / haus, color: "#F44336" },
     ] : null;
@@ -13013,6 +13224,25 @@ class EegOptimizerPanel extends HTMLElement {
              heiz.tempC == null ? "" : `${fmtDe(heiz.tempC, 0)} °C`,
              "#c62828", heizKw > 0.02, ids.heizEntity)
       : "";
+
+    // Auto — wie die Batterie: Ladestand groß, Leistung mit Pfeil darunter,
+    // der Rand zeigt den Ladestand. Dieselben Begriffe wie im Werte-Raster
+    // (_autoHlv). Ohne verbundenes Auto blass mit „kein Auto“.
+    let autoNode = "";
+    if (autoAn) {
+      const aSoc = auto.verbunden && auto.soc != null && isFinite(Number(auto.soc)) ? Number(auto.soc) : null;
+      let aSub = auto.verbunden ? "steht" : "kein Auto";
+      let aAccent = "#9E9E9E";
+      // Eine Nachkommastelle: der kleine Kreis fasst „↓ 6,00 kW“ nicht
+      // (die genaue Zahl steht in der Flussliste darunter).
+      if (autoCharge > 0.02) { aSub = `↓ ${fmtDe(autoCharge, 1)} kW`; aAccent = "#1e88e5"; }
+      else if (autoDischarge > 0.02) { aSub = `↑ ${fmtDe(autoDischarge, 1)} kW`; aAccent = "#7E57C2"; }
+      const aAktiv = autoCharge > 0.02 || autoDischarge > 0.02;
+      autoNode = node(positions.auto, ICON_PATHS.auto, "Auto", aSoc != null ? `${Math.round(aSoc)} %` : "—",
+                      aSub, aAccent, aAktiv, ids.autoEntity,
+                      { subColor: aAktiv ? aAccent : null,
+                        ring: aSoc != null ? [{ anteil: aSoc / 100, color: aAktiv ? aAccent : "#1e88e5" }] : null });
+    }
 
     // Tageswerte oben links neben der PV — dort laufen keine Leitungen.
     // Sie kommen aus der Energiebilanz (Bilanztag ab 04:00); fehlt die,
@@ -13053,6 +13283,7 @@ class EegOptimizerPanel extends HTMLElement {
       ${houseNode}
       ${gridNode}
       ${heizNode}
+      ${autoNode}
     </svg>${flussListe ? `<div class="ef-fluesse">${flussListe}</div>` : ""}`;
   }
 
@@ -13696,12 +13927,14 @@ class EegOptimizerPanel extends HTMLElement {
           ${this._renderOverrideBanner()}
           ${this._statusViewVariant === "flow"
             ? this._renderEnergyFlow(pvKw, batKw, gridKw, hausKw, socVal,
-                {pvEntity, batEntity, gridEntity, hausEntity, socEntity, heizEntity},
+                {pvEntity, batEntity, gridEntity, hausEntity, socEntity, heizEntity,
+                 autoEntity: this._entityIds?.auto_ladeleistung || this._entityIds?.auto_status},
                 heizAktiv ? { kw: heizKw, tempC: heizTempC } : null, hausGeklemmt,
                 // Aus demselben Attributsatz wie die Leistungen (ein Zeitpunkt)
                 hausAttr.tag_pv_kwh != null
                   ? { pv: hausAttr.tag_pv_kwh, bezug: hausAttr.tag_bezug_kwh, export: hausAttr.tag_export_kwh }
-                  : null)
+                  : null,
+                this._autoFluss(hausAttr))
             : `<div class="header-grid">
                 <div class="hlv${pvEntity ? " hlv-clickable" : ""}" ${pvEntity ? `data-action="show-entity" data-entity="${pvEntity}"` : ""}><span class="hlv-label">PV</span><span class="hlv-val val-green">${fmtDe(pvKw, 2)} kW</span></div>
                 <div class="hlv${batEntity ? " hlv-clickable" : ""}" ${batEntity ? `data-action="show-entity" data-entity="${batEntity}"` : ""}><span class="hlv-label">Batterie</span><span class="hlv-val ${batColor}">${fmtDe(Math.abs(batKw), 2)} kW <small>(${batLabel})</small></span></div>
@@ -13709,6 +13942,7 @@ class EegOptimizerPanel extends HTMLElement {
                 <div class="hlv${gridEntity ? " hlv-clickable" : ""}" ${gridEntity ? `data-action="show-entity" data-entity="${gridEntity}"` : ""}><span class="hlv-label">Netz</span><span class="hlv-val ${gridColor}">${fmtDe(Math.abs(gridKw), 2)} kW <small>(${gridLabel})</small></span></div>
                 <div class="hlv hlv-clickable" data-action="show-entity" data-entity="${hausEntity}"${hausGeklemmt ? ` title="Die Leistungsbilanz geht gerade nicht auf — die Messwerte des Wechselrichters stammen aus verschiedenen Sekunden. Der Hausverbrauch ist deshalb auf 0 kW begrenzt."` : ""}><span class="hlv-label">Haus${hausGeklemmt ? " *" : ""}</span><span class="hlv-val val-blue">${fmtDe(hausKw, 2)} kW</span></div>
                 ${heizAktiv ? `<div class="hlv hlv-clickable" data-action="show-entity" data-entity="${heizEntity}"><span class="hlv-label">Heizstab</span><span class="hlv-val ${heizKw == null ? "" : "val-heiz"}">${heizKw == null ? "\u2014" : `${fmtDe(heizKw, 2)} kW`}${heizTempC == null ? "" : ` <small>(${fmtDe(heizTempC, 0)} °C)</small>`}</span></div>` : ""}
+                ${this._autoHlv(hausAttr)}
               </div>`}
           <div style="margin-top:12px">
             <span class="status-indicator ${zustandBadgeClass}" style="display:inline-block">${zustandSymbol}${this._escapeHtml(zustand)}</span>
@@ -14497,6 +14731,56 @@ class EegOptimizerPanel extends HTMLElement {
         .hlv-label { font-size: 11px; color: var(--secondary-text-color, #999); text-transform: uppercase; letter-spacing: 0.5px; }
         .hlv-val { font-size: 15px; font-weight: 600; }
         .hlv-val small { font-weight: 400; font-size: 12px; opacity: 0.7; }
+        /* Auto in der Statuskarte (Wallbox) und Testbetrieb in den Einstellungen */
+        .auto-box { margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: var(--secondary-background-color, #f5f5f5); border-left: 3px solid var(--auto-farbe, var(--primary-color, #03a9f4)); font-size: 13px; }
+        .auto-kopf { display: flex; align-items: center; gap: 12px; }
+        .auto-icon { --mdc-icon-size: 24px; color: var(--auto-farbe, var(--primary-color, #03a9f4)); flex-shrink: 0; }
+        .auto-soc { font-size: 26px; font-weight: 600; line-height: 1; white-space: nowrap; }
+        .auto-soc small { font-size: 14px; font-weight: 400; color: var(--secondary-text-color); }
+        .auto-kopf-text { flex: 1; min-width: 0; }
+        .auto-leistung { font-size: 14px; }
+        .auto-leistung strong { font-weight: 600; }
+        .auto-sub { font-size: 12px; color: var(--secondary-text-color); }
+        .auto-sub.vorbei { color: var(--warning-color, #ff9800); }
+        .auto-balken { position: relative; height: 6px; border-radius: 3px; background: var(--divider-color, #e0e0e0); overflow: hidden; margin: 10px 0 2px; }
+        .auto-balken-fuell { position: absolute; inset: 0 auto 0 0; background: #7cb342; border-radius: 3px; }
+        .auto-balken-ziel { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--primary-text-color); opacity: .55; }
+        .auto-abschnitt { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--divider-color, #e0e0e0); }
+        .auto-automatik { display: flex; align-items: flex-start; gap: 10px; }
+        .auto-automatik ha-icon { --mdc-icon-size: 20px; color: var(--secondary-text-color); flex-shrink: 0; margin-top: 2px; }
+        .auto-zeile { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+        .auto-label { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--secondary-text-color); }
+        .auto-abfahrt-wert { font-size: 16px; font-weight: 600; }
+        .auto-abfahrt-wert.vorbei { color: var(--warning-color, #ff9800); }
+        .auto-wahl { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+        .auto-chip { min-height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid var(--divider-color, #e0e0e0); background: var(--card-background-color, #fff); color: var(--primary-text-color); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; box-sizing: border-box; transition: background .15s, border-color .15s, color .15s; }
+        .auto-chip ha-icon { --mdc-icon-size: 18px; }
+        .auto-chip:hover:not(:disabled) { border-color: var(--primary-color, #03a9f4); }
+        .auto-chip.aktiv { background: var(--primary-color, #03a9f4); border-color: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff); }
+        .auto-chip:disabled { opacity: .5; cursor: default; }
+        .auto-zeit { display: inline-flex; align-items: stretch; height: 44px; border-radius: 22px; border: 1px solid var(--divider-color, #e0e0e0); background: var(--card-background-color, #fff); padding-left: 14px; overflow: hidden; box-sizing: border-box; }
+        .auto-zeit:focus-within, .auto-zeit.aktiv { border-color: var(--primary-color, #03a9f4); }
+        .auto-zeit ha-icon { --mdc-icon-size: 18px; color: var(--secondary-text-color); align-self: center; }
+        .auto-zeit input { border: 0; background: transparent; color: var(--primary-text-color); font: inherit; font-size: 14px; padding: 0 6px; width: 96px; min-width: 0; outline: none; }
+        .auto-zeit button { border: 0; border-left: 1px solid var(--divider-color, #e0e0e0); background: transparent; color: var(--primary-color, #03a9f4); font: inherit; font-size: 13px; font-weight: 600; padding: 0 16px; cursor: pointer; }
+        .auto-zeit button:hover:not(:disabled) { background: rgba(127, 127, 127, .12); }
+        .auto-zeit button:disabled { opacity: .5; cursor: default; }
+        .auto-test-hinweis { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 4px 4px 4px 12px; border-radius: 24px; background: rgba(239, 108, 0, .14); font-size: 12px; }
+        .auto-test-hinweis ha-icon, .auto-test-laeuft > ha-icon { --mdc-icon-size: 18px; color: #ef6c00; flex-shrink: 0; }
+        .auto-test-hinweis .auto-chip { min-height: 36px; }
+        .auto-test-laeuft { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 8px 8px 14px; border-radius: 12px; background: rgba(239, 108, 0, .12); font-size: 13px; }
+        .auto-test-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+        .auto-test-feld { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--secondary-text-color); }
+        .auto-test-feld .eingabe { display: flex; align-items: center; height: 44px; box-sizing: border-box; border: 1px solid var(--divider-color, #e0e0e0); border-radius: 8px; background: var(--card-background-color, #fff); padding-right: 12px; color: var(--secondary-text-color); font-size: 13px; }
+        .auto-test-feld .eingabe:focus-within { border-color: var(--primary-color, #03a9f4); }
+        .auto-test-feld input { border: 0; background: transparent; color: var(--primary-text-color); font: inherit; font-size: 14px; padding: 0 8px 0 12px; height: 100%; width: 100%; min-width: 0; outline: none; }
+        .auto-test-knoepfe { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+        @media (max-width: 520px) {
+          .auto-wahl .auto-chip { flex: 1 1 auto; }
+          .auto-zeit { flex: 1 1 100%; order: 3; }
+          .auto-zeit input { flex: 1; }
+          .auto-wahl .auto-chip[data-wert="keine"] { order: 2; }
+        }
         .val-green { color: #4caf50; }
         .val-orange { color: #ff9800; }
         .val-red { color: #f44336; }

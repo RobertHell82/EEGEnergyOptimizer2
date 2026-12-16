@@ -54,14 +54,21 @@
 <p><strong>Verbindung testen</strong> liest die Wallbox einmal mit den eingetragenen, noch nicht gespeicherten Werten und schreibt nichts. Klappt es, siehst du: ob ein Fahrzeug angesteckt ist, Ladestand und Kapazität, Ladeprotokoll und die „Steuerbarkeit laut Wallbox". Vergleiche das mit der Anzeige der Ambibox. Schlägt der Test fehl, prüfe zuerst, ob Modbus TCP in der Ambibox freigeschaltet ist.</p>
 <p><em>Typ, Adresse, Port, Unit-ID und Ladepunkt starten die Integration beim Speichern neu. Das Vorzeichen gilt sofort.</em></p>
 <h3>Anzeige in der Statuskarte</h3>
-<p>Das Auto hat eine eigene Zeile in der Statuskarte:</p>
+<p>Das Auto hat eine eigene Box in der Statuskarte:</p>
 <ul>
-<li><strong>Angesteckt:</strong> „Auto:" mit Ladestand (samt kWh) und einem Balken. Dazu „lädt mit … kW", „speist zurück mit … kW" oder der Zustand der Ladesitzung. Meldet das Auto einen Zielladestand, steht er als Strich im Balken und als „Ziel … %", wenn bekannt mit der Zeit bis zur Abfahrt.</li>
+<li><strong>Angesteckt:</strong> groß der Ladestand in %, daneben „lädt mit … kW", „speist zurück mit … kW" oder der Zustand der Ladesitzung, darunter die Energie im Akku. Ein Balken zeigt den Ladestand. Meldet das Auto einen Zielladestand, steht er als Strich im Balken und als „Ziel … %", wenn bekannt mit der Zeit bis zur Abfahrt.</li>
 <li><strong>Nicht angesteckt:</strong> „Kein Fahrzeug angesteckt", wenn nötig mit „Stecker ziehen und neu anstecken".</li>
 <li><strong>Wallbox antwortet nicht:</strong> „Wallbox nicht erreichbar" mit Adresse und letztem Fehler.</li>
 <li><strong>Störungen</strong> der Wallbox oder der Fahrzeugbatterie stehen rot darunter.</li>
+<li><strong>Mit „Auto als Batterie“</strong> kommen zwei Abschnitte dazu: was die Automatik gerade tut, und die Abfahrt mit den Knöpfen „morgen 7:00“, „in 2 h“, einer eigenen Uhrzeit und „weiß nicht“ (siehe unten).</li>
+<li><strong>Läuft ein Testbetrieb</strong>, steht unten in der Box ein Hinweis mit Richtung, Leistung und Restzeit und dem Knopf <strong>Beenden</strong>.</li>
 </ul>
-<p>Ob das Auto lädt oder zurückspeist, liest der Optimizer aus dem Batteriezustand, den die Ambibox meldet. Die Anzeige stimmt also, egal welches Vorzeichen das Gerät verwendet.</p>
+<p>Auch die übrige Statuskarte kennt das Auto:</p>
+<ul>
+<li><strong>Werte-Ansicht:</strong> ein eigener Wert <strong>Auto</strong> mit der Leistung und „lädt“, „speist zurück“ oder „steht“, dazu der Ladestand.</li>
+<li><strong>Energiefluss:</strong> ein Kreis <strong>Auto</strong> mit Ladestand und Leistung (↓ lädt, ↑ speist zurück). Die Leitungen zeigen, woher die Ladung kommt (PV oder Netz) und ob das Auto das Haus versorgt. Ohne angestecktes Auto bleibt der Kreis blass mit „kein Auto“.</li>
+</ul>
+<p>Die Leistung des Autos stammt in Werte-Ansicht und Energiefluss aus derselben Messung wie PV, Batterie und Netz, damit die Summe zum Hausverbrauch passt. Ob das Auto lädt oder zurückspeist, liest der Optimizer aus dem Batteriezustand, den die Ambibox meldet. Die Anzeige stimmt also, egal welches Vorzeichen das Gerät verwendet.</p>
 <p>Dazu gibt es vier Sensoren:</p>
 <table>
 <thead>
@@ -91,14 +98,15 @@
 </table>
 <p><em>Antwortet die Ambibox nicht, stehen die drei Messwert-Sensoren auf „nicht verfügbar". So bleibt kein alter Ladestand stehen, wenn das Auto weg ist.</em></p>
 <h3>Manueller Lade- und Entladetest</h3>
-<p>Der Test erscheint in der Auto-Zeile der Statuskarte, wenn ein Fahrzeug angesteckt und der <strong>Expertenmodus</strong> an ist:</p>
+<p>Den Test findest du unter <strong>Einstellungen</strong> → Tab <strong>Wallbox</strong>, in der Karte <strong>Testbetrieb</strong> unter den Wallbox-Einstellungen. Die Karte gibt es nur im <strong>Expertenmodus</strong>; ohne angestecktes Fahrzeug steht dort nur „Kein Fahrzeug angesteckt“.</p>
 <ul>
 <li><strong>Leistung</strong> in kW: ab 0,5, höchstens so viel, wie die Wallbox als Stellbereich meldet (ohne Angabe 11 kW)</li>
 <li><strong>Dauer</strong> in Minuten: 1 bis 60, Vorgabe 15. Mit Ziel-Ladestand bis 480 (8 Stunden), leer = 8 Stunden</li>
-<li><strong>bis … %</strong> (optional): Ziel-Ladestand des Autos. Laden endet, sobald das Auto ihn erreicht, Entladen, sobald es darauf gefallen ist. Leer = nur nach Zeit. Der Test startet nicht, wenn die Wallbox keinen Ladestand des Autos meldet oder das Ziel schon erreicht ist. Fällt der Ladestand während des Tests aus, läuft er weiter, endet dann aber spätestens 60 Minuten nach dem Ausfall</li>
+<li><strong>Bis Ladestand</strong> (optional): Ziel-Ladestand des Autos. Laden endet, sobald das Auto ihn erreicht, Entladen, sobald es darauf gefallen ist. Leer = nur nach Zeit. Der Test startet nicht, wenn die Wallbox keinen Ladestand des Autos meldet oder das Ziel schon erreicht ist. Fällt der Ladestand während des Tests aus, läuft er weiter, endet dann aber spätestens 60 Minuten nach dem Ausfall</li>
 <li>Knöpfe <strong>Laden</strong> und <strong>Entladen</strong></li>
 </ul>
-<p>Während des Tests zeigt die Zeile „Handbetrieb" mit Richtung, Leistung, Ziel-Ladestand, Restzeit und dem geschriebenen Sollwert in Watt, dazu den Knopf <strong>Stoppen</strong>.</p>
+<p>Während des Tests zeigt die Karte „Handbetrieb läuft" mit Richtung, Leistung, Ziel-Ladestand, Restzeit und dem geschriebenen Sollwert in Watt, dazu den Knopf <strong>Stoppen</strong>. Die Karte bleibt dabei aktuell: Restzeit, Zustand und das Ende des Tests (Ziel erreicht, Zeit um, Fehler der Wallbox) erscheinen von selbst, ohne den Tab zu wechseln. Noch nicht gespeicherte Eingaben auf der Einstellungsseite bleiben dabei erhalten.</p>
+<p>In der Statuskarte steht während des Tests nur ein kurzer Hinweis mit dem Knopf <strong>Beenden</strong> — so lässt sich der Test auch vom Dashboard aus stoppen.</p>
 <p>Starten und stoppen dürfen nur <strong>Administratoren</strong> von Home Assistant.</p>
 <p>Vier Sicherungen, weil das Verhalten des Geräts nicht ganz bekannt ist:</p>
 <ul>

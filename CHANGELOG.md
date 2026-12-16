@@ -12,6 +12,11 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Geändert
+
+- **Auto in der Statuskarte neu gestaltet.** Eigene Box mit großem Ladestand, Leistung, Energie im Akku und Balken mit Ziel-Strich; „Auto als Batterie“ mit Automatik-Zustand und Abfahrt als Knöpfe („morgen 7:00“, „in 2 h“, eigene Uhrzeit, „weiß nicht“). In der Werte-Ansicht ein eigener Wert **Auto**, im Energiefluss ein Kreis **Auto** mit Leitungen von PV und Netz und zum Haus. Die Leistung kommt in beiden aus derselben Messung wie PV, Batterie und Netz.
+- **Testbetrieb der Wallbox in den Einstellungen** (Reiter Wallbox, Karte „Testbetrieb“, Expertenmodus) statt in der Statuskarte; dort steht während eines Tests nur ein Hinweis mit „Beenden“. Die Karte zeigt Restzeit, Zustand und das Testende live, ohne Reiterwechsel und ohne ungespeicherte Eingaben oder den Fokus in den Testfeldern zu verlieren.
+
 ## [2.1.107] - 2026-12-15
 
 ### Geändert

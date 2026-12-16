@@ -33,14 +33,21 @@ _Typ, Adresse, Port, Unit-ID und Ladepunkt starten die Integration beim Speicher
 
 ## Anzeige in der Statuskarte
 
-Das Auto hat eine eigene Zeile in der Statuskarte:
+Das Auto hat eine eigene Box in der Statuskarte:
 
-- **Angesteckt:** „Auto:" mit Ladestand (samt kWh) und einem Balken. Dazu „lädt mit … kW", „speist zurück mit … kW" oder der Zustand der Ladesitzung. Meldet das Auto einen Zielladestand, steht er als Strich im Balken und als „Ziel … %", wenn bekannt mit der Zeit bis zur Abfahrt.
+- **Angesteckt:** groß der Ladestand in %, daneben „lädt mit … kW", „speist zurück mit … kW" oder der Zustand der Ladesitzung, darunter die Energie im Akku. Ein Balken zeigt den Ladestand. Meldet das Auto einen Zielladestand, steht er als Strich im Balken und als „Ziel … %", wenn bekannt mit der Zeit bis zur Abfahrt.
 - **Nicht angesteckt:** „Kein Fahrzeug angesteckt", wenn nötig mit „Stecker ziehen und neu anstecken".
 - **Wallbox antwortet nicht:** „Wallbox nicht erreichbar" mit Adresse und letztem Fehler.
 - **Störungen** der Wallbox oder der Fahrzeugbatterie stehen rot darunter.
+- **Mit „Auto als Batterie“** kommen zwei Abschnitte dazu: was die Automatik gerade tut, und die Abfahrt mit den Knöpfen „morgen 7:00“, „in 2 h“, einer eigenen Uhrzeit und „weiß nicht“ (siehe unten).
+- **Läuft ein Testbetrieb**, steht unten in der Box ein Hinweis mit Richtung, Leistung und Restzeit und dem Knopf **Beenden**.
 
-Ob das Auto lädt oder zurückspeist, liest der Optimizer aus dem Batteriezustand, den die Ambibox meldet. Die Anzeige stimmt also, egal welches Vorzeichen das Gerät verwendet.
+Auch die übrige Statuskarte kennt das Auto:
+
+- **Werte-Ansicht:** ein eigener Wert **Auto** mit der Leistung und „lädt“, „speist zurück“ oder „steht“, dazu der Ladestand.
+- **Energiefluss:** ein Kreis **Auto** mit Ladestand und Leistung (↓ lädt, ↑ speist zurück). Die Leitungen zeigen, woher die Ladung kommt (PV oder Netz) und ob das Auto das Haus versorgt. Ohne angestecktes Auto bleibt der Kreis blass mit „kein Auto“.
+
+Die Leistung des Autos stammt in Werte-Ansicht und Energiefluss aus derselben Messung wie PV, Batterie und Netz, damit die Summe zum Hausverbrauch passt. Ob das Auto lädt oder zurückspeist, liest der Optimizer aus dem Batteriezustand, den die Ambibox meldet. Die Anzeige stimmt also, egal welches Vorzeichen das Gerät verwendet.
 
 Dazu gibt es vier Sensoren:
 
@@ -55,14 +62,16 @@ _Antwortet die Ambibox nicht, stehen die drei Messwert-Sensoren auf „nicht ver
 
 ## Manueller Lade- und Entladetest
 
-Der Test erscheint in der Auto-Zeile der Statuskarte, wenn ein Fahrzeug angesteckt und der **Expertenmodus** an ist:
+Den Test findest du unter **Einstellungen** → Tab **Wallbox**, in der Karte **Testbetrieb** unter den Wallbox-Einstellungen. Die Karte gibt es nur im **Expertenmodus**; ohne angestecktes Fahrzeug steht dort nur „Kein Fahrzeug angesteckt“.
 
 - **Leistung** in kW: ab 0,5, höchstens so viel, wie die Wallbox als Stellbereich meldet (ohne Angabe 11 kW)
 - **Dauer** in Minuten: 1 bis 60, Vorgabe 15. Mit Ziel-Ladestand bis 480 (8 Stunden), leer = 8 Stunden
-- **bis … %** (optional): Ziel-Ladestand des Autos. Laden endet, sobald das Auto ihn erreicht, Entladen, sobald es darauf gefallen ist. Leer = nur nach Zeit. Der Test startet nicht, wenn die Wallbox keinen Ladestand des Autos meldet oder das Ziel schon erreicht ist. Fällt der Ladestand während des Tests aus, läuft er weiter, endet dann aber spätestens 60 Minuten nach dem Ausfall
+- **Bis Ladestand** (optional): Ziel-Ladestand des Autos. Laden endet, sobald das Auto ihn erreicht, Entladen, sobald es darauf gefallen ist. Leer = nur nach Zeit. Der Test startet nicht, wenn die Wallbox keinen Ladestand des Autos meldet oder das Ziel schon erreicht ist. Fällt der Ladestand während des Tests aus, läuft er weiter, endet dann aber spätestens 60 Minuten nach dem Ausfall
 - Knöpfe **Laden** und **Entladen**
 
-Während des Tests zeigt die Zeile „Handbetrieb" mit Richtung, Leistung, Ziel-Ladestand, Restzeit und dem geschriebenen Sollwert in Watt, dazu den Knopf **Stoppen**.
+Während des Tests zeigt die Karte „Handbetrieb läuft" mit Richtung, Leistung, Ziel-Ladestand, Restzeit und dem geschriebenen Sollwert in Watt, dazu den Knopf **Stoppen**. Die Karte bleibt dabei aktuell: Restzeit, Zustand und das Ende des Tests (Ziel erreicht, Zeit um, Fehler der Wallbox) erscheinen von selbst, ohne den Tab zu wechseln. Noch nicht gespeicherte Eingaben auf der Einstellungsseite bleiben dabei erhalten.
+
+In der Statuskarte steht während des Tests nur ein kurzer Hinweis mit dem Knopf **Beenden** — so lässt sich der Test auch vom Dashboard aus stoppen.
 
 Starten und stoppen dürfen nur **Administratoren** von Home Assistant.
 
