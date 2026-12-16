@@ -12,6 +12,10 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [2.1.108] - 2026-12-16
+
+Das Auto an der Wallbox im Dashboard: Leistung wie beim Heizstab, kompaktere Auto-Box, Testbetrieb in den Einstellungen.
+
 ### Geändert
 
 - **Autoleistung in der Statuskarte wie beim Heizstab.** In der Werte-Ansicht ein eigener Wert **Auto**, im Energiefluss ein Kreis **Auto** oben links (gegenüber dem Heizstab) mit kurzen Leitungen zu PV und Netz; die Rückspeisung ins Haus erscheint nur, solange sie fließt. Die Tageswerte rücken mit Wallbox nach unten links. Die Leistung kommt aus derselben Messung wie PV, Batterie und Netz. Das Auto hat eine eigene Farbe (violett) statt des Haus-Blaus.
