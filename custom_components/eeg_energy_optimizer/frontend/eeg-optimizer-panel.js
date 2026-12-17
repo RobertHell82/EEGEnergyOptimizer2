@@ -12349,6 +12349,11 @@ class EegOptimizerPanel extends HTMLElement {
     const eigeneAktiv = kommend && !um7;
     const offen = !kommend || !!this._autoAbfahrtOffen || !!this._autoAbfahrtZeit;
     const busy = this._autoAbfahrtBusy ? "disabled" : "";
+    // Nicht voll steuerbar („Nur begrenzbar“): Die Automatik greift nicht
+    // ein, sidOS führt — sonst stünde hier der Grund ihres letzten Laufs.
+    const automatik = !a.automatik && a.verbunden && a.steuerbar === false
+      ? `greift nicht ein — Wallbox meldet „${a.steuermodus || "nicht steuerbar"}“`
+      : (a.automatik_grund || "wartet");
     const chip = (w, text, aktiv, icon) => `
           <button class="auto-chip${aktiv ? " aktiv" : ""}" data-action="auto-abfahrt" data-wert="${w}" aria-pressed="${aktiv ? "true" : "false"}" ${busy}>
             ${icon ? `<ha-icon icon="${icon}"></ha-icon>` : ""}${text}
@@ -12357,7 +12362,7 @@ class EegOptimizerPanel extends HTMLElement {
       <div class="auto-abschnitt">
         <div class="auto-zeile">
           <span class="auto-label">Automatik</span>
-          <span class="auto-zeile-wert">${this._escapeHtml(String(a.automatik_grund || "wartet"))}</span>
+          <span class="auto-zeile-wert">${this._escapeHtml(String(automatik))}</span>
         </div>
         <div class="auto-zeile">
           <span class="auto-label">Abfahrt</span>

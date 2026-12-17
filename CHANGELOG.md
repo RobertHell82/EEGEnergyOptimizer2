@@ -12,6 +12,11 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Behoben
+
+- **Wallbox: Der Optimizer stoppt keine Ladung mehr, die die Ambibox selbst führt.** Ende einer Automatik mit 0 W nach langer Ruhe, etwa durch eine Pause: Bisher sah der Nachlauf die Tarifladung von sidOS mit 10,4 kW als Weiterlaufen an und stoppte die Ladestation hart. Das Auto blieb bei 56 % stehen, die Box meldete danach „Fehler“ und verlangte, das Auto neu anzustecken (Ansfelden, 16.12.2026). Der Nachlauf folgt jetzt nur noch, wenn die Automatik in den letzten drei Minuten selbst Leistung geschrieben hat. Einen harten Stopp gibt es nur noch, solange die Box das Auto als voll steuerbar meldet.
+- **Auto als Batterie nur bei „Voll steuerbar“.** Bei „Nur begrenzbar“ nimmt die Ambibox keinen Sollwert an; die Box ignorierte die 6 kW der Automatik und lud nach Tarif mit 10,5 kW. Die Automatik und der Plananteil des Autos setzen dann aus. Die Statuskarte zeigt das unter „Automatik“, statt des Grunds vom letzten Lauf.
+
 ## [2.1.108] - 2026-12-16
 
 Das Auto an der Wallbox im Dashboard: Leistung wie beim Heizstab, kompaktere Auto-Box, Testbetrieb in den Einstellungen.

@@ -424,6 +424,9 @@ class AmbiboxController:
         # Schreibfehler in Folge.
         self._auto_gesetzt_um: float | None = None
         self._auto_schreibfehler = 0
+        # Wann die Automatik zuletzt eine Leistung ≠ 0 geschrieben hat — nur
+        # dann führt ein Ende der Automatik zum Nachlauf (siehe async_auto_aus).
+        self._auto_nicht_null_um: float | None = None
 
     # -- Konfiguration ----------------------------------------------------
 
@@ -1315,14 +1318,19 @@ class AmbiboxController:
 
     @property
     def auto_verfuegbar(self) -> bool:
-        """Angesteckt, steuerbar, mit Ladestand und ESS-Block — nur dann
+        """Angesteckt, voll steuerbar, mit Ladestand und ESS-Block — nur dann
         zählt das Auto im Plan und wird geregelt. Ein einzelner verfehlter
-        Lesevorgang zählt nicht (``AMBIBOX_LESE_TOLERANZ_S``)."""
+        Lesevorgang zählt nicht (``AMBIBOX_LESE_TOLERANZ_S``).
+
+        „Nur begrenzbar“ (Control Mode 2) zählt nicht: Die Box nimmt dann
+        keinen Sollwert an, sidOS führt selbst. Ansfelden 16.12.2026: Die
+        Automatik schrieb 6 kW, die Box lud nach Tarif mit 10,5 kW weiter —
+        und ihr Ende stoppte diese Ladung hart."""
         z = self._zustand
         return (
             self._lesen_frisch
             and z.verbunden
-            and z.control_mode not in (None, 0)
+            and z.control_mode == CONTROL_MODE_CONTROLLABLE
             and z.soc_pct is not None
             and self._roh_ess is not None
         )
@@ -1390,6 +1398,8 @@ class AmbiboxController:
         if await self._sollwert_schreiben(watt):
             self._letzter_sollwert_w = watt
             self._auto_schreibfehler = 0
+            if watt != 0:
+                self._auto_nicht_null_um = time.monotonic()
         else:
             _LOGGER.debug("Ambibox: Automatik-Sollwert nicht geschrieben: %s",
                           self._treiber.last_error)
@@ -1431,7 +1441,17 @@ class AmbiboxController:
         Gibt zurück, ob die 0 W angekommen sind (True ohne Automatik)."""
         if self._auto_soll_kw is None:
             return True
-        war_laufend = abs(self._auto_soll_kw) >= 0.05
+        # Hat die Automatik die Box zuletzt selbst bewegt? Nur dann kann ein
+        # Fluss nach dem Ende von uns stammen. Fließt Strom, obwohl wir seit
+        # dem Nachlauf-Fenster nur 0 W geschrieben haben, lädt sidOS aus
+        # eigener Logik (Tarif, Abfahrt) — das ist nicht unser Nachlauf.
+        # Ansfelden 16.12.2026: Eine Pause beendete die Automatik (seit 80 min
+        # „ruhe“), der Nachlauf sah sidOS' Tarifladung mit 10,4 kW und stoppte
+        # die Ladestation hart; danach „Fehler“, neu anstecken nötig.
+        war_laufend = abs(self._auto_soll_kw) >= 0.05 or (
+            self._auto_nicht_null_um is not None
+            and time.monotonic() - self._auto_nicht_null_um < AMBIBOX_NACHLAUF_S
+        )
         self._auto_soll_kw = None
         self._auto_modus = None
         self._auto_grund = grund
@@ -1445,7 +1465,7 @@ class AmbiboxController:
                 ok = False
                 _LOGGER.debug("Ambibox: 0 W beim Ende der Automatik fehlgeschlagen", exc_info=True)
             self._letzter_sollwert_w = 0
-            if (war_laufend or self._zustand.richtung != "aus") and not (
+            if war_laufend and not (
                 self.manuell_aktiv or self._auto_soll_kw is not None
             ):
                 if self._stillgelegt:
@@ -1492,6 +1512,15 @@ class AmbiboxController:
         )
         if frisch and not fliesst and z.ess_state == 0:
             _LOGGER.info("Ambibox: Nachlauf beendet, sidOS wieder steuerbar | %s", self._log_codes())
+            self._nachlauf_seit = self._nachlauf_bis = None
+            return
+        if frisch and z.control_mode != CONTROL_MODE_CONTROLLABLE:
+            # Die Box nimmt keinen Sollwert mehr an („Nur begrenzbar“ oder
+            # „Nicht steuerbar“): Was jetzt fließt, entscheidet sidOS selbst.
+            # Kein harter Stopp — der beendete am 16.12.2026 eine Tarifladung
+            # endgültig (Ansfelden, Box danach „Fehler“, neu anstecken nötig).
+            _LOGGER.info("Ambibox: Nachlauf beendet, Box nicht mehr voll steuerbar | %s",
+                         self._log_codes())
             self._nachlauf_seit = self._nachlauf_bis = None
             return
         if self._nachlauf_bis is not None and jetzt >= self._nachlauf_bis:

@@ -181,6 +181,18 @@ test("Abfahrt: Auswahl nur offen, wenn nötig oder nach „ändern“", () => {
   assert.doesNotMatch(vorbei, /auto-abfahrt-aendern/);
 });
 
+test("Automatik: bei „Nur begrenzbar“ kein veralteter Grund, sondern der Hinweis", () => {
+  const p = neuesPanel();
+  p._config = { auto_batterie: true };
+  const alt = { verbunden: true, steuerbar: false, steuermodus: "Nur begrenzbar",
+    automatik: null, automatik_grund: "Ladegrenze 50 % erreicht" };
+  let html = p._autoBatterieZeile(alt);
+  assert.match(html, /greift nicht ein — Wallbox meldet „Nur begrenzbar“/);
+  assert.doesNotMatch(html, /Ladegrenze 50/);
+  html = p._autoBatterieZeile({ ...alt, steuerbar: true, automatik: "ruhe" });
+  assert.match(html, /Ladegrenze 50 % erreicht/);
+});
+
 test("_dauerText rundet erst auf Minuten: kein „8 h 60 min“", () => {
   const p = neuesPanel();
   assert.equal(p._dauerText(9 * 3600 - 1), "9 h");

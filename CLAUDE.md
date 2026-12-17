@@ -988,6 +988,18 @@ after only `[data-auto-test-rest]` (buttons, hints, „Letzter Test beendet")
 — the form node stays, so unsaved values, focus and caret survive
 (`tests/js/wallbox_testbetrieb_live.test.mjs`).
 
+**sidOS leads its own charge (16.12.2026, `tests/test_ambibox_sidos_fuehrt.py`).**
+`auto_verfuegbar` needs Control Mode 1 („Voll steuerbar“); with 2
+(„Nur begrenzbar“, seen with ISO 15118-2) the box ignores the ESS setpoint
+and charges by its own logic. `async_auto_aus` starts a Nachlauf only if
+the automatic wrote a non-zero setpoint within `AMBIBOX_NACHLAUF_S`
+(`_auto_nicht_null_um`) — not merely because power flows. The Nachlauf ends
+without a hard stop as soon as a fresh read shows Control Mode ≠ 1. Why:
+Ansfelden 16.12.2026 — a pause ended an automatic that had been at „ruhe“
+for 80 min, the Nachlauf saw sidOS's tariff charge (10.4 kW) and sent Stop
+Charge; the car stuck at 56 %, the box went to „Fehler“ and wanted a
+replug. The genuine run-on (13.12.2026, Control Mode 1) still hard-stops.
+
 **Auto als Batterie (Beta, `auto_batterie`, `ambibox/auto_batterie.py`)**
 — Harald/Sommer idea, interim version (decision 12.12.2026). Car "present" =
 connected, steerable, SOC and ESS block (`auto_verfuegbar`). Operator
