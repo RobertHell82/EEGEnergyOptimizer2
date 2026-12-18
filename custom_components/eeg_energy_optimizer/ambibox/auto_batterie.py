@@ -199,8 +199,9 @@ def plan_beitrag(
         "frei_kwh": round(fenster - inhalt, 2),
     }
     if entladen <= 0:
-        # Ohne Rückspeisen (kein ISO 15118-20) kann das Haus nichts nutzen.
-        info.update(gezaehlt=False, grund="kein Rückspeisen")
+        # Ohne „Entladen erlauben“ (oder ohne Entladeleistung der Box) kann
+        # das Haus nichts nutzen.
+        info.update(gezaehlt=False, grund="Entladen nicht erlaubt")
         return PlanBeitrag(0.0, 0.0, 0.0, info)
     if abfahrt is not None and stempel and abfahrt <= stempel[0]:
         info["abfahrt_abgelaufen"] = abfahrt.isoformat()

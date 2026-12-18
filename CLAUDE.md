@@ -1000,6 +1000,28 @@ for 80 min, the Nachlauf saw sidOS's tariff charge (10.4 kW) and sent Stop
 Charge; the car stuck at 56 %, the box went to „Fehler“ and wanted a
 replug. The genuine run-on (13.12.2026, Control Mode 1) still hard-stops.
 
+**Entladen erlauben (`ambibox_entladen`, 18.12.2026, default off,
+`tests/test_ambibox_entladen.py`).** One switch for every discharge of the
+car: manual test and „Auto als Batterie“ (`controller.entladen_max_kw` → 0
+without the switch in `_auto_fuer_plan` and `_auto_schritt`, so no
+`plan_beitrag` and no „haus“ mode; with it the manual test's chain — smaller
+of EV/ESS block, else 11 kW — so a DIN-70121 car without a reported discharge
+power still counts). Second guard: `async_auto_setzen` turns a negative
+setpoint into 0 „ruhe“ without the switch; `update_config` and the keepalive
+end a running discharge (test or „haus“) when the switch goes off. The status
+card hides the departure row without the switch (it only feeds
+`plan_beitrag`). Off: the panel hides the discharge button
+and the „Hausverbrauch decken ab“ slider (kept hidden in the DOM, clamped
+between min and max, because save checks min ≤ haus ≤ max); turning it off
+during a discharge test ends the test (`update_config`). On: discharge is
+tried **regardless of the protocol** — the Ambibox's „Force Discharge“
+discharges cars that negotiate only DIN 70121 (vendor, 18.12.2026; a plant
+with a DIN-70121 car whose discharge test was refused). `bidirektional_faehig`
+no longer blocks anything; it only drives the red warning at the button
+(„Entladen (ohne Freigabe)“, short `ENTLADEN_FOLGEN`) and the activity note „Fahrzeug ohne
+Rückspeise-Protokoll“. The settings show the hazard warning
+(`ENTLADEN_GEFAHR`) while the switch is on. Profile telemetry carries the key.
+
 **Auto als Batterie (Beta, `auto_batterie`, `ambibox/auto_batterie.py`)**
 — Harald/Sommer idea, interim version (decision 12.12.2026). Car "present" =
 connected, steerable, SOC and ESS block (`auto_verfuegbar`). Operator
@@ -1009,7 +1031,7 @@ grid charge below the minimum has priority at the meter limit; the home
 battery never feeds it. Hence the car is **not** part of the LP battery
 (until 2.1.104 it was — window added to capacity/free/power in `HAConfig`,
 split LIFO after `opt()`): its usable content above `auto_haus_ab_pct`
-(`plan_beitrag`, × `ENTLADE_WIRKUNGSGRAD` 0.9, only with V2H discharge power,
+(`plan_beitrag`, × `ENTLADE_WIRKUNGSGRAD` 0.9, only with `entladen_erlaubt`,
 only mode Ein without pause) lowers the house load `opt()` sees
 (`HAConfig._auto_abziehen` → `haus_deckung`: earliest deficit slots first, at
 most `consumption − PV·η` **on opt()'s interpolated raster** — on the support
@@ -1077,7 +1099,7 @@ because the device's behaviour is unknown: the setpoint is rewritten every
 `AMBIBOX_KEEPALIVE_S` (unknown watchdog), it expires on its own after at most
 `AMBIBOX_MANUAL_MAX_MINUTES`, and unloading the integration stops it. Entry is
 refused without a plugged-in car, with `Control Mode = 0`, and for discharge
-without ISO 15118-20. An optional target SOC (`bis_soc_pct`, 1–100) ends the
+without the switch `ambibox_entladen` (below). An optional target SOC (`bis_soc_pct`, 1–100) ends the
 test in the keepalive at the measured car SOC (charge ≥, discharge ≤) via
 `async_manuell_stopp("Ziel-Ladestand erreicht …")` — no telemetry, it is the
 wanted end; with a target the time cap is `AMBIBOX_MANUAL_MAX_MINUTES_ZIEL`

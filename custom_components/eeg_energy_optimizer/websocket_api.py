@@ -876,6 +876,8 @@ async def ws_save_config(
             )
             return
         new_data[CONF_AMBIBOX_CHARGE_SIGN] = vorzeichen
+        # Entladen nur mit ausdrücklichem Haken — alles andere ist aus.
+        new_data["ambibox_entladen"] = new_data.get("ambibox_entladen") is True
         # Den Steuerweg (ess/evcharger) gibt es seit 2.1.103 nicht mehr.
         new_data.pop("ambibox_steuerweg", None)
         from .ambibox.auto_batterie import einstellung_pruefen

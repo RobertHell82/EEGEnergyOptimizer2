@@ -2129,7 +2129,7 @@ def _auto_fuer_plan(hass, data, config, stamps, consumption, production):
         z = controller.zustand
         beitrag = plan_beitrag(
             e, z.soc_pct, z.max_charge_kw,
-            z.max_discharge_kw if z.bidirektional_faehig else 0.0,
+            controller.entladen_max_kw,
             controller.abfahrt(),
             list(stamps), list(consumption), list(production),
         )

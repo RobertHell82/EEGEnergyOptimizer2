@@ -370,6 +370,7 @@ def test_kuenftige_geheimnisse_automatisch_nur_fuer_admins(key):
     "grid_export_limit_kw", "schedule_export_limit_enabled", "peakshare_community",
     "eeg_demand_source", "battery_soc_sensor", "schedule_netzladen_max_kw",
     "spitzenkappung_grenze_kw", "heizstab_max_kw", "ambibox_charge_sign",
+    "ambibox_entladen",
 ])
 def test_harmlose_schluessel_bleiben_fuer_nicht_admins(key):
     assert key in ws_original._ohne_endpunkte({key: 1})

@@ -164,7 +164,7 @@ test("Auto-Box: keine Leistung (steht bei den Messwerten), Ladestand und Zustand
 
 test("Abfahrt: Auswahl nur offen, wenn nötig oder nach „ändern“", () => {
   const p = neuesPanel();
-  p._config = { auto_batterie: true };
+  p._config = { auto_batterie: true, ambibox_entladen: true };
   const kommt = { abfahrt: new Date(Date.now() + 5 * 3600e3).toISOString() };
   let html = p._autoBatterieZeile(kommt);
   assert.doesNotMatch(html, /data-auto-abfahrt-zeit/);
@@ -198,4 +198,49 @@ test("_dauerText rundet erst auf Minuten: kein „8 h 60 min“", () => {
   assert.equal(p._dauerText(9 * 3600 - 1), "9 h");
   assert.equal(p._dauerText(3600 + 89), "1 h 1 min");
   assert.equal(p._dauerText(20), "1 min");
+});
+
+// Schalter „Entladen erlauben“ (18.12.2026): der Entlade-Knopf nur mit ihm;
+// handelt das Auto kein Rückspeisen aus (DIN 70121), steht die Warnung
+// am Knopf.
+test("Entladen-Knopf nur mit „Entladen erlauben“, bei DIN 70121 mit Warnung", () => {
+  const attrs = { verbunden: true, ladeprotokoll: "DIN 70121", bidirektional_faehig: false };
+  const aus = panelInEinstellungen(attrs);
+  assert.doesNotMatch(aus.p._autoTestbetriebKarte(), /ambibox-discharge/);
+  assert.match(aus.p._autoTestbetriebKarte(), /ambibox-charge/);
+  assert.match(aus.p._autoTestbetriebKarte(), /Entladen ist ausgeschaltet/);
+
+  const an = panelInEinstellungen(attrs);
+  an.p._config.ambibox_entladen = true;
+  const html = an.p._autoTestbetriebKarte();
+  assert.match(html, /ambibox-discharge/);
+  assert.match(html, /Entladen \(ohne Freigabe\)/);
+  assert.match(html, /data-entladen-din-warnung/);
+  assert.match(html, /DIN 70121/);
+  assert.match(html, /Brand/);
+
+  const iso = panelInEinstellungen({ verbunden: true, ladeprotokoll: "ISO 15118-20", bidirektional_faehig: true });
+  iso.p._config.ambibox_entladen = true;
+  const html2 = iso.p._autoTestbetriebKarte();
+  assert.match(html2, /ambibox-discharge/);
+  assert.doesNotMatch(html2, /data-entladen-din-warnung/);
+});
+
+test("Haken „Entladen erlauben“ ungespeichert: Hinweis aufs Speichern", () => {
+  const { p } = panelInEinstellungen({ verbunden: true, bidirektional_faehig: false });
+  p._settingsData = { ambibox_entladen: true };
+  const html = p._autoTestbetriebKarte();
+  assert.doesNotMatch(html, /ambibox-discharge/);
+  assert.match(html, /erst nach dem Speichern/);
+});
+
+test("Statuskarte: Abfahrt nur mit „Entladen erlauben“", () => {
+  const p = neuesPanel();
+  p._config = { auto_batterie: true };
+  const a = { verbunden: true, steuerbar: true, automatik: true, automatik_grund: "ruhe" };
+  const aus = p._autoBatterieZeile(a);
+  assert.match(aus, /Automatik/);
+  assert.doesNotMatch(aus, /Abfahrt/);
+  p._config.ambibox_entladen = true;
+  assert.match(p._autoBatterieZeile(a), /Abfahrt/);
 });

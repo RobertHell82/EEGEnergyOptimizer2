@@ -25,7 +25,7 @@ function zSync(p, min, haus, max) {
   const inputs = ["auto_min_pct", "auto_haus_ab_pct", "auto_max_pct"]
     .map(k => ({ dataset: { autoRegler: k }, style: {} }));
   const box = { querySelector: () => null, querySelectorAll: () => inputs };
-  p._settingsData = { auto_min_pct: min, auto_haus_ab_pct: haus, auto_max_pct: max };
+  p._settingsData = { ambibox_entladen: true, auto_min_pct: min, auto_haus_ab_pct: haus, auto_max_pct: max };
   p._shadow = { querySelector: (s) => (s.includes("data-auto-regler-box") ? box : null) };
   p._autoReglerSync("settings_");
   const z = inputs.map(i => Number(i.style.zIndex));

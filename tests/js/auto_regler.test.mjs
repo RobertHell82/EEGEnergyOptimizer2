@@ -22,14 +22,15 @@ test("ohne Haken nur der Schalter, mit Haken Kapazität, drei Regler, Netzleistu
 
 test("Vorgaben 50 / 85 / 100, ungeordnete Werte werden aufsteigend gemacht", () => {
   const p = neuesPanel();
-  assert.deepEqual({ ...p._autoReglerWerte({}) }, { min: 50, haus: 85, max: 100 });
-  assert.deepEqual({ ...p._autoReglerWerte({ auto_min_pct: 70, auto_haus_ab_pct: 60, auto_max_pct: 50 }) },
-    { min: 70, haus: 70, max: 70 });
+  const E = { ambibox_entladen: true };
+  assert.deepEqual({ ...p._autoReglerWerte(E) }, { min: 50, haus: 85, max: 100, entladen: true });
+  assert.deepEqual({ ...p._autoReglerWerte({ ...E, auto_min_pct: 70, auto_haus_ab_pct: 60, auto_max_pct: 50 }) },
+    { min: 70, haus: 70, max: 70, entladen: true });
 });
 
 test("ein Regler bleibt am Nachbarn stehen und schreibt eine Zahl", () => {
   const p = neuesPanel();
-  p._settingsData = { auto_min_pct: 50, auto_haus_ab_pct: 85, auto_max_pct: 100 };
+  p._settingsData = { ambibox_entladen: true, auto_min_pct: 50, auto_haus_ab_pct: 85, auto_max_pct: 100 };
   const el = (key, value) => ({ dataset: { autoRegler: key, prefix: "settings_" }, value: String(value) });
   const min = el("auto_min_pct", 95);
   p._autoReglerEingabe(min);
@@ -42,4 +43,65 @@ test("ein Regler bleibt am Nachbarn stehen und schreibt eine Zahl", () => {
   p._autoReglerEingabe(haus);
   assert.equal(p._settingsData.auto_haus_ab_pct, 85);
   assert.equal(typeof p._settingsData.auto_haus_ab_pct, "number");
+});
+
+// Schalter „Entladen erlauben“ (18.12.2026): ohne ihn gibt es keinen
+// Bereich „Hausbatterie“ — zwei sichtbare Regler, der dritte bleibt
+// unsichtbar im DOM und zwischen ihnen eingeklemmt (Speichern prüft
+// min ≤ haus ≤ max).
+test("ohne Entladen: Hausverbrauch-Regler unsichtbar, zwei Regler im Text", () => {
+  const p = neuesPanel();
+  const html = p._autoBatterieFelder(
+    { auto_batterie: true, auto_min_pct: 40, auto_haus_ab_pct: 80, auto_max_pct: 90 }, "settings_");
+  assert.match(html, /data-field="settings_auto_haus_ab_pct"[^>]*hidden>/);
+  assert.doesNotMatch(html, /data-field="settings_auto_min_pct"[^>]*hidden>/);
+  assert.match(html, /zwei Reglern/);
+  const an = p._autoBatterieFelder(
+    { ambibox_entladen: true, auto_batterie: true, auto_min_pct: 40, auto_haus_ab_pct: 80, auto_max_pct: 90 }, "settings_");
+  assert.doesNotMatch(an, /type="range"[^>]*hidden>/);
+  assert.match(an, /drei Reglern/);
+});
+
+test("ohne Entladen: Regler klemmen aneinander, der unsichtbare wird mitgezogen", () => {
+  const p = neuesPanel();
+  p._settingsData = { auto_min_pct: 20, auto_haus_ab_pct: 30, auto_max_pct: 90 };
+  const haus = { value: "30" };
+  const el = (key, value) => ({
+    dataset: { autoRegler: key, prefix: "settings_" }, value: String(value),
+    closest: () => ({ querySelector: () => haus }),
+  });
+  p._autoReglerEingabe(el("auto_min_pct", 70));
+  assert.equal(p._settingsData.auto_min_pct, 70, "nicht am unsichtbaren Regler (30) hängen");
+  assert.equal(p._settingsData.auto_haus_ab_pct, 70);
+  assert.equal(haus.value, "70");
+  p._autoReglerEingabe(el("auto_max_pct", 50));
+  assert.equal(p._settingsData.auto_max_pct, 70);
+});
+
+test("ohne Entladen: Legende ohne Bereich Hausbatterie", () => {
+  const p = neuesPanel();
+  const legende = { innerHTML: "" };
+  const box = {
+    querySelector: (s) => (s === "[data-auto-legende]" ? legende : null),
+    querySelectorAll: () => [],
+  };
+  p._shadow = { querySelector: (s) => (s.includes("data-auto-regler-box") ? box : null) };
+  p._settingsData = { auto_min_pct: 50, auto_haus_ab_pct: 50, auto_max_pct: 90 };
+  p._autoReglerSync("settings_");
+  assert.match(legende.innerHTML, /50–90 %: nur mit PV-Überschuss laden/);
+  assert.doesNotMatch(legende.innerHTML, /Hausbatterie<\/strong>/);
+  p._settingsData.ambibox_entladen = true;
+  p._autoReglerSync("settings_");
+  assert.match(legende.innerHTML, /50–90 %: Hausbatterie/);
+});
+
+test("Schalter „Entladen erlauben“: Warnung nur eingeschaltet", () => {
+  const p = neuesPanel();
+  const aus = p._autoEntladenFeld({}, "settings_");
+  assert.match(aus, /data-field="settings_ambibox_entladen"/);
+  assert.doesNotMatch(aus, /data-entladen-warnung/);
+  const an = p._autoEntladenFeld({ ambibox_entladen: true }, "settings_");
+  assert.match(an, /data-entladen-warnung/);
+  assert.match(an, /Brand/);
+  assert.match(an, /Garantie/);
 });

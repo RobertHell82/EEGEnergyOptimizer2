@@ -2398,7 +2398,7 @@ class ScheduleExecutor:
                     entladung_erzwungen=erzwungen,
                     min_laden_kw=z.min_charge_kw,
                     max_laden_kw=z.max_charge_kw,
-                    max_entladen_kw=z.max_discharge_kw if z.bidirektional_faehig else 0.0,
+                    max_entladen_kw=controller.entladen_max_kw,
                     netz_obergrenze_kw=obergrenze,
                     war_modus=war_modus,
                     netz_wartet=netz_wartet,

@@ -569,7 +569,7 @@ TELEMETRY_STEUERUNG = "fahrplan"
 TELEMETRY_SETTINGS_KEYS = (
     # Auto als Batterie (Beta) — Schwellen und Kapazität, keine Abfahrtszeiten
     "auto_batterie", "auto_kapazitaet_kwh", "auto_min_pct", "auto_haus_ab_pct",
-    "auto_max_pct", "auto_netz_kw",
+    "auto_max_pct", "auto_netz_kw", "ambibox_entladen",
     # Bis 1.5.22 standen hier 15 Schluessel der abgeschafften
     # Zustands-Heuristik (enable_morning_delay, min_soc, enable_slot_*,
     # enable_feedin_limit ...). Sie existierten in der Konfiguration nur noch
@@ -760,6 +760,12 @@ CONF_AMBIBOX_CHARGE_SIGN = "ambibox_charge_sign"
 AMBIBOX_SIGN_NEGATIVE = "negative"   # negativer Sollwert = laden
 AMBIBOX_SIGN_POSITIVE = "positive"   # positiver Sollwert = laden
 DEFAULT_AMBIBOX_CHARGE_SIGN = AMBIBOX_SIGN_NEGATIVE
+# Entladen (Rückspeisen aus dem Auto) erlauben — Handtest und „Auto als
+# Batterie“. Aus als Vorgabe: Die Ambibox kann mit „Force Discharge“ auch
+# Autos entladen, die das nicht freigeben (DIN 70121, Hersteller 18.12.2026);
+# ob das Auto das verträgt, weiß nur sein Hersteller. Wer es einschaltet,
+# hat die Warnung in den Einstellungen gesehen.
+CONF_AMBIBOX_ENTLADEN = "ambibox_entladen"
 
 # Der Sollwert wird zyklisch nachgeschrieben, solange der manuelle Test läuft.
 # Gemessen in Ansfelden (05.11.2026): Ein einmal geschriebener Wert startet

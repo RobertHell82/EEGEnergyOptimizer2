@@ -41,12 +41,17 @@ class _Auto:
             max_charge_kw=11.0, max_discharge_kw=10.0, bidirektional_faehig=True,
         )
         self.auto_verfuegbar = True
+        self.entladen_erlaubt = True
         self.manuell_aktiv = False
         self._auto_modus = modus
         self._auto_soll_kw = soll
         self.auto_melden = MagicMock()
         self.async_auto_setzen = AsyncMock(side_effect=self._setzen)
         self.async_auto_aus = AsyncMock(side_effect=self._aus)
+
+    @property
+    def entladen_max_kw(self):
+        return self.zustand.max_discharge_kw if self.entladen_erlaubt else 0.0
 
     @property
     def auto_aktiv(self):
@@ -271,3 +276,21 @@ def test_mindestladezustand_mit_hysterese():
 def test_netz_bedarf_braucht_mindestleistung_beim_speichern():
     fehler = ab.einstellung_pruefen({**CFG, "auto_netz_kw": 0.5})
     assert fehler and "Ladeleistung" in fehler
+
+
+# -- Schalter „Entladen erlauben“ (18.12.2026) --------------------------------------
+
+@pytest.mark.parametrize("erlaubt", [True, False])
+async def test_haus_decken_nur_mit_entladen_erlaubt(mock_hass, inverter, erlaubt):
+    """Ohne „Entladen erlauben“ gibt das Auto dem Haus nichts ab, auch wenn
+    der Plan es vorsieht — mit dem Schalter deckt es den Bezug."""
+    auto = _Auto(soc=80.0)
+    auto.entladen_erlaubt = erlaubt
+    ex = _executor(mock_hass, inverter)
+    with _messung(auto, export=-2.0, haus=2.0):
+        await ex._auto_schritt(MODE_EIN, NOW, None, _state(_slot(auto_p=2.0), _slot(15)))
+    if erlaubt:
+        assert auto._auto_modus == "haus" and auto._auto_soll_kw < 0
+    else:
+        assert auto._auto_modus != "haus"
+        assert not (auto._auto_soll_kw or 0) < 0

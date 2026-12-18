@@ -34,7 +34,7 @@ test("Handtest-Felder: Wert ohne Render übernommen, Dauer-Platzhalter im DOM", 
 
 test("Abfahrtszeit überlebt den Render und wird aus dem Zustand gesendet", async () => {
   const p = neuesPanel();
-  p._config = { auto_batterie: true };
+  p._config = { auto_batterie: true, ambibox_entladen: true };
   p._autoAbfahrtZeit = "06:30";
   assert.match(p._autoBatterieZeile({}), /data-auto-abfahrt-zeit value="06:30"/);
   const gesendet = [];
@@ -61,7 +61,7 @@ test("Abfahrt-Fehler und fehlende Uhrzeit werden gezeigt", async () => {
 
 test("abgelaufene Abfahrt ist als abgelaufen markiert", () => {
   const p = neuesPanel();
-  p._config = { auto_batterie: true };
+  p._config = { auto_batterie: true, ambibox_entladen: true };
   const vorbei = p._autoBatterieZeile({ abfahrt: new Date(Date.now() - 3600e3).toISOString() });
   assert.match(vorbei, /abgelaufen/);
   const kommt = p._autoBatterieZeile({ abfahrt: new Date(Date.now() + 3600e3).toISOString() });
@@ -81,7 +81,7 @@ test("Abbruchgrund bleibt nach Testende sichtbar, alte Startmeldung verschwindet
 
 test("Hilfetext: mit Auto als Batterie nicht „Plan steuert die Wallbox nicht“", () => {
   const p = neuesPanel();
-  p._config = { expert_mode: true, auto_batterie: true };
+  p._config = { expert_mode: true, auto_batterie: true, ambibox_entladen: true };
   assert.doesNotMatch(p._autoHandbetrieb({}), /steuert die Wallbox nicht/);
   assert.match(p._autoHandbetrieb({}), /Automatik/);
   p._config = { expert_mode: true };

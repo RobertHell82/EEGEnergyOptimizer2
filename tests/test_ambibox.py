@@ -6,6 +6,7 @@ in den Controller-Tests ein Mock — echte Modbus-Verbindungen gibt es hier
 nicht.
 """
 
+import asyncio
 import struct
 import time
 from unittest.mock import AsyncMock, MagicMock
@@ -518,7 +519,11 @@ async def _bereiter_controller(regs=None, config=None):
     """
     treiber = _steuer_treiber(regs if regs is not None else _standardblock())
     treiber.async_read_ess = AsyncMock(return_value=_ess_block())
-    controller = AmbiboxController(MagicMock(), dict(config or {}), treiber)
+    # Die Handtests vor dem Schalter „Entladen erlauben“ (18.12.2026) setzen
+    # ihn voraus; wer ihn prüft, gibt ``ambibox_entladen`` selbst mit.
+    controller = AmbiboxController(
+        MagicMock(), {"ambibox_entladen": True, **dict(config or {})}, treiber
+    )
     await controller.async_lesen()
     return controller
 
@@ -576,20 +581,58 @@ async def test_nicht_steuerbares_fahrzeug_wird_abgelehnt():
     controller._treiber.async_write_ess_target_power.assert_not_awaited()
 
 
-async def test_entladen_braucht_iso_15118_20():
-    """Rückspeisen kann nur, wer das Protokoll dafür spricht — die Meldung
-    nennt das tatsächlich ausgehandelte."""
+@pytest.mark.parametrize("protokoll", [2, 3, 5])  # DIN 70121, ISO 15118-2, -20
+async def test_entladen_ohne_schalter_gesperrt(protokoll):
+    """Ohne „Entladen erlauben“ wird nie entladen — auch nicht über
+    ISO 15118-20. Laden bleibt erlaubt."""
+    controller = await _bereiter_controller(
+        _standardblock({mb.OFF_CHARGE_PROTOCOL: ("I", protokoll)}),
+        config={"ambibox_entladen": False},
+    )
+    assert controller.entladen_erlaubt is False
+    ok, meldung = await controller.async_manuell_start("entladen", 3.0, 15)
+    assert ok is False
+    assert "Entladen erlauben" in meldung
+    controller._treiber.async_write_ess_target_power.assert_not_awaited()
+    ok2, _ = await controller.async_manuell_start("laden", 3.0, 15)
+    assert ok2 is True
+
+
+async def test_entladen_fehlender_schalter_heisst_aus():
+    """Ein Bestand ohne den Schlüssel entlädt nicht."""
+    controller = AmbiboxController(MagicMock(), {}, _steuer_treiber(_standardblock()))
+    assert controller.entladen_erlaubt is False
+
+
+async def test_entladen_ueber_din_70121_mit_schalter():
+    """Die Ambibox kann mit „Force Discharge“ auch Autos entladen, die kein
+    Rückspeise-Protokoll aushandeln (Hersteller, 18.12.2026). Mit dem
+    Schalter wird es versucht — das Protokoll vermerkt, dass das Fahrzeug
+    keine Freigabe meldet."""
     controller = await _bereiter_controller(
         _standardblock({mb.OFF_CHARGE_PROTOCOL: ("I", 2)})  # DIN 70121
     )
-    # DIN 70121 bleibt gesperrt, auch wenn die Box eine Entladeleistung meldet.
-    assert controller.zustand.max_discharge_kw == 10.0
-    ok, meldung = await controller.async_manuell_start("entladen", 3.0, 15)
-    assert ok is False
-    assert "ISO 15118-20" in meldung and "DIN 70121" in meldung
-    # Laden bleibt mit demselben Protokoll erlaubt.
-    ok2, _ = await controller.async_manuell_start("laden", 3.0, 15)
-    assert ok2 is True
+    eintraege = []
+    controller.set_beobachter(protokoll=lambda z, g: eintraege.append((z, g)))
+    assert controller.zustand.bidirektional_faehig is False
+    ok, _ = await controller.async_manuell_start("entladen", 3.0, 15)
+    assert ok is True
+    controller._treiber.async_write_ess_target_power.assert_awaited_with(3000)
+    start = [g for z, g in eintraege if "gestartet" in z]
+    assert start and "ohne Rückspeise-Protokoll (DIN 70121)" in start[-1]
+
+
+async def test_schalter_aus_beendet_laufenden_entladetest():
+    """Wird „Entladen erlauben“ ausgeschaltet, während ein Entlade-Test
+    läuft, endet er — er läuft nicht bis zum Zeitende weiter."""
+    controller = await _bereiter_controller()
+    controller._hass.async_create_task = lambda coro: asyncio.ensure_future(coro)
+    ok, _ = await controller.async_manuell_start("entladen", 3.0, 15)
+    assert ok is True
+    controller.update_config({"ambibox_entladen": False})
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert controller.manuell_aktiv is False
 
 
 async def test_entladen_ueber_iso_15118_2_mit_gemeldeter_entladeleistung():
@@ -614,15 +657,16 @@ async def test_entladen_ueber_vw_vas():
     assert controller.zustand.bidirektional_faehig is True
 
 
-async def test_entladen_ohne_gemeldete_entladeleistung_gesperrt():
+async def test_entladen_ohne_gemeldete_entladeleistung_mit_schalter_erlaubt():
+    """Mit dem Schalter zählt die Meldung des Fahrzeugs nicht mehr — die Box
+    begrenzt über ihren ESS-Block."""
     controller = await _bereiter_controller(_standardblock({
         mb.OFF_CHARGE_PROTOCOL: ("I", 3),  # ISO 15118-2
         mb.OFF_MAX_DISCHARGE_POWER: ("I", 0),
     }))
-    ok, meldung = await controller.async_manuell_start("entladen", 2.0, 2)
-    assert ok is False
-    assert "ISO 15118-2" in meldung
-    controller._treiber.async_write_ess_target_power.assert_not_awaited()
+    assert controller.zustand.bidirektional_faehig is False
+    ok, _ = await controller.async_manuell_start("entladen", 2.0, 2)
+    assert ok is True
 
 
 async def test_laufzeit_wird_gedeckelt():
@@ -1084,7 +1128,9 @@ async def _ess_controller(ess=None, config=None):
     treiber.async_read_ess = AsyncMock(
         return_value=_ess_block() if ess is None else ess
     )
-    controller = AmbiboxController(MagicMock(), config or {}, treiber)
+    controller = AmbiboxController(
+        MagicMock(), {"ambibox_entladen": True, **dict(config or {})}, treiber
+    )
     await controller.async_lesen()
     return controller
 

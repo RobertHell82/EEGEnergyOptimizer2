@@ -464,9 +464,18 @@ const WIZARD_DEFAULTS = {
   // Welches Vorzeichen die Wallbox als Laden versteht — nicht
   // dokumentiert, deshalb einstellbar (siehe const.py).
   ambibox_charge_sign: "negative",
+  // Entladen (Handtest und „Auto als Batterie“) — aus, bis man es bewusst
+  // einschaltet (const.py CONF_AMBIBOX_ENTLADEN).
+  ambibox_entladen: false,
   // Über welchen Block der Handtest schreibt (const.py, ambibox/modbus.py).
   expert_mode: false,
 };
+
+// Gefahren beim Entladen eines Autos, das das Rückspeisen nicht freigibt —
+// in den Einstellungen und am Entlade-Knopf des Testbetriebs.
+// Die Folgen allein — am Knopf, wo „Force Discharge“ schon davor steht.
+const ENTLADEN_FOLGEN = "Das kann Akku, Batteriemanagement und Ladeelektronik des Autos beschädigen, Fehler im Fahrzeug auslösen und die Garantie kosten — im schlimmsten Fall überhitzt der Akku oder es kommt zum Brand.";
+const ENTLADEN_GEFAHR = "Rückspeisen belastet den Akku des Autos zusätzlich. Die Ambibox kann mit „Force Discharge“ auch Autos entladen, deren Hersteller das nicht vorsieht (z. B. Ladeprotokoll DIN 70121). Das kann Akku, Batteriemanagement und Ladeelektronik des Autos beschädigen, Fehler im Fahrzeug auslösen und die Garantie kosten — im schlimmsten Fall überhitzt der Akku oder es kommt zum Brand.";
 
 // Solcast sensor names changed across versions — support both conventions
 const SOLCAST_DEFAULTS_CANDIDATES = {
@@ -8918,12 +8927,35 @@ class EegOptimizerPanel extends HTMLElement {
         </select>
         <div class="help-text">Welche Richtung die Wallbox als Laden versteht, steht in keiner Unterlage. Die Vorgabe folgt der einzigen bekannten fremden Umsetzung. Lädt das Auto beim Handbetrieb in die falsche Richtung oder gar nicht, hier umstellen.</div>
       </div>
+      ${this._autoEntladenFeld(d, prefix)}
       ${this._autoBatterieFelder(d, prefix)}
       <button class="btn-secondary btn-tap" data-action="test-ambibox" data-prefix="${prefix}" ${this._ambiboxProbing ? "disabled" : ""} style="margin-top:4px">
         <ha-icon icon="mdi:lan-connect" style="--mdc-icon-size:16px;vertical-align:middle"></ha-icon>
         ${this._ambiboxProbing ? "Teste…" : "Verbindung testen"}
       </button>
       ${probeBox}` : ""}`;
+  }
+
+  // Entladen erlauben: ein Schalter für Handtest und „Auto als Batterie“.
+  // Aus, bis man ihn bewusst einschaltet — die Ambibox kann mit „Force
+  // Discharge“ auch Autos entladen, deren Hersteller das nicht freigibt
+  // (DIN 70121). Eingeschaltet steht die Warnung dauerhaft darunter.
+  _autoEntladenFeld(d, prefix) {
+    const an = d.ambibox_entladen === true;
+    return `
+      <div class="field-group">
+        <label style="display:flex;align-items:center;gap:12px;cursor:pointer">
+          <input type="checkbox" data-field="${prefix}ambibox_entladen" ${an ? "checked" : ""}>
+          <div>
+            <div style="font-weight:500">Entladen erlauben</div>
+            <div class="help-text" style="margin-top:4px">Das Auto darf Strom ans Haus zurückgeben — im Testbetrieb und mit „Auto als Batterie“. Aus: Das Auto wird nur geladen, nie entladen.</div>
+          </div>
+        </label>
+        ${an ? `<div class="help-text" data-entladen-warnung style="margin-top:8px;padding:10px 12px;background:var(--error-color,#f44336)18;border-left:3px solid var(--error-color,#f44336);border-radius:4px">
+          <strong>Entladen auf eigene Gefahr.</strong> ${ENTLADEN_GEFAHR}
+          Nur einschalten, wenn der Hersteller des Autos das Rückspeisen freigibt oder du dieses Risiko bewusst trägst.
+        </div>` : ""}
+      </div>`;
   }
 
   _autoBatterieFelder(d, prefix) {
@@ -8940,16 +8972,16 @@ class EegOptimizerPanel extends HTMLElement {
           <input type="checkbox" data-field="${prefix}auto_batterie" ${an ? "checked" : ""}>
           <div>
             <div style="font-weight:500">Auto als Batterie (Beta)</div>
-            <div class="help-text" style="margin-top:4px">Solange das Auto angesteckt ist, steuert der Optimizer die Wallbox selbst. Was er mit dem Auto tut, hängt von dessen Ladestand ab — eingestellt mit den drei Reglern. Ins Netz speist das Auto nicht.</div>
+            <div class="help-text" style="margin-top:4px">Solange das Auto angesteckt ist, steuert der Optimizer die Wallbox selbst. Was er mit dem Auto tut, hängt von dessen Ladestand ab — eingestellt mit den ${d.ambibox_entladen === true ? "drei" : "zwei"} Reglern. Ins Netz speist das Auto nicht${d.ambibox_entladen === true ? "" : ", und ohne „Entladen erlauben“ gibt es auch dem Haus nichts ab"}.</div>
           </div>
         </label>
       </div>`;
     if (!an) return kopf;
     const w = this._autoReglerWerte(d);
-    const regler = (key, wert, titel) => `
+    const regler = (key, wert, titel, versteckt = false) => `
           <input type="range" class="auto-regler-input" data-auto-regler="${key}" data-prefix="${prefix}"
                  data-field="${prefix}${key}" min="0" max="100" step="1" value="${wert}"
-                 aria-label="${titel}" title="${titel}">`;
+                 aria-label="${titel}" title="${titel}"${versteckt ? " hidden" : ""}>`;
     return `${kopf}
       <div class="field-group">
         <label>Kapazität des Autos (kWh) *</label>
@@ -8962,7 +8994,7 @@ class EegOptimizerPanel extends HTMLElement {
           <div class="auto-regler-spur" data-auto-spur></div>
           <div class="auto-regler-soc" data-auto-soc hidden></div>
           ${regler("auto_min_pct", w.min, "Mindestladezustand")}
-          ${regler("auto_haus_ab_pct", w.haus, "Hausverbrauch decken ab")}
+          ${regler("auto_haus_ab_pct", w.haus, "Hausverbrauch decken ab", !w.entladen)}
           ${regler("auto_max_pct", w.max, "Ladegrenze")}
         </div>
         <div class="auto-regler-skala"><span>0 %</span><span>50 %</span><span>100 %</span></div>
@@ -8980,10 +9012,19 @@ class EegOptimizerPanel extends HTMLElement {
       const x = parseFloat(v);
       return Number.isFinite(x) ? Math.min(100, Math.max(0, x)) : vorgabe;
     };
+    const entladen = d.ambibox_entladen === true;
     const min = zahl(d.auto_min_pct, 50);
+    if (!entladen) {
+      // Ohne Entladen gibt es keinen Bereich „Hausbatterie“: zwei Regler,
+      // „Hausverbrauch ab“ bleibt nur zwischen ihnen eingeklemmt erhalten
+      // (Speichern prüft min ≤ haus ≤ max), angezeigt wird er nicht.
+      const max = Math.max(min, zahl(d.auto_max_pct, 100));
+      const haus = Math.min(Math.max(min, zahl(d.auto_haus_ab_pct, 85)), max);
+      return { min, haus, max, entladen };
+    }
     const haus = Math.max(min, zahl(d.auto_haus_ab_pct, 85));
     const max = Math.max(haus, zahl(d.auto_max_pct, 100));
-    return { min, haus, max };
+    return { min, haus, max, entladen };
   }
 
   _autoReglerEingabe(el) {
@@ -8995,11 +9036,22 @@ class EegOptimizerPanel extends HTMLElement {
     const key = el.dataset.autoRegler;
     const w = this._autoReglerWerte(d);
     let v = parseFloat(el.value) || 0;
-    if (key === "auto_min_pct") v = Math.min(v, w.haus);
+    // Ohne Entladen ist „Hausverbrauch ab“ unsichtbar: Mindestladezustand
+    // und Ladegrenze klemmen nur aneinander.
+    const untenNachbar = w.entladen ? w.haus : w.min;
+    const obenNachbar = w.entladen ? w.haus : w.max;
+    if (key === "auto_min_pct") v = Math.min(v, obenNachbar);
     if (key === "auto_haus_ab_pct") v = Math.min(Math.max(v, w.min), w.max);
-    if (key === "auto_max_pct") v = Math.max(v, w.haus);
+    if (key === "auto_max_pct") v = Math.max(v, untenNachbar);
     if (String(v) !== el.value) el.value = String(v);
     d[key] = v;
+    if (!w.entladen) {
+      // Den unsichtbaren Regler mitziehen, damit min ≤ haus ≤ max gilt.
+      const n = this._autoReglerWerte(d);
+      d.auto_haus_ab_pct = n.haus;
+      const haus = el.closest("[data-auto-regler-box]")?.querySelector('[data-auto-regler="auto_haus_ab_pct"]');
+      if (haus) haus.value = String(n.haus);
+    }
     this._autoReglerSync(prefix);
   }
 
@@ -9027,7 +9079,10 @@ class EegOptimizerPanel extends HTMLElement {
     const box = this._shadow?.querySelector(`[data-auto-regler-box="${prefix}"]`);
     if (!box) return;
     const d = prefix === "settings_" ? this._settingsData : this._wizardData;
-    const { min, haus, max } = this._autoReglerWerte(d);
+    const { min, max, entladen } = this._autoReglerWerte(d);
+    // Ohne Entladen kein grüner Bereich: alles bis zur Ladegrenze ist
+    // „nur mit PV-Überschuss laden“.
+    const haus = entladen ? this._autoReglerWerte(d).haus : max;
     const FARBE = { netz: "#ef6c00", pv: "#fbc02d", haus: "#43a047", aus: "var(--divider-color,#bbb)" };
     const spur = box.querySelector("[data-auto-spur]");
     if (spur) {
@@ -9040,8 +9095,14 @@ class EegOptimizerPanel extends HTMLElement {
     // Nachbarn fest und die anderen beiden liegen darunter (85/85/85).
     const inputs = [...box.querySelectorAll("[data-auto-regler]")];
     inputs.forEach((el, i) => { el.style.zIndex = String(i + 2); });
-    const oben = this._autoReglerOben([min, haus, max]);
-    if (oben != null && inputs[oben]) inputs[oben].style.zIndex = "10";
+    if (entladen) {
+      const oben = this._autoReglerOben([min, haus, max]);
+      if (oben != null && inputs[oben]) inputs[oben].style.zIndex = "10";
+    } else if (min === max) {
+      // Zwei Regler auf demselben Wert: über 50 % muss der untere weg können.
+      const el = inputs.find(i => i.dataset.autoRegler === (min > 50 ? "auto_min_pct" : "auto_max_pct"));
+      if (el) el.style.zIndex = "10";
+    }
     // Ladestand des angesteckten Autos als Marke — zeigt, in welchem Bereich
     // es gerade steht.
     const socEl = box.querySelector("[data-auto-soc]");
@@ -9069,13 +9130,13 @@ class EegOptimizerPanel extends HTMLElement {
         : soc < min ? "aus dem Netz laden" : soc < haus ? "nur mit PV-Überschuss laden"
         : soc < max ? "Hausbatterie" : "nicht laden";
       legende.innerHTML =
-        (bereich ? `<div class="help-text">Auto jetzt: <strong>${fmtDe(soc, 0)} %</strong> (schwarze Marke) — ${bereich}.</div>` : "") +
+        (bereich ? `<div class="help-text">Auto jetzt: <strong>${fmtDe(soc, 0)} %</strong> (Strich) — ${bereich}.</div>` : "") +
         zeile(FARBE.netz, 0, min, "aus dem Netz laden",
           "Bis zum Mindestladezustand wird sofort geladen, auch mit Netzstrom. Die Hausbatterie gibt dafür nichts her.") +
         zeile(FARBE.pv, min, haus, "nur mit PV-Überschuss laden",
           "Das Auto bekommt, was sonst ins Netz ginge. Die Hausbatterie lädt zuerst.") +
         zeile(FARBE.haus, haus, max, "Hausbatterie",
-          "Zählt im Fahrplan zur Hausbatterie dazu: lädt mit Überschuss und deckt den Hausverbrauch, wenn der Plan entladen will.") +
+          "Lädt mit PV-Überschuss und deckt den Hausverbrauch, wenn der Plan entladen will — speist nie ins Netz und lädt nie die Hausbatterie.") +
         zeile(FARBE.aus, max, 100, "nicht laden",
           "Über der Ladegrenze lädt der Optimizer das Auto nicht weiter.");
     }
@@ -12364,6 +12425,7 @@ class EegOptimizerPanel extends HTMLElement {
           <span class="auto-label">Automatik</span>
           <span class="auto-zeile-wert">${this._escapeHtml(String(automatik))}</span>
         </div>
+        ${this._config?.ambibox_entladen !== true ? "" : `
         <div class="auto-zeile">
           <span class="auto-label">Abfahrt</span>
           <span class="auto-zeile-wert">
@@ -12382,7 +12444,7 @@ class EegOptimizerPanel extends HTMLElement {
             <button data-action="auto-abfahrt" data-wert="zeit" ${busy}>Setzen</button>
           </div>
           ${chip("keine", "weiß nicht", !gueltig, "mdi:help-circle-outline")}
-        </div>` : ""}
+        </div>` : ""}`}
       </div>`;
   }
 
@@ -12412,7 +12474,9 @@ class EegOptimizerPanel extends HTMLElement {
       <div class="card auto-testkarte" style="margin-bottom:16px">
         <h3 class="settings-karte-titel" style="margin:0 0 4px">Testbetrieb</h3>
         <div class="help-text" style="margin-bottom:12px">
-          Das Auto von Hand laden oder zurückspeisen lassen, um die Wallbox zu prüfen.
+          ${this._config?.ambibox_entladen === true
+            ? "Das Auto von Hand laden oder zurückspeisen lassen, um die Wallbox zu prüfen."
+            : `Das Auto von Hand laden, um die Wallbox zu prüfen. Entladen ist ausgeschaltet (oben, „Entladen erlauben“)${this._settingsData?.ambibox_entladen === true ? " — der Haken wirkt erst nach dem Speichern" : ""}.`}
         </div>
         <div data-auto-testbetrieb>${inhalt}</div>
       </div>`;
@@ -12549,9 +12613,11 @@ class EegOptimizerPanel extends HTMLElement {
 
     if (!admin) return "";
     const mitZiel = this._ambiboxManualBisSoc != null && Number(this._ambiboxManualBisSoc) > 0;
-    // Rückspeisen braucht ISO 15118-20 oder eine vom Fahrzeug gemeldete
-    // Entladeleistung (Prüfung im Backend) — der Knopf bleibt
-    // trotzdem sichtbar und sagt beim Klick, warum es nicht geht.
+    // Entladen nur mit „Entladen erlauben“ (Backend prüft dasselbe). Ohne
+    // Rückspeise-Protokoll (DIN 70121) geht es trotzdem — die Ambibox
+    // erzwingt es mit „Force Discharge“ —, dann mit Warnung am Knopf.
+    const entladen = this._config?.ambibox_entladen === true;
+    const ohneFreigabe = entladen && a.verbunden && a.bidirektional_faehig === false;
     return `
       <div class="auto-test-form">
         <label class="auto-test-feld">Leistung
@@ -12575,10 +12641,13 @@ class EegOptimizerPanel extends HTMLElement {
         <button class="auto-chip" data-action="ambibox-charge" ${busy ? "disabled" : ""}>
           <ha-icon icon="mdi:battery-charging"></ha-icon>Laden
         </button>
-        <button class="auto-chip" data-action="ambibox-discharge" ${busy ? "disabled" : ""}>
-          <ha-icon icon="mdi:home-battery"></ha-icon>Entladen
-        </button>
+        ${entladen ? `<button class="auto-chip" data-action="ambibox-discharge" ${busy ? "disabled" : ""}>
+          <ha-icon icon="mdi:home-battery"></ha-icon>Entladen${ohneFreigabe ? " (ohne Freigabe)" : ""}
+        </button>` : ""}
       </div>
+      ${ohneFreigabe ? `<div class="help-text" data-entladen-din-warnung style="margin-top:10px;padding:10px 12px;background:var(--error-color,#f44336)18;border-left:3px solid var(--error-color,#f44336);border-radius:4px">
+        <strong>Achtung: Dieses Auto meldet keine Freigabe fürs Rückspeisen</strong> (Ladeprotokoll ${this._escapeHtml(a.ladeprotokoll || "unbekannt")}). Entladen geht dann nur, wenn die Ambibox es erzwingt („Force Discharge“). ${ENTLADEN_FOLGEN} Nur unter Aufsicht testen.
+      </div>` : ""}
       <div class="help-text" style="margin-top:10px">
         Endet nach der eingestellten Zeit von selbst; mit „bis … %“ schon beim Ladestand — die Zeit bleibt das Sicherheitsnetz (leer: bis 8 h). ${this._config?.auto_batterie
           ? "Solange der Test läuft, ruht die Automatik „Auto als Batterie“; danach übernimmt sie wieder."
@@ -14808,6 +14877,7 @@ class EegOptimizerPanel extends HTMLElement {
         .auto-regler-spur { position: absolute; left: 0; right: 0; top: 13px; height: 10px; border-radius: 5px; }
         .auto-regler-soc { position: absolute; top: 4px; width: 3px; height: 28px; margin-left: -1px;
           background: var(--primary-text-color,#212121); border-radius: 2px; pointer-events: none; }
+        .auto-regler-input[hidden] { display: none; }
         .auto-regler-input { position: absolute; left: -10px; width: calc(100% + 20px); top: 0; height: 36px; margin: 0;
           background: transparent; pointer-events: none; -webkit-appearance: none; appearance: none; }
         .auto-regler-input::-webkit-slider-runnable-track { background: transparent; height: 36px; }

@@ -36,6 +36,7 @@ from ..const import (
     AMBIBOX_SIGN_POSITIVE,
     CONF_AMBIBOX_CHARGE_SIGN,
     CONF_AMBIBOX_CONNECTOR,
+    CONF_AMBIBOX_ENTLADEN,
     CONF_AMBIBOX_HOST,
     CONF_AMBIBOX_PORT,
     CONF_AMBIBOX_UNIT_ID,
@@ -273,6 +274,20 @@ def ambibox_charge_sign(config: dict) -> str:
     return wert if wert in (AMBIBOX_SIGN_NEGATIVE, AMBIBOX_SIGN_POSITIVE) else DEFAULT_AMBIBOX_CHARGE_SIGN
 
 
+ENTLADEN_AUS_GRUND = "Entladen in den Einstellungen ausgeschaltet"
+
+
+def ambibox_entladen(config: dict) -> bool:
+    """Darf das Auto entladen werden (Handtest und „Auto als Batterie“)?
+
+    Nur mit dem Schalter in den Einstellungen, dann aber unabhängig vom
+    Ladeprotokoll: Die Ambibox kann mit „Force Discharge“ auch über DIN 70121
+    entladen (Hersteller, 18.12.2026). Ohne Schalter nie — auch nicht über
+    ISO 15118-20.
+    """
+    return config.get(CONF_AMBIBOX_ENTLADEN) is True
+
+
 @dataclass
 class AutoZustand:
     """Was die Ambibox über das angesteckte Fahrzeug weiß.
@@ -438,6 +453,17 @@ class AmbiboxController:
         ändern darf.
         """
         self._config = dict(config or {})
+        # Entladen ausgeschaltet, während entladen wird (Handtest oder
+        # Automatik „Haus decken“): sofort beenden, nicht bis zum Zeitende
+        # bzw. bis zum nächsten Executor-Lauf weiterlaufen lassen. Der
+        # Keepalive fängt denselben Fall ab, falls hier kein hass da ist.
+        if not self.entladen_erlaubt and self._hass is not None:
+            if self.manuell_aktiv and self._manuell_richtung == "entladen":
+                self._hass.async_create_task(
+                    self.async_manuell_stopp(ENTLADEN_AUS_GRUND)
+                )
+            elif (self._auto_soll_kw or 0.0) < 0:
+                self._hass.async_create_task(self.async_auto_aus(ENTLADEN_AUS_GRUND))
 
     def set_beobachter(
         self,
@@ -460,6 +486,32 @@ class AmbiboxController:
     @property
     def host(self) -> str:
         return ambibox_host(self._config)
+
+    @property
+    def entladen_erlaubt(self) -> bool:
+        """Schalter „Entladen erlauben“ (Einstellungen → Wallbox)."""
+        return ambibox_entladen(self._config)
+
+    @property
+    def entladen_max_kw(self) -> float:
+        """Höchste Entladeleistung für „Auto als Batterie“ — 0 ohne Schalter.
+
+        Dieselbe Kette wie beim Handtest: der kleinere Wert aus EV- und
+        ESS-Block, ohne Meldung der Ersatzwert. Ein Auto über DIN 70121
+        meldet oft keine Entladeleistung; mit dem Schalter soll die Box es
+        trotzdem entladen („Force Discharge“), also darf 0 hier nicht
+        „kein Rückspeisen“ heißen.
+        """
+        if not self.entladen_erlaubt:
+            return 0.0
+        z = self._zustand
+        gemeldet = [
+            w for w in (z.max_discharge_kw, z.ess_max_discharge_kw)
+            if w is not None and w > 0
+        ]
+        if gemeldet:
+            return min(gemeldet + [AMBIBOX_MANUAL_HARD_MAX_KW])
+        return min(AMBIBOX_MANUAL_FALLBACK_MAX_KW, AMBIBOX_MANUAL_HARD_MAX_KW)
 
     @property
     def connector(self) -> int:
@@ -886,12 +938,14 @@ class AmbiboxController:
             return False, "Kein Fahrzeug angesteckt."
         if z.control_mode == 0:
             return False, "Die Wallbox meldet das Fahrzeug als nicht steuerbar."
-        if richtung == "entladen" and not z.bidirektional_faehig:
-            protokoll = z.protokoll_text or "unbekannt"
+        # Entladen nur mit dem Schalter — dann aber auch, wenn das Fahrzeug
+        # kein Rückspeise-Protokoll aushandelt (DIN 70121): Die Ambibox kann
+        # mit „Force Discharge“ trotzdem entladen. Die Warnung dazu steht in
+        # den Einstellungen und am Knopf.
+        if richtung == "entladen" and not self.entladen_erlaubt:
             return False, (
-                "Rückspeisen setzt ISO 15118-20 oder eine vom Fahrzeug gemeldete "
-                f"Entladeleistung voraus — das Fahrzeug lädt über {protokoll} "
-                "und meldet keine."
+                "Entladen ist ausgeschaltet — in den Einstellungen (Reiter Wallbox) "
+                "unter „Entladen erlauben“."
             )
 
         if self._roh_ess is None:
@@ -1036,7 +1090,11 @@ class AmbiboxController:
         self._eintragen(
             f"Wallbox: Handtest {richtung.capitalize()} gestartet",
             f"{_de(self._manuell_kw, 1)} kW{bis_text} {dauer_text}, Sollwert {watt} W"
-            f" · Box vorher: {self._zustand.session_text}",
+            f" · Box vorher: {self._zustand.session_text}"
+            + (
+                f" · Fahrzeug ohne Rückspeise-Protokoll ({self._zustand.protokoll_text or 'unbekannt'})"
+                if richtung == "entladen" and not self._zustand.bidirektional_faehig else ""
+            ),
         )
         self._melden()
         return True, (
@@ -1230,6 +1288,15 @@ class AmbiboxController:
             self._keepalive_laeuft = False
 
     async def _keepalive(self) -> None:
+        # Entladen ohne Schalter: nie weiterschreiben — auch wenn ein Start
+        # noch in seinen awaits steckte, als der Schalter ausging.
+        if not self.entladen_erlaubt:
+            if self.manuell_aktiv and self._manuell_richtung == "entladen":
+                await self.async_manuell_stopp(ENTLADEN_AUS_GRUND)
+                return
+            if not self.manuell_aktiv and (self._auto_soll_kw or 0.0) < 0:
+                await self.async_auto_aus(ENTLADEN_AUS_GRUND)
+                return
         if not self.manuell_aktiv:
             if self._auto_soll_kw is not None:
                 if (
@@ -1364,6 +1431,10 @@ class AmbiboxController:
         if not self.auto_verfuegbar:
             await self.async_auto_aus("Auto nicht steuerbar oder abgesteckt")
             return
+        if float(kw) < 0 and not self.entladen_erlaubt:
+            # Zweite Sicherung neben dem Executor (max_entladen 0): ohne
+            # Schalter wird nie ein Entlade-Sollwert geschrieben.
+            kw, modus, grund = 0.0, "ruhe", ENTLADEN_AUS_GRUND
         if self._auto_soll_kw is None:
             if self._nachlauf_bis is not None and abs(float(kw)) < 0.05:
                 # Ruhe ändert am Gerät nichts gegenüber dem Nachlauf, der
@@ -1858,6 +1929,7 @@ class AmbiboxController:
             "session_text": z.session_text,
             "protokoll": z.protokoll_text,
             "bidirektional_faehig": z.bidirektional_faehig,
+            "entladen_erlaubt": self.entladen_erlaubt,
             "replug_required": z.replug_required,
             "soc_pct": z.soc_pct,
             "kapazitaet_kwh": z.kapazitaet_kwh,
@@ -1914,7 +1986,12 @@ class AmbiboxController:
 
 
 def _rueckspeisen_moeglich(protokoll: int | None, max_discharge_kw: float | None) -> bool:
-    """Darf der Handtest das Fahrzeug entladen?
+    """Handelt das Fahrzeug ein Rückspeisen aus (``bidirektional_faehig``)?
+
+    Seit 18.12.2026 sperrt das nichts mehr: Ob entladen wird, entscheidet der
+    Schalter „Entladen erlauben“ (``ambibox_entladen``), denn die Ambibox kann
+    mit „Force Discharge“ auch ohne Freigabe des Fahrzeugs entladen. Das
+    Ergebnis bestimmt nur noch die Warnung im Panel und den Protokollvermerk.
 
     ISO 15118-20 genügt, ebenso VWs Erweiterung VAS auf ISO 15118-2. Sonst
     entscheidet, was das Fahrzeug selbst als
