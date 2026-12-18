@@ -12,6 +12,16 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [2.1.109] - 2026-12-18
+
+Entladen des Autos nur noch auf ausdrücklichen Wunsch, dann aber auch bei Autos ohne Rückspeise-Protokoll; der Optimizer stoppt keine Ladung mehr, die die Ambibox selbst führt.
+
+### Geändert
+
+- **Wallbox: Schalter „Entladen erlauben“** (Einstellungen → Wallbox, Vorgabe aus). Ohne ihn wird das Auto nur geladen: Im Testbetrieb gibt es keinen Knopf **Entladen**, und bei „Auto als Batterie“ fällt der Bereich weg, in dem das Auto das Haus versorgt (zwei statt drei Regler). **Wer bisher entladen hat, muss den Schalter nach dem Update einschalten.** Eingeschaltet steht eine Warnung zu den Gefahren darunter (Akku, Ladeelektronik, Garantie, im schlimmsten Fall Brand).
+- **Entladen auch ohne Rückspeise-Protokoll des Autos.** Mit „Force Discharge“ entlädt die Ambibox auch Autos, die nur DIN 70121 aushandeln (Hersteller, 18.12.2026). Mit dem Schalter versucht der Optimizer das jetzt auch; bisher sperrte er das Entladen ohne ISO 15118-20, VW VAS oder eine gemeldete Entladeleistung. Der Knopf heißt dann **Entladen (ohne Freigabe)**, darüber steht eine rote Warnung, und das Aktivitätsprotokoll vermerkt es beim Start. Auch „Auto als Batterie“ nutzt ein solches Auto fürs Haus, wenn es keine Entladeleistung meldet — mit der Grenze aus dem Speicherblock der Wallbox, sonst 11 kW, wie beim Handtest.
+- **Ausschalten wirkt sofort.** Wird „Entladen erlauben“ ausgeschaltet, endet ein laufender Entladetest oder das Decken des Hausverbrauchs sofort, nicht erst nach Testende oder dem nächsten Regellauf. Ohne den Schalter schreibt die Automatik keinen Entlade-Sollwert, auch nicht über einen anderen Weg. Die Zeile **Abfahrt** in der Statuskarte erscheint nur noch mit dem Schalter, denn ohne ihn wirkt sie nicht.
+
 ### Behoben
 
 - **Wallbox: Der Optimizer stoppt keine Ladung mehr, die die Ambibox selbst führt.** Ende einer Automatik mit 0 W nach langer Ruhe, etwa durch eine Pause: Bisher sah der Nachlauf die Tarifladung von sidOS mit 10,4 kW als Weiterlaufen an und stoppte die Ladestation hart. Das Auto blieb bei 56 % stehen, die Box meldete danach „Fehler“ und verlangte, das Auto neu anzustecken (Ansfelden, 16.12.2026). Der Nachlauf folgt jetzt nur noch, wenn die Automatik in den letzten drei Minuten selbst Leistung geschrieben hat. Einen harten Stopp gibt es nur noch, solange die Box das Auto als voll steuerbar meldet.
