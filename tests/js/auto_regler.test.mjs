@@ -25,7 +25,16 @@ test("Vorgaben 50 / 85 / 100, ungeordnete Werte werden aufsteigend gemacht", () 
   const E = { ambibox_entladen: true };
   assert.deepEqual({ ...p._autoReglerWerte(E) }, { min: 50, haus: 85, max: 100, entladen: true });
   assert.deepEqual({ ...p._autoReglerWerte({ ...E, auto_min_pct: 70, auto_haus_ab_pct: 60, auto_max_pct: 50 }) },
-    { min: 70, haus: 70, max: 70, entladen: true });
+    { min: 70, haus: 75, max: 75, entladen: true });
+  // Mindestabstand 5 Punkte (22.12.2026): ein Altwert min = haus wird
+  // auseinandergezogen, ein Mindestladezustand über 95 % gekappt.
+  assert.deepEqual({ ...p._autoReglerWerte({ ...E, auto_min_pct: 50, auto_haus_ab_pct: 50, auto_max_pct: 90 }) },
+    { min: 50, haus: 55, max: 90, entladen: true });
+  assert.deepEqual({ ...p._autoReglerWerte({ ...E, auto_min_pct: 98, auto_haus_ab_pct: 99, auto_max_pct: 100 }) },
+    { min: 95, haus: 100, max: 100, entladen: true });
+  // Ohne Entladen gilt kein Abstand — der Regler ist unsichtbar.
+  assert.deepEqual({ ...p._autoReglerWerte({ auto_min_pct: 50, auto_haus_ab_pct: 50, auto_max_pct: 90 }) },
+    { min: 50, haus: 50, max: 90, entladen: false });
 });
 
 test("ein Regler bleibt am Nachbarn stehen und schreibt eine Zahl", () => {
@@ -34,8 +43,8 @@ test("ein Regler bleibt am Nachbarn stehen und schreibt eine Zahl", () => {
   const el = (key, value) => ({ dataset: { autoRegler: key, prefix: "settings_" }, value: String(value) });
   const min = el("auto_min_pct", 95);
   p._autoReglerEingabe(min);
-  assert.equal(p._settingsData.auto_min_pct, 85);
-  assert.equal(min.value, "85");
+  assert.equal(p._settingsData.auto_min_pct, 80, "5 Punkte unter Hausverbrauch ab");
+  assert.equal(min.value, "80");
   const max = el("auto_max_pct", 60);
   p._autoReglerEingabe(max);
   assert.equal(p._settingsData.auto_max_pct, 85);
@@ -43,6 +52,8 @@ test("ein Regler bleibt am Nachbarn stehen und schreibt eine Zahl", () => {
   p._autoReglerEingabe(haus);
   assert.equal(p._settingsData.auto_haus_ab_pct, 85);
   assert.equal(typeof p._settingsData.auto_haus_ab_pct, "number");
+  p._autoReglerEingabe(el("auto_haus_ab_pct", 81));
+  assert.equal(p._settingsData.auto_haus_ab_pct, 85, "nicht näher als 5 Punkte an den Mindestladezustand");
 });
 
 // Schalter „Entladen erlauben“ (18.12.2026): ohne ihn gibt es keinen
@@ -92,7 +103,8 @@ test("ohne Entladen: Legende ohne Bereich Hausbatterie", () => {
   assert.doesNotMatch(legende.innerHTML, /Hausbatterie<\/strong>/);
   p._settingsData.ambibox_entladen = true;
   p._autoReglerSync("settings_");
-  assert.match(legende.innerHTML, /50–90 %: Hausbatterie/);
+  // Mit Entladen beginnt der Bereich Hausbatterie 5 Punkte über dem Minimum.
+  assert.match(legende.innerHTML, /55–90 %: Hausbatterie/);
 });
 
 test("Schalter „Entladen erlauben“: Warnung nur eingeschaltet", () => {

@@ -34,18 +34,19 @@ function zSync(p, min, haus, max) {
 
 test("gleiche Werte: oben liegt ein Regler, der noch wegkann", () => {
   const p = neuesPanel();
-  // Drei gleich über 50 %: der Mindestladezustand (kann nach unten).
-  assert.equal(zSync(p, 85, 85, 85), 0);
-  assert.equal(zSync(p, 100, 100, 100), 0);
-  // Drei gleich bis 50 %: die Ladegrenze (kann nach oben).
-  assert.equal(zSync(p, 50, 50, 50), 2);
-  assert.equal(zSync(p, 0, 0, 0), 2);
-  // Paare: am Rand gibt der festsitzende ab.
+  // Mit Entladen liegt „Hausverbrauch ab“ ≥ 5 Punkte über dem Mindest-
+  // ladezustand: gleich sein können nur noch Hausverbrauch ab und Ladegrenze.
+  // Über 50 %: Hausverbrauch ab (kann nach unten), solange der Abstand es zulässt.
   assert.equal(zSync(p, 50, 100, 100), 1, "Ladegrenze kann über 100 nicht hinaus");
-  assert.equal(zSync(p, 0, 0, 100), 1, "Mindestladezustand kann unter 0 nicht");
-  assert.equal(zSync(p, 30, 30, 100), 1);
-  assert.equal(zSync(p, 60, 60, 100), 0);
   assert.equal(zSync(p, 20, 80, 80), 1);
+  assert.equal(zSync(p, 60, 85, 85), 1);
+  // Steht Hausverbrauch ab am Abstand, muss die Ladegrenze oben liegen.
+  assert.equal(zSync(p, 80, 85, 85), 2, "Hausverbrauch ab kann nicht unter 85");
+  // Bis 50 %: die Ladegrenze (kann nach oben).
+  assert.equal(zSync(p, 10, 30, 30), 2);
+  // Altwerte min = haus werden beim Anzeigen auseinandergezogen.
+  assert.equal(zSync(p, 85, 85, 85), 2, "wird 85 / 90 / 90");
+  assert.equal(zSync(p, 50, 50, 50), 2, "wird 50 / 55 / 55");
 });
 
 test("Handtest: Grenzwerte werden deutsch abgewiesen, nichts geht hinaus", async () => {

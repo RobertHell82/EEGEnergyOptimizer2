@@ -102,7 +102,7 @@ Mit dem Schalter **Auto als Batterie** in den Wallbox-Einstellungen steuert der 
 |---|---|
 | unter **Mindestladezustand** (Vorgabe 50 %) | Das Auto lädt sofort, auch aus dem Netz, mit der **Ladeleistung unter dem Mindestladezustand** (Vorgabe 3,7 kW). Die Hausbatterie gibt dafür nichts her, sie versorgt weiter nur das Haus. |
 | bis zur **Ladegrenze** (Vorgabe 100 %) | Das Auto lädt nur mit PV-Überschuss, also mit dem, was die Hausbatterie nicht nimmt und sonst ins Netz ginge. |
-| über **„Hausverbrauch decken ab“** (Vorgabe 85 %, nur mit **Entladen erlauben**) | Der Teil über dieser Schwelle darf das Haus versorgen, auch wenn das Auto der Wallbox keine Entladeleistung meldet (dann gilt, was die Wallbox im Speicherblock meldet, sonst 11 kW): Der Fahrplan rechnet damit, dass das Auto den Hausverbrauch deckt, und sieht der Plan eine Entladung vor, versorgt zuerst das Auto das Haus. Die Hausbatterie lädt es nie. |
+| über **„Hausverbrauch decken ab“** (Vorgabe 85 %, mindestens 5 Prozentpunkte über dem Mindestladezustand, nur mit **Entladen erlauben**) | Der Teil über dieser Schwelle darf das Haus versorgen, auch wenn das Auto der Wallbox keine Entladeleistung meldet (dann gilt, was die Wallbox im Speicherblock meldet, sonst 11 kW): Der Fahrplan rechnet damit, dass das Auto den Hausverbrauch deckt, und sieht der Plan eine Entladung vor, versorgt zuerst das Auto das Haus. Die Hausbatterie lädt es nie. |
 
 Ins Netz speist das Auto nicht. Bei einer geplanten Einspeisung aus der Hausbatterie wartet es.
 

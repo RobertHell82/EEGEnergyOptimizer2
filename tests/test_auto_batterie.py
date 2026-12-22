@@ -36,6 +36,39 @@ def test_einstellung_pruefen():
     assert ab.einstellung_pruefen({"auto_batterie": True, "auto_kapazitaet_kwh": 60}) is None
 
 
+
+def test_hausverbrauch_ab_mindestens_5_punkte_ueber_dem_minimum():
+    """SolaX-Anlage 18.–21.12.2026: Mindestladezustand und „Hausverbrauch
+    decken ab“ beide 50 % — das Auto lud alle 2 h aus dem Netz bis 51 % und
+    entlud gleich wieder ins Haus. Speichern verlangt 5 Punkte Abstand (nur
+    mit Entladen, sonst ist der Regler unsichtbar und ohne Wirkung)."""
+    basis = {"auto_batterie": True, "auto_kapazitaet_kwh": 64,
+             "auto_min_pct": 50, "auto_haus_ab_pct": 54, "auto_max_pct": 90}
+    fehler = ab.einstellung_pruefen({**basis, "ambibox_entladen": True})
+    assert fehler and "5 Prozentpunkte" in fehler
+    assert ab.einstellung_pruefen({**basis, "ambibox_entladen": True,
+                                   "auto_haus_ab_pct": 55}) is None
+    assert ab.einstellung_pruefen(basis) is None
+
+
+def test_altwert_ohne_abstand_wird_zur_laufzeit_angehoben():
+    e = ab.Einstellung(an=True, kapazitaet_kwh=64.0, min_pct=50.0, haus_ab_pct=50.0,
+                       max_pct=90.0, netz_kw=6.0)
+    assert e.haus_ab_wirksam == 55.0
+    # 51 % (gerade aus dem Netz geladen) deckt das Haus nicht.
+    assert ab.plan_beitrag(e, 51.0, 11, 11, None, [], [], []) is None
+    r = ab.entscheiden(e, soc_pct=51.0, auto_ist_kw=0.0, export_kw=-2.0, batterie_kw=0.0,
+                       haus_kw=2.0, pv_kw=0.0, plan_auto_p=2.0, entladung_erzwungen=False,
+                       min_laden_kw=1.4, max_laden_kw=11.0, max_entladen_kw=11.0)
+    assert r.modus != "haus"
+    b = ab.plan_beitrag(e, 60.0, 11, 11, None, [], [], [])
+    assert b is not None and b.info["fenster_kwh"] == round(64 * 0.35, 2)
+    r = ab.entscheiden(e, soc_pct=60.0, auto_ist_kw=0.0, export_kw=-2.0, batterie_kw=0.0,
+                       haus_kw=2.0, pv_kw=0.0, plan_auto_p=2.0, entladung_erzwungen=False,
+                       min_laden_kw=1.4, max_laden_kw=11.0, max_entladen_kw=11.0)
+    assert r.modus == "haus" and "Über 55 %" in r.grund
+
+
 # -- Plan-Beitrag --------------------------------------------------------------
 
 def test_unter_der_schwelle_zaehlt_das_auto_nicht():

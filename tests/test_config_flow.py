@@ -88,13 +88,13 @@ class TestConfigFlowMetadata:
     def test_version_in_sync_with_migration(self):
         """VERSION must match the highest migration target in __init__.py.
 
-        Latest migration: v32 (Auto-Kapazität 0 → nicht gesetzt).
+        Latest migration: v33 (Hausverbrauch-ab ≥ Mindestladezustand + 5).
         """
-        assert EegEnergyOptimizerConfigFlow.VERSION == 32
+        assert EegEnergyOptimizerConfigFlow.VERSION == 33
 
-    def test_config_flow_version_is_32(self):
-        """Smoke: VERSION wurde von 31 auf 32 angehoben."""
-        assert EegEnergyOptimizerConfigFlow.VERSION == 32
+    def test_config_flow_version_is_33(self):
+        """Smoke: VERSION wurde von 32 auf 33 angehoben."""
+        assert EegEnergyOptimizerConfigFlow.VERSION == 33
 
 
 class TestStepUser:

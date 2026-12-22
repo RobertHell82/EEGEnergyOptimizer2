@@ -1270,7 +1270,11 @@ holds the *Heizstab* card, expert mode only; **Wallbox** (own tab since
 2.1.105, expert mode) holds `_wallboxFields` with *Auto als Batterie*
 (`_autoBatterieFelder`: one 0–100 % bar with three stacked `<input
 type="range">` for min / Hausverbrauch-ab / Ladegrenze, clamped against their
-neighbours in `_autoReglerEingabe`, colours + legend + the car's SOC marker
+neighbours in `_autoReglerEingabe` — with discharge allowed, Hausverbrauch-ab
+stays ≥ 5 points above min (`HAUS_AB_ABSTAND_PCT` / `AUTO_HAUS_AB_ABSTAND`,
+checked on save, old values raised at run time by `Einstellung.haus_ab_wirksam`:
+with both at 50 % the car charged from the grid to 51 % and discharged into the
+house again every 2 h, SolaX plant 18.–21.12.2026) — colours + legend + the car's SOC marker
 redrawn in place by `_autoReglerSync` — no render while dragging) — **Netzladen**
 (badged Beta on the tab, expert mode and `NETZLADEN_TREIBER` only:
 `_netzladenFeld`, i.e. the switch, meter limit, minimum advantage and the *Mindestladung am Abend*; the
@@ -1346,7 +1350,7 @@ reasons, warnings, or job line. The "Gesetzte Steuerwerte" card is gone
 (2.1.24, also from expert mode — the user did not want it in the panel);
 `get_control_state` stays as a WebSocket command for debugging.
 
-Config entry version: 32 (migrations in `__init__.py`; v32 drops a saved `auto_kapazitaet_kwh` ≤ 0 — 2.1.104 stored the empty field as 0, and 2.1.105's range check then blocked every save; v31 drops a saved `energie_ag_abschlag` of 0 — the panel stored an empty field as 0 until 2.1.104, and 0 means „no discount“; v30 fills empty Solcast sensor fields once from the registry — platform `solcast_solar`, `schedule.SOLCAST_UNIQUE_IDS`, only with exactly one Solcast entry and source Solcast or eigen — because since 2.1.69 `_solcast_detailed` reads **only the configured sensors**: no registry siblings, no attribute search. Grünbach mirrors Traun's Solcast sensors via `remote_homeassistant`, and with empty fields the attribute search read Traun's series from 13.10.2026 on, also for the borrowed p10). The own forecast
+Config entry version: 33 (migrations in `__init__.py`; v33 raises a saved `auto_haus_ab_pct` to `auto_min_pct` + 5 when discharge is allowed (min ≤ 95, max ≥ haus) — save_config checks the gap since 22.12.2026, an old value without it would block every save; v32 drops a saved `auto_kapazitaet_kwh` ≤ 0 — 2.1.104 stored the empty field as 0, and 2.1.105's range check then blocked every save; v31 drops a saved `energie_ag_abschlag` of 0 — the panel stored an empty field as 0 until 2.1.104, and 0 means „no discount“; v30 fills empty Solcast sensor fields once from the registry — platform `solcast_solar`, `schedule.SOLCAST_UNIQUE_IDS`, only with exactly one Solcast entry and source Solcast or eigen — because since 2.1.69 `_solcast_detailed` reads **only the configured sensors**: no registry siblings, no attribute search. Grünbach mirrors Traun's Solcast sensors via `remote_homeassistant`, and with empty fields the attribute search read Traun's series from 13.10.2026 on, also for the borrowed p10). The own forecast
 added no migration: `pv_flaechen` / `pv_verluste_pct` are optional keys,
 absent for every other source.
 

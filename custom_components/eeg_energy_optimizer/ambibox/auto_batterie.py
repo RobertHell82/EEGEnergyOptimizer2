@@ -37,6 +37,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from ..const import (
+    CONF_AMBIBOX_ENTLADEN,
     CONF_AUTO_BATTERIE,
     CONF_AUTO_HAUS_AB_PCT,
     CONF_AUTO_KAPAZITAET_KWH,
@@ -67,6 +68,11 @@ BEZUG_RESERVE_KW = 0.1
 MIN_HYSTERESE_PCT = 1.0
 # Wirkungsgrad Auto → Haus (Bordlader rückwärts), für den Plan.
 ENTLADE_WIRKUNGSGRAD = 0.9
+# Mindestabstand „Hausverbrauch decken ab“ über dem Mindestladezustand. Ohne
+# ihn pendelte das Auto: unter min aus dem Netz bis min + 1 % geladen, darüber
+# gleich wieder ins Haus entladen — alle 2 h, Tag und Nacht, Netzstrom mit
+# doppelten Verlusten durchs Auto (SolaX-Anlage 18.–21.12.2026, beide auf 50 %).
+HAUS_AB_ABSTAND_PCT = 5.0
 
 
 @dataclass(frozen=True)
@@ -85,6 +91,13 @@ class Einstellung:
             and self.kapazitaet_kwh > 0
             and 0 <= self.min_pct <= self.haus_ab_pct <= self.max_pct <= 100
         )
+
+    @property
+    def haus_ab_wirksam(self) -> float:
+        """Ab hier deckt das Auto das Haus — mindestens
+        ``HAUS_AB_ABSTAND_PCT`` über dem Mindestladezustand, auch für einen
+        Altwert, der vor der Prüfung beim Speichern gespeichert wurde."""
+        return max(self.haus_ab_pct, self.min_pct + HAUS_AB_ABSTAND_PCT)
 
 
 def _zahl(config: dict, key: str, default: float) -> float:
@@ -120,6 +133,16 @@ def einstellung_pruefen(config: dict) -> str | None:
         return (
             "Auto als Batterie: Es muss gelten Mindestladezustand ≤ "
             "„Hausverbrauch decken ab“ ≤ Ladegrenze ≤ 100 %."
+        )
+    if (
+        config.get(CONF_AMBIBOX_ENTLADEN) is True
+        and e.haus_ab_pct < e.min_pct + HAUS_AB_ABSTAND_PCT
+    ):
+        return (
+            "Auto als Batterie: „Hausverbrauch decken ab“ muss mindestens "
+            f"{HAUS_AB_ABSTAND_PCT:.0f} Prozentpunkte über dem Mindestladezustand "
+            "liegen — sonst lädt das Auto aus dem Netz und entlädt es gleich "
+            "wieder ins Haus."
         )
     if e.min_pct > 0 and e.netz_kw < MIN_LADELEISTUNG_KW:
         return (
@@ -185,12 +208,12 @@ def plan_beitrag(
     """
     if not e.gueltig or soc_pct is None or not math.isfinite(soc_pct):
         return None
-    if soc_pct < e.haus_ab_pct:
+    if soc_pct < e.haus_ab_wirksam:
         return None
-    fenster = e.kapazitaet_kwh * (e.max_pct - e.haus_ab_pct) / 100.0
+    fenster = e.kapazitaet_kwh * (e.max_pct - e.haus_ab_wirksam) / 100.0
     if fenster <= 0.05:
         return None
-    inhalt = max(0.0, min(fenster, e.kapazitaet_kwh * (soc_pct - e.haus_ab_pct) / 100.0))
+    inhalt = max(0.0, min(fenster, e.kapazitaet_kwh * (soc_pct - e.haus_ab_wirksam) / 100.0))
     entladen = max_entladen_kw if max_entladen_kw and max_entladen_kw > 0 else 0.0
     info: dict[str, Any] = {
         "soc_pct": round(soc_pct, 1),
@@ -365,7 +388,7 @@ def entscheiden(
     # zusätzlich entladendes Auto würde die Einspeisung verdoppeln.
     if (
         plan_auto_p is not None and plan_auto_p > 0.05
-        and soc_pct > e.haus_ab_pct
+        and soc_pct > e.haus_ab_wirksam
         and max_entladen > 0
     ):
         if entladung_erzwungen:
@@ -386,7 +409,7 @@ def entscheiden(
         if kw < schwelle:
             return Entscheidung(0.0, "ruhe", "Plan entlädt, aber PV deckt das Haus")
         return Entscheidung(-round(kw, 2), "haus", (
-            f"Über {e.haus_ab_pct:.0f} % — deckt {kw:.1f} kW Hausverbrauch"
+            f"Über {e.haus_ab_wirksam:.0f} % — deckt {kw:.1f} kW Hausverbrauch"
         ))
 
     if soc_pct >= e.max_pct:

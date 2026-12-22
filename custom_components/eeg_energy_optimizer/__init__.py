@@ -1842,6 +1842,40 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         else:
             hass.config_entries.async_update_entry(entry, data=new_data, version=32)
 
+    if entry.version < 33:
+        # v33 — „Hausverbrauch decken ab“ mindestens 5 Punkte über dem
+        # Mindestladezustand (mit „Entladen erlauben“). Seit 22.12.2026 prüft
+        # ``save_config`` das; ein Altwert ohne Abstand (SolaX-Anlage
+        # 18.–21.12.2026: beide 50 %, das Auto pendelte zwischen Netz und
+        # Haus) hätte jedes Speichern gesperrt. Angehoben wie im Panel: min
+        # höchstens 95, haus ≥ min + 5, Ladegrenze ≥ haus.
+        from .ambibox.auto_batterie import HAUS_AB_ABSTAND_PCT
+
+        new_data = {**entry.data}
+        new_options = dict(getattr(entry, "options", None) or {})
+        gesamt = {**new_data, **new_options}
+        schluessel = ("auto_min_pct", "auto_haus_ab_pct", "auto_max_pct")
+        try:
+            werte = [float(gesamt[k]) for k in schluessel]
+        except (KeyError, TypeError, ValueError):
+            werte = None
+        if gesamt.get("ambibox_entladen") is True and werte is not None:
+            lo, haus, hi = werte
+            lo = min(lo, 100.0 - HAUS_AB_ABSTAND_PCT)
+            haus = max(haus, lo + HAUS_AB_ABSTAND_PCT)
+            hi = max(hi, haus)
+            if [lo, haus, hi] != werte:
+                neu = dict(zip(schluessel, (lo, haus, hi)))
+                new_data.update(neu)
+                if any(k in new_options for k in schluessel):
+                    new_options.update(neu)
+        if new_options != dict(getattr(entry, "options", None) or {}):
+            hass.config_entries.async_update_entry(
+                entry, data=new_data, options=new_options, version=33,
+            )
+        else:
+            hass.config_entries.async_update_entry(entry, data=new_data, version=33)
+
     return True
 
 

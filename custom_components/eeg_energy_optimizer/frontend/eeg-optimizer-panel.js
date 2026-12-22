@@ -123,6 +123,9 @@ const SPITZENKAPPUNG_BATTERIE_TREIBER = [
 // Erkennungsfarbe des Autos (Wallbox) — Werte-Raster, Energiefluss und
 // Auto-Box. Nicht Blau: das ist das Haus.
 const AUTO_FARBE = "#7E57C2";
+// Mindestabstand „Hausverbrauch decken ab“ über dem Mindestladezustand —
+// derselbe Wert wie auto_batterie.HAUS_AB_ABSTAND_PCT.
+const AUTO_HAUS_AB_ABSTAND = 5;
 
 // Nur der Startwert, bis _resolveEntityIds die Registry gelesen hat. Der
 // Statussensor steht in beiden Schreibweisen drin — Bestandsinstallationen
@@ -9022,9 +9025,13 @@ class EegOptimizerPanel extends HTMLElement {
       const haus = Math.min(Math.max(min, zahl(d.auto_haus_ab_pct, 85)), max);
       return { min, haus, max, entladen };
     }
-    const haus = Math.max(min, zahl(d.auto_haus_ab_pct, 85));
+    // Mit Entladen liegt „Hausverbrauch ab“ mindestens AUTO_HAUS_AB_ABSTAND
+    // über dem Mindestladezustand (wie einstellung_pruefen): sonst lädt das
+    // Auto unter min aus dem Netz und entlädt es gleich wieder ins Haus.
+    const minE = Math.min(min, 100 - AUTO_HAUS_AB_ABSTAND);
+    const haus = Math.max(minE + AUTO_HAUS_AB_ABSTAND, zahl(d.auto_haus_ab_pct, 85));
     const max = Math.max(haus, zahl(d.auto_max_pct, 100));
-    return { min, haus, max, entladen };
+    return { min: minE, haus, max, entladen };
   }
 
   _autoReglerEingabe(el) {
@@ -9039,9 +9046,9 @@ class EegOptimizerPanel extends HTMLElement {
     // Ohne Entladen ist „Hausverbrauch ab“ unsichtbar: Mindestladezustand
     // und Ladegrenze klemmen nur aneinander.
     const untenNachbar = w.entladen ? w.haus : w.min;
-    const obenNachbar = w.entladen ? w.haus : w.max;
+    const obenNachbar = w.entladen ? w.haus - AUTO_HAUS_AB_ABSTAND : w.max;
     if (key === "auto_min_pct") v = Math.min(v, obenNachbar);
-    if (key === "auto_haus_ab_pct") v = Math.min(Math.max(v, w.min), w.max);
+    if (key === "auto_haus_ab_pct") v = Math.min(Math.max(v, w.min + AUTO_HAUS_AB_ABSTAND), w.max);
     if (key === "auto_max_pct") v = Math.max(v, untenNachbar);
     if (String(v) !== el.value) el.value = String(v);
     d[key] = v;
@@ -9065,7 +9072,8 @@ class EegOptimizerPanel extends HTMLElement {
       if (werte[lo] !== werte[lo + 1]) continue;
       const hi = werte[2] === werte[lo] ? 2 : lo + 1;
       const v = werte[lo];
-      const runterGrenze = lo === 0 ? 0 : werte[lo - 1];
+      // „Hausverbrauch ab“ kann nur bis Mindestladezustand + Abstand hinunter.
+      const runterGrenze = lo === 0 ? 0 : werte[lo - 1] + AUTO_HAUS_AB_ABSTAND;
       const raufGrenze = hi === 2 ? 100 : werte[hi + 1];
       const runter = v > runterGrenze;
       const rauf = v < raufGrenze;
