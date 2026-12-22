@@ -12,6 +12,18 @@ Versionierung folgt [SemVer](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [2.1.110] - 2026-12-22
+
+Das Auto pendelt nicht mehr zwischen Netz und Haus, und die Anleitungen sind durchgesehen und an den heutigen Stand angepasst.
+
+### Behoben
+
+- **Wallbox: „Hausverbrauch decken ab“ liegt mindestens 5 Prozentpunkte über dem Mindestladezustand.** Mit beiden Reglern auf 50 % lud das Auto unter 50 % mit 6 kW aus dem Netz bis 51 % und gab dieselbe Energie gleich wieder ans Haus ab. Das wiederholte sich alle zwei bis zweieinhalb Stunden, Tag und Nacht, mit doppelten Lade- und Entladeverlusten (eine SolaX-Anlage, 18.–21.12.2026: 30 Netzladungen in vier Tagen, jede gefolgt von einer Entladung ins Haus). Mit „Entladen erlauben“ halten die Regler jetzt 5 Punkte Abstand, das Speichern prüft ihn, und ein gespeicherter Wert ohne Abstand wird beim Update angehoben (Mindestladezustand höchstens 95 %, Ladegrenze mindestens „Hausverbrauch decken ab“).
+
+### Geändert
+
+- **Anleitungen durchgesehen.** Alle Anleitungen und Dokumente wurden gegen den Code geprüft. Korrigiert ist unter anderem: Die Ladeleistung unter dem Mindestladezustand ist 6 kW, nicht 3,7 kW. Der Heizstab bekommt über 50 % Ladestand mehr als die Hälfte des Überschusses, nicht „halb und halb“. Die Wallbox hat einen eigenen Tab, und der Testbetrieb liegt dort. Der Archiv-Download ist nur für Administratoren. Die Modbus-Adresse wird bei Kostal und SMA aus der Integration vorbefüllt. Das Winter-Niedrigtarif-Fenster (WiNAP) gilt erst ab 1. Oktober 2027, von 23 bis 5 Uhr. Neu beschrieben sind die Diagnose der Ansteuerung, die Bedarfsquelle energy agent, die Karte „Bezugsspitze & Spitzenkappung“ und das Verhalten bei Victron und SMA, die einen Netz-Sollwert statt einer Batterieleistung bekommen. Der Wechselrichter-Status stützt sich für Netzladung und Entladedeckel jetzt auf die Diagnose-Ergebnisse statt auf ältere Einschätzungen.
+
 ## [2.1.109] - 2026-12-18
 
 Entladen des Autos nur noch auf ausdrücklichen Wunsch, dann aber auch bei Autos ohne Rückspeise-Protokoll; der Optimizer stoppt keine Ladung mehr, die die Ambibox selbst führt.
