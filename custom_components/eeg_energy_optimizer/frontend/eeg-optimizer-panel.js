@@ -477,8 +477,8 @@ const WIZARD_DEFAULTS = {
 // Gefahren beim Entladen eines Autos, das das Rückspeisen nicht freigibt —
 // in den Einstellungen und am Entlade-Knopf des Testbetriebs.
 // Die Folgen allein — am Knopf, wo „Force Discharge“ schon davor steht.
-const ENTLADEN_FOLGEN = "Das kann Akku, Batteriemanagement und Ladeelektronik des Autos beschädigen, Fehler im Fahrzeug auslösen und die Garantie kosten — im schlimmsten Fall überhitzt der Akku oder es kommt zum Brand.";
-const ENTLADEN_GEFAHR = "Rückspeisen belastet den Akku des Autos zusätzlich. Die Ambibox kann mit „Force Discharge“ auch Autos entladen, deren Hersteller das nicht vorsieht (z. B. Ladeprotokoll DIN 70121). Das kann Akku, Batteriemanagement und Ladeelektronik des Autos beschädigen, Fehler im Fahrzeug auslösen und die Garantie kosten — im schlimmsten Fall überhitzt der Akku oder es kommt zum Brand.";
+const ENTLADEN_FOLGEN = "Das kann Akku, Batteriemanagement und Ladeelektronik des Autos beschädigen, Fehler im Fahrzeug auslösen und die Garantie kosten — im schlimmsten Fall überhitzt der Akku.";
+const ENTLADEN_GEFAHR = "Rückspeisen belastet den Akku des Autos zusätzlich. Die Ambibox kann mit „Force Discharge“ auch Autos entladen, deren Hersteller das nicht vorsieht (z. B. Ladeprotokoll DIN 70121). Das kann Akku, Batteriemanagement und Ladeelektronik des Autos beschädigen, Fehler im Fahrzeug auslösen und die Garantie kosten — im schlimmsten Fall überhitzt der Akku.";
 
 // Solcast sensor names changed across versions — support both conventions
 const SOLCAST_DEFAULTS_CANDIDATES = {

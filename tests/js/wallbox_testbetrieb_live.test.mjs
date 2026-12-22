@@ -217,7 +217,7 @@ test("Entladen-Knopf nur mit „Entladen erlauben“, bei DIN 70121 mit Warnung"
   assert.match(html, /Entladen \(ohne Freigabe\)/);
   assert.match(html, /data-entladen-din-warnung/);
   assert.match(html, /DIN 70121/);
-  assert.match(html, /Brand/);
+  assert.match(html, /überhitzt/);
 
   const iso = panelInEinstellungen({ verbunden: true, ladeprotokoll: "ISO 15118-20", bidirektional_faehig: true });
   iso.p._config.ambibox_entladen = true;

@@ -114,6 +114,6 @@ test("Schalter „Entladen erlauben“: Warnung nur eingeschaltet", () => {
   assert.doesNotMatch(aus, /data-entladen-warnung/);
   const an = p._autoEntladenFeld({ ambibox_entladen: true }, "settings_");
   assert.match(an, /data-entladen-warnung/);
-  assert.match(an, /Brand/);
+  assert.match(an, /überhitzt/);
   assert.match(an, /Garantie/);
 });

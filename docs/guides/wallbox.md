@@ -29,7 +29,7 @@ Du findest die Wallbox unter **Einstellungen** → Tab **Wallbox**. Den Tab gibt
 | **Entladen erlauben** | Vorgabe aus. Erst damit darf das Auto Strom zurückgeben: im Testbetrieb der Knopf **Entladen**, bei „Auto als Batterie“ der Bereich, in dem das Auto das Haus versorgt. Ausgeschaltet wird das Auto nur geladen |
 
 > [!WARNING]
-> **Entladen auf eigene Gefahr.** Rückspeisen belastet den Akku des Autos zusätzlich. Mit **„Force Discharge“** entlädt die Ambibox auch Autos, deren Hersteller das Rückspeisen nicht vorsieht (etwa über DIN 70121). Das kann Akku, Batteriemanagement und Ladeelektronik des Autos beschädigen, Fehler im Fahrzeug auslösen und die Garantie kosten. Im schlimmsten Fall überhitzt der Akku oder es kommt zum Brand. Schalte **Entladen erlauben** nur ein, wenn der Hersteller des Autos das Rückspeisen freigibt oder du dieses Risiko bewusst trägst.
+> **Entladen auf eigene Gefahr.** Rückspeisen belastet den Akku des Autos zusätzlich. Mit **„Force Discharge“** entlädt die Ambibox auch Autos, deren Hersteller das Rückspeisen nicht vorsieht (etwa über DIN 70121). Das kann Akku, Batteriemanagement und Ladeelektronik des Autos beschädigen, Fehler im Fahrzeug auslösen und die Garantie kosten. Im schlimmsten Fall überhitzt der Akku. Schalte **Entladen erlauben** nur ein, wenn der Hersteller des Autos das Rückspeisen freigibt oder du dieses Risiko bewusst trägst.
 
 **Verbindung testen** liest die Wallbox einmal mit den eingetragenen, noch nicht gespeicherten Werten und schreibt nichts. Klappt es, siehst du: ob ein Fahrzeug angesteckt ist, Ladestand und Kapazität, Ladeprotokoll und die „Steuerbarkeit laut Wallbox“. Vergleiche das mit der Anzeige der Ambibox. Schlägt der Test fehl, prüfe zuerst, ob Modbus TCP in der Ambibox freigeschaltet ist.
 
