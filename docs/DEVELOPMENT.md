@@ -41,11 +41,14 @@ Treiber wird an drei Stellen freigeschaltet, in dieser Reihenfolge:
    Entladung einen Netz-Sollwert wie bei SMA statt Batterieleistung? Davon
    hängt ab, was Guard 2 und Guard 3 vorgeben bzw. messen) und
    `supports_grid_charge` (nur dann wird eine Netzladung geschrieben, sonst
-   ein Ladelimit). Die Schnittstelle im Einzelnen steht in
+   ein Ladelimit). Optional sind außerdem `supports_discharge_limit`
+   (Entladedeckel der Spitzenkappung) und `supports_forced_discharge`
+   (Default `True`; bei `False` wird aus einem Entlade-Slot eine Freigabe).
+   Die Schnittstelle im Einzelnen steht in
    [NECESSARY_SENSORS_NEW_INVERTER.md](../NECESSARY_SENSORS_NEW_INVERTER.md).
 2. **Einrichtungsassistent** — `frontend/eeg-optimizer-panel.js`: Die Liste
    `SCHEDULE_CONTROL_INVERTERS` steuert beides — welche Karte im Assistenten
-   erscheint und ob der Hinweis „nur Anzeige" gezeigt wird. Ein bereits
+   erscheint und ob der Hinweis „nur Anzeige“ gezeigt wird. Ein bereits
    konfigurierter Treiber außerhalb der Liste bleibt unabhängig davon sichtbar.
 3. **Doku** — die Zeile in der Tabelle von `wechselrichter-status.md`
    eintragen (nur dort steht der Stand der Erprobung) und das Gerät in allen
@@ -81,12 +84,20 @@ steht in [NECESSARY_SENSORS_NEW_INVERTER.md](../NECESSARY_SENSORS_NEW_INVERTER.m
   `asyncio_mode = "auto"`). Home-Assistant-Importe sind abgefangen, die
   Tests laufen ohne HA-Installation.
 - **Panel:** `tests/js/*.test.mjs` mit dem eingebauten Test-Runner von Node,
-  einzeln `node --test tests/js/<datei>`. `tests/js/panel_harness.mjs` lädt
+  einzeln `node --test tests/js/<datei>`, alle mit
+  `node --test tests/js/*.test.mjs` (das bloße Verzeichnis als Argument
+  scheitert unter Node 24). `tests/js/panel_harness.mjs` lädt
   die echte Panel-Datei in einen `vm`-Kontext mit DOM-Attrappen und einer
   falschen HA-Verbindung, deren Antworten der Test einzeln freigibt.
   `tests/test_panel_js.py` führt alle unter pytest aus und wird ohne Node
   übersprungen. `EEG_PANEL_DATEI=<pfad>` prüft eine andere Fassung des
   Panels (etwa einen älteren Stand).
+- **Replay-Korpus:** `tests/test_replay_korpus.py` rechnet anonymisierte
+  echte Pläne aus `tests/fixtures/replay/` mit dem heutigen Code nach und
+  prüft sie gegen Invarianten, nicht gegen exakte Werte. Neue Anlagen
+  kommen mit `python scripts/replay_korpus.py aufnehmen <plaene.zip>
+  --kuerzel <treiber>-<x>` dazu; `EEG_KORPUS_VOLL=1` rechnet alle Varianten
+  auf allen Plänen.
 
 ## Neue Version
 
@@ -106,6 +117,10 @@ steht in [NECESSARY_SENSORS_NEW_INVERTER.md](../NECESSARY_SENSORS_NEW_INVERTER.m
    Kurzfassung des CHANGELOG-Abschnitts. Betas (`X.Y.Z-beta.N`) als
    Prerelease.
 
+Ändert sich die gespeicherte Konfiguration, gehört eine Migration dazu:
+`VERSION` in `config_flow.py` (derzeit 33) erhöhen und den Schritt in
+`async_migrate_entry` (`__init__.py`) ergänzen.
+
 ### Netzladen: auch in Releases an
 
 „Batterie aus dem Netz laden“ ist seit dem 30.10.2026 auch in stabilen
@@ -122,4 +137,4 @@ hält fest, dass die Sperre im ausgeschalteten Zustand greift.
 
 ## Weitere interne Dokumente
 
-- [Telemetrie-/Reporting-Konzept](reporting-concept.md) — historisches Konzeptpapier; was heute gesendet wird, steht im Abschnitt „EEG-Statistik“ der [README](../README.md)
+- [Telemetrie-/Reporting-Konzept](reporting-concept.md) — historisches Konzeptpapier; was heute gesendet wird, steht im Abschnitt „EEG-Statistik“ der [README](../README.md). Ändert sich ein Telemetrie-Payload, die Tabelle dort und die Datenschutz-Details im Panel (*Einstellungen → System → EEG-Statistik*) mitziehen

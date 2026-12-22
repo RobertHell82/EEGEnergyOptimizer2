@@ -1,6 +1,6 @@
 # Einspeisegrenze
 
-Viele Netzbetreiber begrenzen, wie viel Leistung deine PV-Anlage ins Netz einspeisen darf (z. B. 4 kW). Normalerweise lädt die Batterie zuerst mit voller Leistung. Ist sie voll, **regelt der Wechselrichter alles über der Grenze ab. Diese Energie geht verloren.**
+Viele Netzbetreiber begrenzen, wie viel Leistung deine PV-Anlage ins Netz einspeisen darf (z. B. 4 kW). Ohne Fahrplan lädt die Batterie zuerst mit voller Leistung. Ist sie voll, **regelt der Wechselrichter alles über der Grenze ab. Diese Energie geht verloren.**
 
 Kennt der Fahrplan die Grenze, plant er so:
 
@@ -23,7 +23,7 @@ Die Grenze fließt bei **allen Wechselrichtern** in den Fahrplan ein. Bei allen 
 
 **2. In der Steuerung (Ladelimit-Nachführung).** Das Ladelimit ist die Leistung, mit der die Batterie höchstens laden darf. Prognosen stimmen nie genau, deshalb prüft die Steuerung alle 30 Sekunden die gemessene Einspeisung:
 
-- **Einspeisung klebt an der Grenze (±100 W):** Der Wechselrichter regelt vermutlich ab. Die Steuerung hebt das Ladelimit um 0,5 kW an, bis der Überschuss in die Batterie fließt.
+- **Einspeisung klebt an der Grenze (höchstens 100 W darunter):** Der Wechselrichter regelt vermutlich ab. Die Steuerung hebt das Ladelimit je Lauf um 0,5 kW an, bis der Überschuss in die Batterie fließt.
 - **Einspeisung mehr als 0,3 kW unter der Grenze:** Das Ladelimit geht zurück Richtung Planwert, je Lauf um den halben Abstand, mindestens 0,5 kW, nie unter den Planwert.
 - **Dazwischen** passiert nichts. Dieser Bereich verhindert ein Hin- und Herpendeln.
 

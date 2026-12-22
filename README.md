@@ -12,13 +12,15 @@ HACS-kompatible Home Assistant Integration für vorausschauendes Batteriemanagem
 - **Einspeisegrenze** — plant um die Exportgrenze des Netzbetreibers herum und hebt das Ladelimit an, wenn die Einspeisung trotzdem an der Grenze klebt
 - **Energiegemeinschaften** — die Bedarfsprognose deiner EEG-Community (PeakShare, energy agent oder OpenADR 3.1 nach dem EEG-Profil, Beta) wird zum Auf- bzw. Abschlag auf den Basistarif und geht so direkt in den Fahrplan ein; im Dashboard ist die Bedarfskurve sichtbar. Ohne Prognose rechnet der Fahrplan mit einer festen Abnahmequote
 - **Heizstab** (Beta) — ein Fronius Ohmpilot als zweite Senke: Der Optimierer plant die Wärme mit, wenn sie mehr bringt als die Einspeisung, und die Steuerung führt den Heizstab dem Plan nach. Statt abgeregelt zu werden, geht der Überschuss in den Puffer — aber nur echter PV-Überschuss, nie Strom aus der Batterie
-- **Wallbox** (Beta) — eine bidirektionale Ambibox wird ausgelesen: Ladezustand und Ladeleistung des Fahrzeugs stehen in der Statuskarte, ein manueller Lade- und Entladetest ist möglich. Der Fahrplan steuert die Wallbox noch nicht
+- **Wallbox** (Beta) — eine bidirektionale Ambibox wird ausgelesen: Ladezustand und Ladeleistung des Fahrzeugs stehen in der Statuskarte, ein manueller Ladetest ist möglich (Entladen nur mit dem Schalter „Entladen erlauben“). Der Optimizer steuert das Auto nur mit der Option „Auto als Batterie“ (Beta); sonst schreibt er außer im manuellen Test nichts an die Wallbox
 - **PV-Prognose** — Solcast Solar, Forecast.Solar oder eigene Berechnung (Open-Meteo-Wetter als Mittel aus drei Wettermodellen, Anlage mit mehreren Ausrichtungen und Grenze je Wechselrichter direkt im Panel, ohne Konto, kalibriert sich an der eigenen Messung) mit 7-Tage-Ausblick
 - **Prognosevergleich** — die zweite Quelle läuft mit, ohne zu steuern; jeden Morgen werden beide Prognosen festgehalten und im Dashboard gegen die Messung gestellt (Diagramm je Tag, Abweichung der letzten 30 Tage)
 - **Verbrauchsprofil** — lernt den stündlichen Verbrauch aus den HA-Recorder-Daten, getrennt nach Werktag und Wochenende/Feiertag
 - **Live-Dashboard** — Sidebar-Panel mit Energiefluss, Fahrplan und Ist-Verlauf, Bedarfskurve der Gemeinschaft, Geldbilanz, Einspeise-Karte (was ins Netz ging, wie viel davon aus der Batterie, wie viel die Gemeinschaft genommen hat), Bezug-Karte (Netzbezug, Kosten zum Bezugspreis der Viertelstunde, höchste Viertelstunde) — beide je Tag, Monat, Jahr oder gesamt, mit Blättern in vergangene Zeiträume — und Aktivitätsprotokoll. Die Steuerung lässt sich pausieren — für eine Dauer oder bis die Batterie einen Ladestand erreicht hat
 - **Batterie aus dem Netz laden** (Beta, alle Wechselrichter, bei SolaX nur Gen4/Gen5; Expertenmodus) — schafft die Sonne das Ladeziel nicht, darf der Fahrplan Netzstrom zukaufen, aber nur in Viertelstunden, in denen er billiger ist als der Strom, den die Batterie danach in der Nacht ersetzt (Spot-Bezug, Bezug aus der Gemeinschaft oder zeitvariable Netzentgelte)
-- **Bezugsspitze** — misst den Netzbezug je Viertelstunde und die Monatsspitze, nach der sich ab 2027 der Leistungspreis des Netzentgelts richtet, samt Richtwert der Netzkosten (misst nur, steuert nicht)
+- **Bezugsspitze** — misst den Netzbezug je Viertelstunde und die Monatsspitze, nach der sich ab 2027 der Leistungspreis des Netzentgelts richtet, samt Richtwert der Netzkosten (die Messung selbst steuert nichts)
+- **Spitzenkappung** (Beta) — hält den Netzbezug je Viertelstunde unter einer eingestellten Grenze: zuerst mit einer Spitzenreserve in der Batterie, die aus dem Verbrauch der letzten Wochen berechnet wird, danach durch Abschalten eingetragener Verbraucher
+- **Diagnose der Ansteuerung** — schreibt auf Knopfdruck jeden Steuerbefehl einmal an den Wechselrichter und prüft, ob er angenommen wird, sich zurücklesen lässt und an den Messwerten wirkt (*Einstellungen → System → Ansteuerung prüfen*)
 - **Einrichtungsassistent** — schrittweises Onboarding mit automatischer Sensorerkennung
 
 ### EEG-Statistik
@@ -31,8 +33,8 @@ Der EEG Energy Optimizer sendet anonymisierte Diagnose- und Wirksamkeitsdaten an
 |-----------|----------|--------|
 | **Profil** | bei Setup, Restart, Settings-Change | App-Version, HA-Version, Wechselrichter-Typ, Batterie-Kapazität, PV-Peak, Prognose-Quelle, Länder-ISO-Code, Name der EEG-Community und Bedarfsquelle (sofern eine Gemeinschaft aktiv ist; keine OpenADR-Adresse, kein API-Schlüssel), gefilterte Settings (Whitelist) |
 | **Failure** | bei Auftreten (mit Dedup) | Zeitstempel, Kategorie, Schweregrad, gehashte Fehlermeldung, Kontext-JSON |
-| **Momentaufnahme** | alle 30 Minuten (gesammelt übertragen) | Zeitstempel, Ladestand, PV-, Haus-, Netz- und Batterieleistung, Modus (Ein/Aus — im Datensatz als `ein` bzw. `test`, der alte Name von Aus), was die Steuerung gerade tut (Laden begrenzt, Entladung, Freigabe, Failsafe), der Mindest-Ladestand des Fahrplans |
-| **Bilanztag** | einmal täglich nach 04:00; nach dem Update einmalig das Archiv (bis 400 Tage) | Die Energiemengen der Einspeise-Karte je Bilanztag (04:00–04:00): eingespeist, davon aus der Batterie, davon an die Gemeinschaft, PV, Netzbezug, Haus- und Heizstabverbrauch, Eigenverbrauch, Anteil im Modus Ein, ob die Batterie wie im Standardbetrieb lief, ob der Gemeinschaftsanteil aus einer Abnahmequote stammt (fest eingestellt oder per OpenADR), die höchste Viertelstunde Netzbezug des Tages mit Uhrzeit (Bezugsspitze), dazu dieselben Mengen im simulierten Standardbetrieb — **keine Geldbeträge** |
+| **Momentaufnahme** | alle 30 Minuten (gesammelt übertragen) | Zeitstempel, Ladestand, PV-, Haus-, Netz- und Batterieleistung, Modus (Ein/Aus — im Datensatz als `ein` bzw. `test`, der alte Name von Aus), was die Steuerung gerade tut (Laden begrenzt, Entladung, Netzladung, Freigabe, Not-Aus, Failsafe), der Mindest-Ladestand des Fahrplans |
+| **Bilanztag** | einmal täglich nach 04:00; nach dem Update einmalig das Archiv (bis 400 Tage) | Die Energiemengen der Einspeise-Karte je Bilanztag (04:00–04:00): eingespeist, davon aus der Batterie, davon an die Gemeinschaft, PV, Netzbezug, Haus- und Heizstabverbrauch, Eigenverbrauch, Anteil im Modus Ein, ob die Batterie wie im Standardbetrieb lief, ob der Gemeinschaftsanteil aus einer Abnahmequote stammt (fest eingestellt oder per OpenADR), die höchste Viertelstunde Netzbezug des Tages mit Uhrzeit (Bezugsspitze), dazu die drei Einspeisemengen (eingespeist, aus der Batterie, an die Gemeinschaft) im simulierten Standardbetrieb — **keine Geldbeträge** |
 | **Prognosetag** | einmal täglich, nur mit eingeschaltetem Prognosevergleich oder steuernder eigener Prognose; nach dem Update einmalig das Archiv (bis 400 Tage) | Der Prognosevergleich je Kalendertag: gemessene PV-Erzeugung und was die Fremdquelle (mit ihrem Namen, Solcast oder Forecast.Solar) und die eigene Berechnung am Morgen vorhergesagt haben (mit und ohne Kalibrierung), als Tagessumme mit mittlerer Abweichung je Quelle und in Halbstunden, dazu wann die Prognosen festgehalten wurden, ob der Tag vollständig gemessen ist und ob er erst spät festgehalten wurde |
 | **Tagesbilanz** | einmal täglich | PV-Erzeugung, Verbrauch und Einspeisung des Vortags, höchste Leistung, Ladestand am Anfang und Ende, dazu PV- und Verbrauchsprognose für denselben Tag aus dem Fahrplan des Vorabends und dem von zwei Tagen davor |
 | **Diagnoselauf** | nur nach einer von Hand gestarteten Diagnose der Ansteuerung | Das Protokoll des Laufs: welche Befehle an den Wechselrichter gingen (Art, Leistung, Ziel-Ladestand), ob er sie annahm (mit dem Fehlergrund des Treibers), zurückgelesene Stellwerte (Bezeichnung und Wert, **ohne Entity-IDs**), die Messreihe je Schritt (Ladestand, PV-, Batterie-, Netz- und Hausleistung im 5-s-Raster) und das Ergebnis je Bereich — ohne Einstellungen |
@@ -49,7 +51,7 @@ Die Settings-Whitelist enthält ausschließlich numerische/kategorische Konfigur
 
 #### Identifikation
 
-Pro Anlage wird einmalig eine zufällige **UUIDv4** + ein **API-Key** erzeugt und lokal gespeichert. Es gibt keinen Bezug zu HA-Account, IP, Hardware-ID oder sonstigen Identifikatoren. Beim Klick auf „Daten löschen" werden alle Daten dieser Anlage serverseitig kaskadiert gelöscht und die UUID lokal entfernt.
+Pro Anlage wird einmalig eine zufällige **UUIDv4** + ein **API-Key** erzeugt und lokal gespeichert. Es gibt keinen Bezug zu HA-Account, IP, Hardware-ID oder sonstigen Identifikatoren. Beim Klick auf „Daten löschen“ werden alle Daten dieser Anlage serverseitig kaskadiert gelöscht und die UUID lokal entfernt.
 
 #### Tarife der Energiegemeinschaften (kein Teil der Telemetrie)
 
@@ -75,9 +77,9 @@ Wie weit jedes Gerät erprobt ist und was noch offen ist, steht in [docs/wechsel
 
 1. HACS in Home Assistant öffnen
 2. Oben rechts auf die drei Punkte klicken
-3. "Benutzerdefinierte Repositories" auswählen
-4. Repository-URL `https://github.com/RobertHell82/EEGEnergyOptimizer2` eingeben und als Kategorie "Integration" wählen
-5. "Hinzufügen" klicken und "EEG Energy Optimizer" installieren
+3. „Benutzerdefinierte Repositories“ auswählen
+4. Repository-URL `https://github.com/RobertHell82/EEGEnergyOptimizer2` eingeben und als Kategorie „Integration“ wählen
+5. „Hinzufügen“ klicken und „EEG Energy Optimizer“ installieren
 6. Home Assistant neu starten
 
 Ausführliche Schritt-für-Schritt-Anleitungen (inkl. HACS-Installation, Wechselrichter-Anbindung und PV-Prognose-Einrichtung) gibt es in der **[Dokumentation](docs/README.md)**.
@@ -104,7 +106,7 @@ Der Fahrplan kennt keine Zeitfenster und keine Zustände — er kennt nur einen 
 
 1. **Basistarif** — was du bekommst, wenn die Energie nicht in einer Gemeinschaft landet. Zur Wahl stehen ein fester Wert und vier Quellen, die sich selbst aktualisieren:
    - **OeMAG-Monatstarif** — zuletzt veröffentlicht oder für den laufenden Monat hochgerechnet (aus Börsenpreis und österreichischer PV-Erzeugung, Abweichung im Mittel 0,2 ct)
-   - **Energie AG „Team Sonne Float"** — Referenzmarktwert Photovoltaik § 13 EAG minus Abschlag, ebenfalls veröffentlicht oder hochgerechnet; die Variante *Loyal Float* mit ihrer Mindestvergütung von 2 ct ist wählbar
+   - **Energie AG „Team Sonne Float“** — Referenzmarktwert Photovoltaik § 13 EAG minus Abschlag, ebenfalls veröffentlicht oder hochgerechnet; die Variante *Loyal Float* mit ihrer Mindestvergütung von 2 ct ist wählbar
    - **aWATTar SUNNY** — fester Monatstarif, beide Vertragsvarianten
    - **Börsen-Spotpreis** (EPEX AT/DE über die aWATTar-API) — als Zeitreihe je Stunde, mit Cent- und Prozentabschlag des Vermarkters
 2. **Auf- und Abschlag der Energiegemeinschaften** — hat eine Gemeinschaft in einer Viertelstunde Bedarf, steigt der Preis; hat sie Überschuss, sinkt er.
@@ -117,7 +119,7 @@ rechnet sie in den Preis ein. Braucht die Gemeinschaft in einer Viertelstunde St
 Kilowattstunde dort mehr wert — der Fahrplan hält sie bis dahin zurück und
 speist dann ein. Hat die Gemeinschaft dagegen selbst Überschuss, sinkt der
 Wert, und es lohnt sich eher, die Batterie zu laden. Genau daraus entsteht
-das Verhalten, das man von außen als „abends einspeisen" kennt: nicht als
+das Verhalten, das man von außen als „abends einspeisen“ kennt: nicht als
 Uhrzeit, sondern weil dann der Bedarf da ist.
 
 Vergütet wird ohnehin nur, was die Gemeinschaft tatsächlich abnimmt: Der
@@ -125,7 +127,7 @@ Anteil, den sie in dieser Viertelstunde nicht braucht, geht zum Basistarif an
 den Reststromlieferanten. Deshalb bringt es nichts, in eine Überschussstunde
 der Gemeinschaft einzuspeisen — und der Fahrplan tut es auch nicht.
 
-> **Erkennt die Optimierung keinen Mehrwert, passiert nichts.** Ist der Einspeisepreis nachts nicht besser als tagsüber, wird nachts **nicht** eingespeist. Es gibt keine feste Nachtentladung, kein Zeitfenster und keine Automatik „abends entladen" — ohne Preisunterschied bleibt die Batterie, wo sie ist.
+> **Erkennt die Optimierung keinen Mehrwert, passiert nichts.** Ist der Einspeisepreis nachts nicht besser als tagsüber, wird nachts **nicht** eingespeist. Es gibt keine feste Nachtentladung, kein Zeitfenster und keine Automatik „abends entladen“ — ohne Preisunterschied bleibt die Batterie, wo sie ist.
 
 Auf die absolute Höhe der Preise kommt es dabei kaum an, auf ihren **zeitlichen Verlauf** sehr: Gemessen genügen rund zwei Cent Unterschied, um Energie in die richtige Viertelstunde zu verschieben.
 
@@ -141,9 +143,9 @@ Weitere Steuergrößen im Fahrplan:
 | **Alterungskosten der Batterie** | Preis pro umgesetzter kWh — ein zu kleiner Preisunterschied lohnt den Zyklus nicht. Vorgabe 1 ct, im Expertenmodus einstellbar; bei der Entladung in die Gemeinschaft ist der Wert die Schwelle (Vergütung plus Alterungskosten) |
 | **Arbeitspreis** | Was der Lieferant je kWh verlangt (inkl. MwSt) — bewertet Strom, der sonst aus dem Netz gekauft werden müsste |
 | **Netzbereich** | Bestimmt die Netzgebühr: Das Netznutzungsentgelt der Netzebene 7 kommt aus der Systemnutzungsentgelte-Verordnung (Rechtsinformationssystem des Bundes), täglich aktualisiert. Für Sonderfälle lässt sich die Gebühr auch von Hand eintragen |
-| **Zeitvariable Netzentgelte** | Der Sommer-Nieder-Arbeitspreis (SNAP, April–September 10–16 Uhr) und ab 2027 der Winter-Nieder-Arbeitspreis (WiNAP, Oktober–März 22–4 Uhr) senken die Netzgebühr. Voraussetzung ist die viertelstündliche Messung beim Netzbetreiber |
+| **Zeitvariable Netzentgelte** | Der Sommer-Nieder-Arbeitspreis (SNAP, April–September 10–16 Uhr) und ab 1. Oktober 2027 der Winter-Nieder-Arbeitspreis (WiNAP, Oktober–März 23–5 Uhr) senken die Netzgebühr. Voraussetzung ist die viertelstündliche Messung beim Netzbetreiber |
 
-Für die Standardvergütung (der Basistarif — Nachtsatz nur bei der Quelle „Fester Wert") und getrennt davon für die Gemeinschaften lässt sich je ein **Nachtsatz** mit eigenem Nachtfenster hinterlegen.
+Für die Standardvergütung (der Basistarif — Nachtsatz nur bei der Quelle „Fester Wert“) und getrennt davon für die Gemeinschaften lässt sich je ein **Nachtsatz** mit eigenem Nachtfenster hinterlegen.
 
 ### Steuerung
 

@@ -1,18 +1,18 @@
 # Eigene PV-Prognose einrichten
 
-Die Integration rechnet die PV-Prognose selbst. Die Wetterdaten kommen von **Open-Meteo** (kostenlos, ohne Konto, ohne Schlüssel), deine Anlage trägst du hier ein. Eine weitere Home-Assistant-Integration brauchst du nicht.
+Die Integration rechnet die PV-Prognose selbst. Die Wetterdaten kommen von **Open-Meteo** (kostenlos, ohne Konto, ohne Schlüssel), deine Anlage trägst du hier ein. Eine weitere Home-Assistant-Integration brauchst du nicht. Im Assistenten ist die eigene Berechnung noch als **Beta** gekennzeichnet.
 
 ## 1. Standort prüfen
 
-Der Standort kommt aus **Einstellungen → System → Allgemein → Standort**. Steht dort noch der Platzhalter, gilt die Prognose für einen falschen Ort — bitte prüfen.
+Der Standort kommt aus Home Assistant: **Einstellungen → System → Allgemein → Standort**. Steht dort noch der Platzhalter, gilt die Prognose für einen falschen Ort — bitte prüfen.
 
 ## 2. Flächen eintragen
 
-Eine Zeile je Modulfläche mit gleicher Ausrichtung. Ein Süddach ist eine Fläche, ein Ost-West-Dach sind zwei.
+Eine Zeile je Modulfläche mit gleicher Ausrichtung, höchstens acht. Ein Süddach ist eine Fläche, ein Ost-West-Dach sind zwei.
 
 | Feld | Wert |
 |---|---|
-| **Name** | Frei wählbar, z.B. „Dach Süd" |
+| **Name** | Frei wählbar, z. B. „Dach Süd“ |
 | **Leistung (kWp)** | Summe der Module dieser Fläche |
 | **Neigung** | 0° = flach, 90° = senkrecht. Typische Dächer: **30–35°**, aufgeständert am Flachdach: 10–15° |
 | **Azimut** | Himmelsrichtung als Kompasswert:<br>**0° = Nord**, 90° = Ost, **180° = Süd**, 270° = West |
@@ -27,11 +27,11 @@ Hängt eine Fläche an einem eigenen Wechselrichter oder MPP-Tracker (Solareinga
 
 Pauschale Verluste in Prozent (Schmutz, Leitungen, Wechselrichter, Alterung). Richtwert: **14 %**. Neue, saubere Anlage eher 10 %, ältere oder schmutzige eher 18 %.
 
-Mehr als die **AC-Grenzleistung** aus dem Schritt „Anlage & Batterie" wird nie prognostiziert.
+Mehr als die **AC-Grenzleistung** aus dem Schritt „Anlage & Batterie“ wird nie prognostiziert.
 
 ## 4. Prognose berechnen
 
-„Prognose berechnen" zeigt die Tagessummen der nächsten sieben Tage. So siehst du gleich, ob die Eingaben passen: Ein Süddach mit 10 kWp liefert an einem klaren Septembertag um die 50 kWh, ein Ostdach deutlich weniger.
+„Prognose berechnen“ zeigt die Tagessummen der nächsten sieben Tage. So siehst du gleich, ob die Eingaben passen: Ein Süddach mit 10 kWp liefert an einem klaren Septembertag um die 50 kWh, ein Ostdach deutlich weniger.
 
 > [!NOTE]
 > Die Prognose wird alle 30 Minuten aufgefrischt und bleibt bei einem Neustart erhalten. Ist Open-Meteo nicht erreichbar, rechnet der Fahrplan mit den letzten Werten weiter. Erst nach 48 Stunden ohne neue Daten gibt es keinen Fahrplan mehr.
@@ -43,11 +43,11 @@ Gerechnet wird mit der Sonneneinstrahlung auf deine Module (Mittel aus drei Wett
 Verschattung (Bäume, Nachbarhaus, Gauben), Horizont und örtliche Eigenheiten kennt das Modell nicht. Das lernt die **Kalibrierung**: Sie vergleicht jeden Tag Prognose und Messung und merkt sich je Sonnenstand einen Korrekturfaktor.
 
 - Sie beginnt mit dem ersten gemessenen Tag und wird mit jedem Tag sicherer. Einzelne Ausreißer ziehen sie nur ein Stück.
-- Einen Sonnenstand, den sie noch nie gesehen hat (z.B. die tiefe Wintersonne im Herbst), lässt sie unverändert. Ganz fertig ist sie nach einem Jahr.
+- Einen Sonnenstand, den sie noch nie gesehen hat (z. B. die tiefe Wintersonne im Herbst), lässt sie unverändert. Ganz fertig ist sie nach einem Jahr.
 - Tage mit ganz anderem Wetter als vorhergesagt und Zeiten mit Abregelung (Einspeisegrenze erreicht, Wechselrichter am Anschlag) zählen nicht.
 - Änderst du Flächen, Verluste oder AC-Grenze, beginnt sie von vorn — ebenso bei anderen Wettermodellen.
 
-Sie lernt immer, wenn die eigene Berechnung steuert. Ihren Stand siehst du in der Karte **Prognosevergleich** im Dashboard — die erscheint nur, wenn du den Prognosevergleich einschaltest.
+Sie lernt, sobald die eigene Berechnung steuert oder im Prognosevergleich mitläuft. Ihren Stand siehst du in der Karte **Prognosevergleich** im Dashboard — die erscheint nur, wenn du den Prognosevergleich einschaltest.
 
 Schnee auf den Modulen und ein Ost-West-Dach an einem einzigen MPP-Tracker kann auch die Kalibrierung nicht abbilden.
 
@@ -80,6 +80,6 @@ Der Fahrplan hält eine Reserve zurück, falls die PV schwächer kommt. Dafür b
 2. **Aus der eigenen Messung**: ohne Solcast, ab 14 vollständigen Vergleichstagen, aus dem Verhältnis Messung zu Prognose.
 3. Sonst rechnet die Reserve mit 60 % der Erwartung, wie bei Forecast.Solar.
 
-Welcher Weg gilt, steht im Plan-Archiv bei der Quelle der PV-Prognose.
+Welcher Weg gilt, steht im Fahrplan-Archiv bei der Quelle der PV-Prognose.
 
 _Open-Meteo ist für nichtkommerzielle Nutzung frei (Richtwert 10 000 Abrufe am Tag). Bei halbstündlichem Abruf sind das 48 je Fläche und Tag._

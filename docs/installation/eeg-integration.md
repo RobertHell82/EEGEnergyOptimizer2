@@ -16,14 +16,14 @@ Du installierst den EEG Energy Optimizer als **benutzerdefiniertes Repository** 
 
 ## 2. Integration herunterladen
 
-1. Suche in HACS nach **„EEG Energy Optimizer"**
+1. Suche in HACS nach **„EEG Energy Optimizer“**
 2. Öffne den Eintrag und klicke auf **Herunterladen**
 3. **Starte Home Assistant neu** (Einstellungen → System → Power-Symbol → Neu starten)
 
 ## 3. Integration einrichten
 
 1. Gehe zu **Einstellungen → Geräte & Dienste → Integration hinzufügen**
-2. Suche nach **„EEG Energy Optimizer"** und füge ihn hinzu
+2. Suche nach **„EEG Energy Optimizer“** und füge ihn hinzu
 3. In der Seitenleiste erscheint **EEG Energy Optimizer** — dort startet der Einrichtungsassistent.
 
 ## 4. Einrichtungsassistent
@@ -36,18 +36,18 @@ Der Assistent hat sieben Schritte. In Schritt 1–3 ordnest du einmalig die Sens
 | **2. Wechselrichter** | Typ wählen; je nach Gerät automatische Sensorerkennung oder Verbindungsprüfung per Modbus. Dazu die Sensoren für PV-, Batterie- und Netzleistung |
 | **3. Batterie** | Ladestand und Kapazität — als Sensor oder von Hand eingetragen |
 | **4. PV-Prognose** | Quelle: Solcast, Forecast.Solar oder **eigene Berechnung** (Flächen mit kWp, Neigung und Ausrichtung, ohne Konto). Optional der Prognosevergleich: eine zweite Quelle läuft zum Vergleich mit |
-| **5. Anlage & Batterie** | Pflicht: AC-Grenzleistung des Wechselrichters, PV-Spitzenleistung, Batterie-Leistungsgrenze, Mindest-Ladestand. Dazu Einspeisegrenze des Netzbetreibers und Maximum-Ladestand |
+| **5. Anlage & Batterie** | Pflicht: AC-Grenzleistung des Wechselrichters, PV-Spitzenleistung, Batterie-Leistungsgrenze und Mindest-Ladestand (vorbelegt). Dazu der Maximum-Ladestand und, falls vorhanden, die Einspeisegrenze des Netzbetreibers |
 | **6. Tarife & Gemeinschaft** | Standardvergütung (fester Wert, OeMAG, Energie AG, aWATTar SUNNY oder Börsen-Spotpreis), Arbeitspreis und Netzbereich; optional bis zu zwei Energiegemeinschaften — mit Bedarfsprognose (PeakShare, energy agent oder OpenADR) oder fester Abnahmequote |
 | **7. Zusammenfassung** | Überblick, Haken **„Steuerung nach dem Fertigstellen einschalten“**, dann **„Fertig“** |
 
 > [!IMPORTANT]
 > **Gesteuert wird nur im Modus „Ein“.** Mit dem Haken in der Zusammenfassung (vorausgewählt) schaltet der Assistent ihn beim Fertigstellen ein. Ohne Haken bleibt er auf **„Aus“**: Der Fahrplan wird berechnet und angezeigt, aber nichts an den Wechselrichter geschrieben. Umschalten kannst du jederzeit oben im Dashboard.
 
-Bei Wechselrichter, PV-Prognose, Anlage & Batterie und Tarife & Gemeinschaft (bei Huawei auch Batterie) öffnet der Button **„Anleitung"** die passende Hilfe. Die Felder erklären [Anlage & Batterie](../guides/anlage_batterie.md) und [Tarife & Gemeinschaft](../guides/tarife.md), die Bedienung [Dashboard & Bedienung](../guides/dashboard.md).
+Bei Wechselrichter, PV-Prognose, Anlage & Batterie und Tarife & Gemeinschaft (bei Huawei auch Batterie) öffnet der Button **„Anleitung“** die passende Hilfe. Die Felder erklären [Anlage & Batterie](../guides/anlage_batterie.md) und [Tarife & Gemeinschaft](../guides/tarife.md), die Bedienung [Dashboard & Bedienung](../guides/dashboard.md).
 
 ## Voraussetzungen für den Betrieb
 
-- Home Assistant **2025.1.0** oder neuer
+- Home Assistant **2025.1.0** oder neuer (mit Victron: **2026.5** oder neuer)
 - Einer der sieben unterstützten **Wechselrichter mit Batteriespeicher** — welche und wie gut erprobt, steht im [Stand der Unterstützung](../wechselrichter-status.md). Jeder braucht seine Integration in Home Assistant, eingerichtet und funktionsfähig (siehe die Guides dort):
   - **Fronius, Kostal Plenticore, SMA Solar:** in Home Assistant eingebaut, liefern die Messwerte. Gesteuert werden sie direkt per Modbus TCP — das muss am Wechselrichter eingeschaltet sein.
   - **Huawei Solar, Sigenergy, SolaX Modbus:** kommen über HACS und übernehmen Messen und Steuern.
@@ -59,4 +59,4 @@ Bei Wechselrichter, PV-Prognose, Anlage & Batterie und Tarife & Gemeinschaft (be
 
 ## Updates
 
-Updates erscheinen automatisch in HACS und oben unter **Einstellungen**. Nach einem Update Home Assistant neu starten.
+Updates erscheinen automatisch in HACS und in Home Assistant oben unter **Einstellungen**. Nach einem Update Home Assistant neu starten.

@@ -10,6 +10,7 @@ Geräte nur mit dem Link auf ihre Anleitung und verweist für den Stand hierher.
 > Feldtest.** Alle sieben stehen im Einrichtungsassistenten zur Auswahl, und
 > bei allen sieben setzt die Steuerung den Fahrplan am Gerät durch
 > (Ladelimit und erzwungene Entladung) — keiner wird nur ausgelesen.
+> Einzige Einschränkung: SolaX Gen6 kann nur das Ladelimit (siehe unten).
 
 ## Übersicht
 
@@ -33,15 +34,20 @@ nachgewiesen: Was je Gerät noch offen ist oder fehlt, steht unten.
 **Feldtest** heißt: Der Treiber ist fertig und steht im Assistenten zur
 Auswahl, läuft aber erst an einer Anlage und wird dort begleitet. Ein neu
 hinzukommender Wechselrichter läuft zunächst so, bis er die Prüfungen oben
-bestanden hat (siehe `docs/DEVELOPMENT.md`).
+bestanden hat (Prüfliste für Entwickler: [DEVELOPMENT.md](DEVELOPMENT.md)).
 
 ### Funktionen je Wechselrichter
 
-Über Ladelimit und Entladung hinaus gibt es zwei Wege, die jeder Treiber
-eigens können muss: **Batterie aus dem Netz laden** (Beta, Expertenmodus,
-dazu die Mindestladung am Abend) und den **Entladedeckel** für die
-Batterie-Stufe der Spitzenkappung. Beide zusammen ergeben „Reserve notfalls
-aus dem Netz nachladen“. Seit November 2026 können das alle sieben, mit zwei
+Über Ladelimit und Entladung hinaus gibt es zwei Funktionen, die jede
+Anbindung eigens können muss: **Batterie aus dem Netz laden** (Beta,
+Expertenmodus, dazu die Mindestladung am Abend) und den **Entladedeckel**
+für die Batterie-Stufe der Spitzenkappung — eine Obergrenze dafür, wie viel
+die Batterie im Automatikbetrieb abgibt. Beide zusammen ergeben „Reserve
+notfalls aus dem Netz nachladen“. Die Funktionen selbst beschreiben die
+Anleitungen [Batterie aus dem Netz laden](guides/netzladen.md) und
+[Spitzenkappung](guides/spitzenkappung.md).
+
+Seit November 2026 können beides alle sieben, mit zwei
 Ausnahmen: SolaX lädt nur als Gen4/Gen5 aus dem Netz (Gen6 hat keinen
 Mode 1), und Victron deckelt nur, wenn die Integration für „Max.
 Wechselrichterleistung“ den Wert −1 schreiben kann. Fehlt der Deckel, schaltet
@@ -57,15 +63,17 @@ die Spitzenkappung nur Verbraucher.
 | **SolaX Gen4+** | Mode 1 mit positiver Leistung, nur Gen4/Gen5 | `battery_discharge_max_current` |
 | **Victron ESS** | DVCC-Ladestrom + positiver Netzsollwert | „Max. Wechselrichterleistung“ (Beta, nur mit −1) |
 
-Das Netzladen ist außer bei Huawei an keinem Gerät geprüft. Wo das Gerät
-keinen Ziel-Ladestand kennt (alle außer Huawei), beobachtet der Treiber den
-Ladestand selbst und gibt am Ziel frei. Was je Gerät offen ist, steht in den
-Abschnitten unten.
+Die Tabelle nennt, worüber der Optimizer das am Gerät einstellt (Register
+bzw. Entität). Wo das Gerät keinen Ziel-Ladestand kennt (alle außer Huawei),
+beobachtet der Optimizer den Ladestand selbst und gibt am Ziel frei. Beide
+Funktionen hat die Diagnose der Ansteuerung an je einer Anlage kurz geprüft
+(nächster Abschnitt). Was je Gerät offen ist, steht in den Abschnitten
+unten.
 
 ## Am Gerät geprüft (Diagnose der Ansteuerung)
 
-Was die **Diagnose der Ansteuerung** (Einstellungen → System, seit 2.1.70)
-an echten Anlagen gemessen hat: Jeder Befehl wird geschrieben,
+Was die **Diagnose der Ansteuerung** (Einstellungen → System → Ansteuerung
+prüfen, ab Version 2.1.70) an echten Anlagen gemessen hat: Jeder Befehl wird geschrieben,
 zurückgelesen und auf seine Wirkung an Batterie- und Netzleistung geprüft.
 Manches lässt sich nur zu bestimmten Zeiten prüfen. Das Ladelimit braucht
 eine Batterie, die gerade aus PV lädt. Der Entladedeckel und die Netzladung
@@ -81,7 +89,7 @@ Wirkung aber noch nicht in jedem Schritt zu sehen · ✗ = Problem gefunden ·
 | **Huawei SUN2000** | ◐ ¹ | ✓ | ✓ | ✓ | ✓ |
 | **Kostal Plenticore** | ✓ | ✓ | ✓ | ◐ ² | ✓ |
 | **Sigenergy SigenStor** | ✓ | ✓ | ✓ | ◐ ² | ✓ |
-| **SMA Smart Energy** | ✓ | ✓ | ✓ | ◐ ² | ✓ |
+| **SMA Smart Energy** | ✓ ³ | ✓ | ✓ | ◐ ² | ✓ |
 | **SolaX Gen4** | ✓ | ✓ | ✓ | ✓ | ✓ |
 | **Victron ESS** | ✗ ⁴ | ✓ | ✓ | ◐ ⁵ | ✓ |
 
@@ -92,10 +100,9 @@ Stand 06.11.2026, je eine Anlage, Läufe mittags und abends. Ladelimit heißt
 2. Halten wirkt. 0,5 kW und das Aufheben waren noch nicht zu sehen, dafür
    muss die Batterie deutlich über 0,5 kW ins Haus liefern (Hausverbrauch
    über 1 kW).
-3. (erledigt 06.11.2026) Mittagslauf mit PV-Überschuss: 0 kW nahm die
-   Batterie von 1,8 auf 0 kW, die Einspeisung stieg auf 1,9 kW; 1 kW ließ
-   sie mit 1,1 kW laden. Den Wert liest der SMA-Treiber nicht vom Gerät
-   zurück — belegt ist das Ladelimit über die gemessene Wirkung.
+3. Den geschriebenen Wert liest der Optimizer bei SMA nicht vom Gerät
+   zurück — belegt ist das Ladelimit über die gemessene Wirkung (0 kW nahm
+   die Batterie von 1,8 auf 0 kW, 1 kW ließ sie mit 1,1 kW laden).
 4. Der DVCC-Ladestrom stand auf 0 A (korrekt zurückgelesen), die Batterie
    lud aber weiter. Der Test lief komplett in einem aktiven
    BatteryLife-Ladeplan des GX-Geräts, der vermutlich das Limit übersteuert.
@@ -128,11 +135,12 @@ hart stoppen, nach 5 Minuten prüfen, ob die Batterie wieder lädt).
 Ladepunkt im Model 124 (`InWRte` = +x, `OutWRte` = −x, `StorCtl_Mod` = 3) mit
 `ChaGriSet` = 1. Den Vorwert von `ChaGriSet` sichert der Treiber und schreibt
 ihn bei jeder Freigabe zurück; den Ziel-Ladestand kennt der Gen24 fürs Laden
-nicht, der Treiber liest `ChaState` und gibt am Ziel frei. **Noch nicht am
-Gerät geprüft:** ob `ChaGriSet` allein reicht oder im Webinterface zusätzlich
-das Laden aus dem Netz erlaubt sein muss, ob die Ladeleistung bei
-schwankender PV hält, und ob die Freigabe sauber in den Automatikbetrieb
-zurückführt.
+nicht, der Treiber liest `ChaState` und gibt am Ziel frei. Die Diagnose hat
+an einer Anlage gezeigt, dass die Batterie so aus dem Netz lädt. **Noch
+offen:** ob `ChaGriSet` allein reicht oder im Webinterface zusätzlich das
+Laden aus dem Netz erlaubt sein muss, und ob die Ladeleistung bei
+schwankender PV hält.
+
 Guide: [fronius.md](guides/fronius.md)
 
 ### Huawei SUN2000
@@ -142,10 +150,13 @@ Steuerung über die [Huawei Solar](https://github.com/wlcrs/huawei_solar)
 Integration. Direkte Anbindung an Wechselrichter/Dongle oder über das
 EMMA-Energiemanagement (`sensor.emma_*`-Sensoren, Netz-Vorzeichen wird
 automatisch korrigiert).
+
 **Beta: Batterie aus dem Netz laden** (Expertenmodus):
 Zwangsladung über `forcible_charge_soc` mit Leistung und Ziel-Ladestand aus
-dem Fahrplan. Am Gerät geprüft (Traun, 12.10.2026): lädt auch mit
-ausgeschaltetem „Laden aus dem Netz“, 3 s nach dem Befehl. Beschreibung: [tarife.md](guides/tarife.md).
+dem Fahrplan. Am Gerät geprüft (12.10.2026): lädt auch mit ausgeschaltetem
+„Laden aus dem Netz“, 3 s nach dem Befehl. Beschreibung der Funktion:
+[Batterie aus dem Netz laden](guides/netzladen.md).
+
 Guide: [huawei.md](guides/huawei.md) · [Akkukapazität-Sensor](guides/capacity_sensor.md)
 
 ### Kostal Plenticore
@@ -154,15 +165,15 @@ Guide: [huawei.md](guides/huawei.md) · [Akkukapazität-Sensor](guides/capacity_
 Batterie-Steuerregister), Sensordaten über die native
 [Kostal Plenticore](https://www.home-assistant.io/integrations/kostal_plenticore/)
 Integration (REST). Die Umstellung der Batteriesteuerung auf „Extern über
-Protokoll (Modbus TCP)" liegt im Servicemenü und erfordert einen
+Protokoll (Modbus TCP)“ liegt im Servicemenü und erfordert einen
 **Installateur-Login**. Kostal erwartet zyklische Steuerbefehle (Watchdog):
 Fällt Home Assistant aus, kehrt der Wechselrichter zur internen Automatik
-zurück. Die Steuerregister sind flüchtig (RAM) — kein NVRAM-Verschleiß.
-Fahrplan-Steuerung seit 2.1.1-dev9: Ladeblockierung, Entladung und
-Stopp sind am Gerät verifiziert (1.x-Reihe, 19.08.2026). Die Kodierung von
+zurück. Die Steuerregister sind flüchtig (RAM) — häufiges Schreiben nutzt
+den Speicher nicht ab. Ladeblockierung, Entladung und Stopp sind am Gerät
+verifiziert. Die Kodierung von
 Register 1038 für Teil-Ladelimits prüft der Treiber beim ersten Wert selbst
-nach und meldet eine Abweichung im Protokoll. **Feldbefund Ansfelden
-(22./25.09.2026):** Ein 1034-Sollwert von 0 W hält, solange *irgendein*
+nach und meldet eine Abweichung im Protokoll. **Befund an einer Anlage
+(September 2026):** Ein 1034-Sollwert von 0 W hält, solange *irgendein*
 Steuerregister geschrieben wird — auch der 1038-Keepalive eines Ladelimits.
 Folgte auf „Normalbetrieb“ ein Ladelimit, stand die Batterie stundenlang.
 Seitdem schreibt der Treiber 1034 nur nach einer echten Entladung und
@@ -191,14 +202,14 @@ Rückfall zwischen Ziel und Stillstand.
 **Österreich: Gradientensperre.** Nach jeder Netzzuschaltung ist 1034 rund
 10 Minuten gesperrt (Kostal-Spezifikation, Fußnote 7) — Entladung und
 Netzladung kommen in dieser Zeit mit dem Grund „1034 gesperrt (Gradient …)“
-zurück, der Executor versucht es gebremst erneut. 1038 und 1040 sind nicht
+zurück, die Steuerung versucht es in wachsenden Abständen erneut. 1038 und 1040 sind nicht
 betroffen.
 
-**Noch nicht am Gerät geprüft** (auch nicht in Ansfelden):
+**Über die Diagnose oben hinaus noch offen:**
 - Netzladung: lädt 1034 = −1000 W nachts (ohne PV) 5 Minuten lang wirklich
   1 kW aus dem Netz?
 - Deckel: hält 1040 = 1000 W nachts bei mehr als 1 kW Hauslast die Batterie
-  bei 1 kW? Belegt ist bisher nur 1040 = 0 (aus evcc). Und: setzt der
+  bei 1 kW? Belegt ist bisher nur 1040 = 0. Und: setzt der
   Watchdog-Rückfall 1040 zurück oder bleibt der Wert stehen?
 - Deckel 1040 allein (ohne 1034) nachts mit Hauslast: Bleibt der
   Eigenverbrauch normal, oder steht die Batterie?
@@ -212,16 +223,16 @@ Guide: [kostal.md](guides/kostal.md)
 **Freigegeben.** SigenStor-Anlagen (EC-/CMU-Serie) ab Firmware
 SPC109, Steuerung über die HACS-Integration
 [Sigenergy Local Modbus](https://github.com/TypQxQ/Sigenergy-Local-Modbus)
-(Domain `sigen`) — Remote EMS per Schalter, Auswahl und Zahlen-Entitäten,
-kein eigenes Modbus. Eine Verbindung steuert die ganze Anlage, auch mit
-mehreren Wechselrichtern; alle Sensoren kommen in kW vom Gerät „Sigen Plant",
+— Remote EMS per Schalter, Auswahl und Zahlen-Entitäten, keine eigene
+Modbus-Verbindung. Eine Verbindung steuert die ganze Anlage, auch mit
+mehreren Wechselrichtern; alle Sensoren kommen in kW vom Gerät „Sigen Plant“,
 die Kapazität als Sensor.
 
 **Steuerentitäten ab Werk deaktiviert:** Die Integration legt alle
 Schreib-Entitäten deaktiviert an. Der Einrichtungsassistent liest ihren
-Zustand aus der Entity-Registry und lässt erst weiter, wenn die vier
+Zustand aus und lässt erst weiter, wenn die vier
 Pflicht-Entitäten aktiv sind. Die Modus-Auswahl ist zudem nur verfügbar,
-solange der Schalter „Remote EMS" an ist — der Treiber schaltet ein, wartet
+solange der Schalter „Remote EMS“ an ist — der Treiber schaltet ein, wartet
 auf die Auswahl und setzt dann den Modus (Home Assistant überspringt
 Service-Aufrufe an nicht verfügbare Entitäten stillschweigend).
 
@@ -229,8 +240,8 @@ Service-Aufrufe an nicht verfügbare Entitäten stillschweigend).
 > **Kein geräteseitiges Failsafe.** Die Sigenergy-Modbus-Spezifikation kennt
 > weder Watchdog noch Rückfallzeit. Ein Befehl läuft am Gerät weiter, bis er
 > zurückgenommen wird — deshalb ist die Freigabe hier das Ausschalten des
-> Remote EMS, und die Integration gibt bei „Aus", fehlendem Plan und Unload
-> immer aktiv frei. Nach einem harten Absturz von Home Assistant bleibt der
+> Remote EMS, und die Steuerung gibt bei „Aus“, bei fehlendem Plan und beim
+> Entladen der Integration immer aktiv frei. Nach einem harten Absturz von Home Assistant bleibt der
 > letzte Befehl stehen.
 
 Ladelimit: Der Modus bleibt „Maximum Self Consumption“, geschrieben wird nur
@@ -244,29 +255,28 @@ nicht.
 **Lade- und Entladelimit wirken global.** Laut Spezifikation V2.9 gelten
 „ESS Max Charging Limit“ (40032) und „ESS Max Discharging Limit“ (40034) in
 jedem Betriebsmodus — auch nach dem Ausschalten des Remote EMS im eigenen EMS
-des Geräts. Bis 2.1.62 blieben sie bei der Freigabe stehen (ein Ladelimit 0
-hätte das Laden weiter gesperrt). Seitdem setzt jede Freigabe beide auf die
+des Geräts. Deshalb setzt jede Freigabe (seit Version 2.1.63) beide auf die
 Nennleistung zurück, bevor Remote EMS ausgeht, und jeder Befehl stellt das
 Limit, das er nicht braucht, ebenfalls auf die Nennleistung. Findet die
 Freigabe Remote EMS schon ausgeschaltet vor, setzt sie nur zurück, was
 nachweislich vom Optimizer stammt — ohne Remote EMS einzuschalten: einen Wert,
-den der Treiber selbst geschrieben und gemerkt hat (Store
-`eeg_energy_optimizer.sigen_limits`), oder ohne Merker ein Limit von höchstens
-0,01 kW (unsere Signatur: ein Ladelimit 0 aus der Zeit bis 2.1.62, ein
+den der Treiber selbst geschrieben und sich gemerkt hat, oder — ohne
+gemerkten Wert — ein Limit von höchstens 0,01 kW (so klein schreibt es nur
+der Optimizer: ein Ladelimit 0 aus der Zeit bis 2.1.62 oder ein
 Entladedeckel „halten“, nach dem jemand Remote EMS von Hand ausgeschaltet hat).
 Ein Limit, das der Betreiber selbst gesetzt hat, bleibt stehen. Ohne Sensor
 „ESS Rated Charging/Discharging Power“ ist „zu niedrig“ nicht entscheidbar —
-dann setzt der Treiber bei ausgeschaltetem Remote EMS nur die Signatur zurück
-(auf das Maximum der Zahl-Entität) und meldet das Fehlen einmal im Log; lehnt
+dann setzt der Treiber bei ausgeschaltetem Remote EMS nur ein solches
+Kleinst-Limit zurück (auf das Maximum der Zahl-Entität) und meldet das Fehlen einmal im Log; lehnt
 das Gerät das Maximum ab, scheitert die Freigabe mit dem Grund
 „Nennleistungs-Sensor fehlt“ — dann die beiden Sensoren aktivieren. Scheitert
 nach einem Moduswechsel nur das Zurücksetzen des anderen Limits, gilt der
-Befehl trotzdem (der Executor muss eine laufende Entladung kennen) und das
+Befehl trotzdem (die Steuerung muss eine laufende Entladung kennen) und das
 Limit wird nachgeholt. Offen am Gerät: ob die Limits nach dem Ausschalten
 wirklich auf der Nennleistung stehen.
 
-**Entladedeckel der Spitzenkappung und Netzladen (Beta, am Gerät nicht
-geprüft).** Der Deckel ist das Entladelimit (40034) im Modus „Maximum Self
+**Entladedeckel der Spitzenkappung und Netzladen (Beta, am Gerät erst kurz
+geprüft — siehe Tabelle oben).** Der Deckel ist das Entladelimit (40034) im Modus „Maximum Self
 Consumption“, neben einem laufenden Ladelimit; „halten“ schreibt der Treiber
 als 0,01 kW, weil das Gerät eine 0 laut Maintainer der Integration oft als
 „nicht gesetzt“ liest. Netzladen nutzt „Command Charging (PV First)“ mit dem
@@ -291,6 +301,7 @@ Am Gerät zu prüfen, bevor die Beta-Funktionen als erprobt gelten:
    Überschuss — ins Haus, ins Netz oder wird er abgeregelt?
 4. Stehen Lade- und Entladelimit nach dem Ausschalten des Remote EMS auf der
    Nennleistung?
+
 Guide: [sigenergy.md](guides/sigenergy.md)
 
 ### SMA Smart Energy
@@ -303,12 +314,11 @@ CmpBMS-Register), Sensordaten über die native
 SMA-Webinterface — kein Grid-Guard-Code nötig. Watchdog wie bei Kostal, die
 Steuerregister sind flüchtige Sollwerte. Bei vorhandenem Sunny Home Manager
 2.0 muss dessen prognosebasiertes Laden deaktiviert werden.
-Fahrplan-Steuerung seit 2.1.1-dev12: Ladeblockierung, Netz-
-Sollwert und Stopp sind am Gerät verifiziert (1.x-Reihe, STP10.0-3SE-40).
+Ladeblockierung, Netz-Sollwert und Stopp sind am Gerät verifiziert
+(STP10.0-3SE-40).
 Besonderheit: Die Entladung ist ein **Netz-Sollwert** (GridWSpt) — der
 Wechselrichter legt die Hauslast selbst obendrauf, deshalb gibt die
-Steuerung hier die geplante Einspeisung vor statt der Batterieleistung
-(`discharge_is_grid_setpoint`).
+Steuerung hier die geplante Einspeisung vor statt der Batterieleistung.
 
 **Beta: Batterie aus dem Netz laden** (Expertenmodus): derselbe
 CmpBMS-Block mit Betriebsart 2289 („Laden“), minimaler und maximaler
@@ -320,17 +330,14 @@ reagiert dazwischen auf jede Änderung des SOC-Sensors; am Ziel geht es
 zurück in den Normalbetrieb. Scheitert diese Freigabe, wiederholt der
 Keepalive nur noch sie — auch wenn 30845 knapp unter dem Ziel steht, das der
 Sensor schon gemeldet hat; den Ladeblock (und damit den Watchdog) erneuert er
-nicht mehr. **Noch nicht am Gerät geprüft:** ob 2289 mit gleicher minimaler
-und maximaler Ladeleistung tatsächlich aus dem Netz lädt (eine Forennotiz
-spricht von „nur bei Einspeisung am Netzanschlusspunkt“, vermutlich nur mit
-minimaler Ladeleistung 0), ob die minimale Ladeleistung als erzwungene
-Leistung wirkt, ob sich Sunny Boy Storage (AC-gekoppelt) und Sunny
+nicht mehr. Die Diagnose hat an einer Anlage gezeigt, dass die Batterie so
+aus dem Netz lädt. **Noch offen:** ob sich Sunny Boy Storage (AC-gekoppelt) und Sunny
 Tripower / Sunny Boy Smart Energy dabei gleich verhalten, und ob Register
 30845 und der SOC-Sensor in Home Assistant denselben Ladestand zeigen —
-laufen sie auseinander, endet die Ladung zu früh oder zu spät, und die
-Telemetrie meldet eine Netzladung ohne Wirkung (`guard_wirkung`), die keine
-ist. Mit Sunny Home
+laufen sie auseinander, endet die Ladung zu früh oder zu spät, und der
+Optimizer meldet eine Netzladung ohne Wirkung, die keine ist. Mit Sunny Home
 Manager 2.0: Firmware ab 2.15.5, „Prognosebasiertes Laden“ aus.
+
 Guide: [sma.md](guides/sma.md)
 
 ### SolaX Gen4+
@@ -343,9 +350,8 @@ Integration (RemoteControl Mode 1).
 (`remotecontrol_duration`), den die SolaX-Modbus-Integration 600 s lang selbst
 wiederholt (`remotecontrol_autorepeat_duration`). Seit etwa solax_modbus
 2026.10 schreibt die Integration bei Ablauf dieser Wiederholung ausdrücklich
-„Disabled" — der Treiber löst den Befehl deshalb alle 240 s selbst erneut
-aus, solange er läuft (bis 2.1.62 nicht: Mit den damaligen 60 s Wiederholung
-endete eine geplante Entladung nach etwa einer Minute). Fällt Home Assistant
+„Disabled“ — der Treiber löst den Befehl deshalb alle 240 s selbst erneut
+aus, solange er läuft. Fällt Home Assistant
 aus, fehlen beide Wiederholungen, und der Befehl endet am Gerät spätestens
 300 s nach dem letzten Schreiben. Das Ladelimit dagegen ist ein
 Ladestrom (`battery_charge_max_current`) ohne Rückfallzeit: Nach einem harten
@@ -363,14 +369,11 @@ welchen.
 
 **Gen6 ohne Mode 1:** Gen6 kennt RemoteControl Mode 1 nicht. Dort wirkt nur
 das Ladelimit (`battery_charge_max_current`); Zwangsentladung und Netzladen
-nicht. Fehlen die Mode-1-Entitäten, meldet der Treiber
-`supports_forced_discharge = False`: Der Plan rechnet zwar weiter mit
-Einspeisung, die Steuerung gibt in diesen Slots aber frei, statt eine
-Zwangsentladung zu befehlen (bis 2.1.63 schrieb der Treiber an Entitäten, die
-es nicht gibt, und meldete Erfolg; danach scheiterte jede geplante Entladung
-mit „Mode 1 nicht verfügbar“ — Schreibbremse und tägliche
-`inverter_write`-Telemetrie). Netzladen bietet der Treiber nicht an —
-der Reiter **Netzladen** erscheint im Panel trotzdem, wirkt aber nicht. Ob
+nicht. Fehlen die Mode-1-Entitäten, erkennt der Treiber das: Der Plan
+rechnet zwar weiter mit Einspeisung, die Steuerung gibt in diesen
+Viertelstunden aber frei, statt eine Zwangsentladung zu befehlen. Netzladen
+bietet der Treiber nicht an —
+der Tab **Netzladen** erscheint im Panel trotzdem, wirkt aber nicht. Ob
 Gen6 eine Zwangsentladung auf anderem Weg kann, ist am Gerät nicht geklärt.
 
 **Ladelimit in Ampere:** SolaX begrenzt die Ladung über einen Strom, der
@@ -407,26 +410,30 @@ Guide: [solax.md](guides/solax.md)
 dreiphasig, Cerbo GX MK2, drei MPPT-Laderegler, Pytes-Batterie,
 Netzzähler). Steuerung und Messwerte über die in Home Assistant eingebaute
 Integration [Victron GX](https://www.home-assistant.io/integrations/victron_gx/)
-(Domain `victron_gx`, MQTT im Heimnetz, ab Home Assistant 2026.5) — keine
-HACS-Integration, kein eigenes Modbus. Am GX-Gerät muss MQTT eingeschaltet
+(MQTT im Heimnetz, ab Home Assistant 2026.5) — keine HACS-Integration,
+keine eigene Modbus-Verbindung. Am GX-Gerät muss MQTT eingeschaltet
 sein; Venus OS ab 3.31 empfohlen.
 
 Ladelimit = DVCC „Max. Ladestrom“ (Leistung ÷ Batteriespannung, gilt für
 Multiplus und Laderegler zusammen), Entladung = ESS-Netzsollwert negativ.
 Wie bei SMA ist die Entladung ein **Netz-Sollwert** — der Multiplus legt die
-Hauslast selbst obendrauf, die Steuerung gibt die geplante Einspeisung vor
-(`discharge_is_grid_setpoint`). Beide Werte (und der Entladedeckel, unten) sind gespeicherte Einstellungen
+Hauslast selbst obendrauf, die Steuerung gibt die geplante Einspeisung vor.
+Beide Werte (und der Entladedeckel, unten) sind gespeicherte Einstellungen
 des GX-Geräts: Der Wert vor dem ersten Eingriff wird gesichert und bei der
 Freigabe zurückgeschrieben, auch über einen Neustart hinweg.
 
 Der Einrichtungsassistent prüft die GX-Einstellungen über die Integration
-und lässt erst weiter, wenn ESS-Modus „Optimiert“, Dynamic ESS aus,
-DVCC an und die Einspeisegrenze nicht begrenzt oder mindestens 100 W ist
-(eingeschaltetes **Geplantes Laden** ist eine rote Warnung, die sich mit
-„Trotzdem weitermachen“ übergehen lässt),
-Netzsollwert, DVCC-Ladestrom und Batteriespannung in Home Assistant aktiv sind und der
-Ladestrom nicht auf −1 steht, wo die Integration −1 nicht zurückschreiben kann
-(ältere Stände, Bereich 0–100 A).
+und lässt erst weiter, wenn alles Folgende stimmt:
+
+- ESS-Modus „Optimiert“, Dynamic ESS aus, DVCC an
+- Einspeisegrenze nicht begrenzt oder mindestens 100 W
+- Netzsollwert, DVCC-Ladestrom und Batteriespannung sind in Home Assistant
+  aktiv
+- Der Ladestrom steht nicht auf −1, wenn die Integration −1 nicht
+  zurückschreiben kann (ältere Stände, Bereich 0–100 A)
+
+Eingeschaltetes **Geplantes Laden** ist eine rote Warnung, die sich mit
+„Trotzdem weitermachen“ übergehen lässt.
 
 > [!WARNING]
 > **Kein geräteseitiges Failsafe.** Netzsollwert und Ladestrom haben am
@@ -454,18 +461,16 @@ Offen:
 - Wie schnell kommen Messwerte und Befehle über MQTT an?
 - Die Feldtest-Anlage hat „Geplantes Laden“ eingeschaltet (drei
   Zeitfenster täglich). Der Assistent warnt, lässt aber weiter; in den
-  Zeitfenstern wirkt der Fahrplan nicht. Zu klären, ob der Betreiber es
-  aufgibt.
+  Zeitfenstern wirkt der Fahrplan nicht.
 - Freigabe beim Start, Failsafe, Not-Aus und Wirkungskontrolle am Gerät
-  (Checkliste in `docs/DEVELOPMENT.md`).
+  (Prüfliste in [DEVELOPMENT.md](DEVELOPMENT.md)).
 - Netzladung (Beta): Lädt die Batterie mit DVCC-Deckel und positivem
   Netzsollwert PV zuerst, und hält die Nachführung (alle 30 s, Batterie
   0,2 kW unter dem Deckel) den Bezug so, dass die PV nicht abgeregelt wird?
-
 - Spitzenkappung (Beta): Welchen Wertebereich meldet die Integration für
   „Max. Wechselrichterleistung“ auf der Feldtest-Anlage, und ist −1
   schreibbar? Hält der Multiplus die Batterie bei einem Deckel knapp über
-  der DC-PV wirklich (folgt hub4control), und reicht die Nachführung der
+  der DC-PV wirklich, und reicht die Nachführung der
   DC-PV alle 30 s, ohne die Laderegler abzuregeln?
 - Laut ESS-Handbuch (§ 4.3.5) ist der DVCC-Ladestromdeckel **inaktiv**,
   solange „DC-gekoppelte PV – Überschuss einspeisen“ an ist — der Assistent
@@ -482,8 +487,9 @@ Treiber schreibt Deckel + gemessene DC-PV + Verluste (5 % und 50 W) und
 führt das alle 30 s an der DC-PV nach — asymmetrisch, weil jede Änderung im
 Einstellungsspeicher des GX landet: steigende DC-PV ab 200 W sofort (sonst
 Netzbezug, auch mit leerem Vorrat), fallende erst nach vier Takten mit
-Überhang und nur aus einem Schreibvorrat (5, einer je Minute nach). Befehle
-des Executors gehen immer durch. Ehrlich gerechnet: Senken im Mittel
+Überhang und nur aus einem Schreibvorrat (5 Schreibvorgänge, je Minute
+kommt einer nach). Befehle der Steuerung gehen immer durch. Das heißt:
+Senken im Mittel
 höchstens einmal je Minute, jedes Anheben folgt einem Senken oder echtem
 PV-Zuwachs — bei Wolken also bis zu etwa zwei Schreibvorgänge je Minute,
 sonst weit weniger. Fehlt die DC-PV kurz (MQTT-Aussetzer), gilt bis zu
@@ -501,16 +507,18 @@ Eingriffswert, und auch der nur, bis das Echo des zurückgeschriebenen
 Werts ankommt — sonst gälte nach Tagen fast jeder Wert als eigen, und eine
 Änderung des Betreibers am GX würde still überschrieben. Scheitert das
 Aufheben des Deckels, gelten Freigabe und Entladung trotzdem, der Vorwert
-bleibt für den nächsten Versuch, und der Deckel folgt weiter der DC-PV. Auch dieser Deckel hat
-keine Rückfallzeit: Bleibt Home Assistant stehen, bleibt er stehen — die
+bleibt für den nächsten Versuch, und der Deckel folgt weiter der DC-PV. Auch
+dieser Deckel hat keine Rückfallzeit: Bleibt Home Assistant stehen, bleibt er stehen — die
 Freigabe beim Start, „Aus“ und das Entladen der Integration heben ihn auf.
 Fehlt die Entität, kappt die Spitzenkappung nur über Verbraucher. Kann die
 Integration −1 nicht schreiben (ältere Stände, Bereich 0–100), gibt der
 Assistent einen Hinweis, und es bleibt ebenfalls bei den Verbrauchern.
 
-Batterie aus dem Netz laden (Beta) geht wie bei Huawei: DVCC-Ladestrom als
-Ladeleistung, dazu ein positiver Netzsollwert, den der Treiber an der
-Messung nachführt. Die Kapazität liefert Victron nur
-in Ah, sie wird im Assistenten in kWh von Hand eingetragen.
+**Batterie aus dem Netz laden (Beta):** DVCC-Ladestrom als Ladeleistung,
+dazu ein positiver Netzsollwert, den der Treiber an der Messung nachführt.
+
+Die Kapazität liefert Victron nur in Ah, sie wird im Assistenten in kWh von
+Hand eingetragen.
+
 Guide: [victron.md](guides/victron.md) · Vorbereitung:
 [installation/victron.md](installation/victron.md)

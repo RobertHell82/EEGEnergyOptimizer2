@@ -34,24 +34,24 @@
 <h3>3. HACS-Integration installieren</h3>
 <p><em><strong>Voraussetzung:</strong> <a href="https://hacs.xyz/">HACS</a> (Zusatz-Store für Home Assistant) muss installiert sein.</em></p>
 <ol>
-<li>Gehe zu <strong>HACS</strong> und suche nach <strong>„Sigenergy"</strong>.<br>
+<li>Gehe zu <strong>HACS</strong> und suche nach <strong>„Sigenergy“</strong>.<br>
    <em>Repository: <code>TypQxQ/Sigenergy-Local-Modbus</code></em></li>
 <li>Installiere die Integration und <strong>starte Home Assistant neu</strong>.</li>
 </ol>
 <h3>4. Integration konfigurieren</h3>
 <ol>
 <li><strong>Einstellungen → Geräte &amp; Dienste → Integration hinzufügen</strong></li>
-<li>Suche nach <strong>„Sigenergy ESS"</strong>.</li>
+<li>Suche nach <strong>„Sigenergy ESS“</strong>.</li>
 <li>Gib die <strong>IP-Adresse</strong> des Wechselrichters ein, Port <strong>502</strong>.</li>
 <li>Die Anlagen-Adresse (Plant-ID) bleibt auf <strong>247</strong> — das ist die Adresse für die ganze Anlage.</li>
 </ol>
-<p>Danach gibt es mehrere Geräte: <strong>„Sigen Plant"</strong> (die Anlage), „Sigen Inverter" (je Wechselrichter), „Sigen Inverter PV1…" (Strings) und ggf. ein DC-Ladegerät. <strong>Der Optimizer arbeitet mit „Sigen Plant".</strong></p>
+<p>Danach gibt es mehrere Geräte: <strong>„Sigen Plant“</strong> (die Anlage), „Sigen Inverter“ (je Wechselrichter), „Sigen Inverter PV1…“ (Strings) und ggf. ein DC-Ladegerät. <strong>Der Optimizer arbeitet mit „Sigen Plant“.</strong></p>
 <h3>5. Steuerentitäten aktivieren — Pflicht</h3>
 <p>Die Integration legt <strong>alle Steuerentitäten ausgeschaltet (deaktiviert)</strong> an. Ohne die vier unten kann der Optimizer nichts steuern, und der Assistent lässt dich nicht weiter.</p>
 <ol>
 <li><strong>Einstellungen → Geräte &amp; Dienste → Sigenergy ESS</strong></li>
-<li>Öffne das Gerät <strong>„Sigen Plant"</strong>.</li>
-<li>Klicke in der Entitäten-Liste auf <strong>„+ x Entitäten sind deaktiviert"</strong>.</li>
+<li>Öffne das Gerät <strong>„Sigen Plant“</strong>.</li>
+<li>Klicke in der Entitäten-Liste auf <strong>„+ x Entitäten sind deaktiviert“</strong>.</li>
 <li>Aktiviere die Entitäten aus der Tabelle unten, eine nach der anderen: Entität anklicken → Zahnrad → <strong>Aktiviert</strong> → <strong>Aktualisieren</strong>.</li>
 <li>Warte etwa 30 Sekunden, bis die Entitäten Werte zeigen.</li>
 </ol>
@@ -106,9 +106,9 @@
 </tr>
 </tbody>
 </table>
-<div class="guide-alert note"><p><strong>„Remote EMS Control Mode" zeigt „nicht verfügbar", solange der Schalter „Remote EMS" aus ist.</strong> Das ist normal. Der Optimizer schaltet ihn selbst ein, wenn er steuert, und wieder aus, wenn er freigibt.</p></div>
+<div class="guide-alert note"><p><strong>„Remote EMS Control Mode“ zeigt „nicht verfügbar“, solange der Schalter „Remote EMS“ aus ist.</strong> Das ist normal. Der Optimizer schaltet ihn selbst ein, wenn er steuert, und wieder aus, wenn er freigibt.</p></div>
 
-<div class="guide-alert caution"><p>Der Assistent zeigt im Schritt „Wechselrichter" den Zustand dieser Entitäten. Steht dort „deaktiviert" oder „nicht vorhanden": zuerst hier aktivieren, dann den Wechselrichter im Assistenten noch einmal anklicken.</p></div>
+<div class="guide-alert caution"><p>Der Assistent zeigt im Schritt „Wechselrichter“ den Zustand dieser Entitäten. Steht dort „deaktiviert“ oder „nicht vorhanden“: zuerst hier aktivieren, dann den Wechselrichter im Assistenten noch einmal anklicken.</p></div>
 
 <h3>6. Sensoren</h3>
 <p>Der Optimizer erkennt die <strong>Anlagen-Sensoren</strong> automatisch (alle in <strong>kW</strong>):</p>
@@ -148,18 +148,18 @@
 </tr>
 </tbody>
 </table>
-<p><em>Hast du das Gerät „Sigen Plant" umbenannt, heißen die Entitäten anders. Der Optimizer findet sie trotzdem über das Ende des Namens.</em></p>
+<p><em>Hast du das Gerät „Sigen Plant“ umbenannt, heißen die Entitäten anders. Der Optimizer findet sie trotzdem über das Ende des Namens.</em></p>
 <h3>7. Betriebsmodus der Anlage</h3>
-<p>Stelle die Anlage in der Sigen-App auf <strong>„Maximum Self Consumption"</strong> (Eigenverbrauch). Zeitpläne wie <strong>TOU</strong> oder <strong>Peak Shaving</strong> stören die Steuerung — ausschalten.</p>
-<p>Während der Optimizer steuert, ist der Schalter „Remote EMS" <strong>an</strong>. Gibt er frei (Modus „Aus", Neustart, kein Plan), schaltet er ihn <strong>aus</strong>, und die Anlage läuft in ihrem eigenen Modus weiter.</p>
-<div class="guide-alert warning"><p><strong>Nicht gleichzeitig eingreifen.</strong> Die MySigen-App und andere Steuerungen (z. B. evcc) schreiben dieselben Register. Änderst du während der Steuerung Werte in der App, überschreibst du den Optimizer — oder umgekehrt.</p></div>
+<p>Stelle die Anlage in der Sigen-App auf <strong>„Maximum Self Consumption“</strong> (Eigenverbrauch). Zeitpläne wie <strong>TOU</strong> (zeitabhängige Tarife) oder <strong>Peak Shaving</strong> (Spitzenkappung des Geräts) stören die Steuerung — ausschalten.</p>
+<p>Während der Optimizer steuert, ist der Schalter „Remote EMS“ <strong>an</strong>. Gibt er frei (Modus „Aus“, Neustart, kein Plan), schaltet er ihn <strong>aus</strong>, und die Anlage läuft in ihrem eigenen Modus weiter.</p>
+<div class="guide-alert warning"><p><strong>Nicht gleichzeitig eingreifen.</strong> Die Sigen-App und andere Steuerungen (z. B. evcc) schreiben dieselben Einstellungen. Änderst du während der Steuerung Werte in der App, überschreibst du den Optimizer — oder umgekehrt.</p></div>
 
 <h3>8. Prüfen</h3>
 <ol>
-<li>Unter <strong>Einstellungen → Integrationen</strong> zeigt Sigenergy ESS <strong>„geladen"</strong>.</li>
+<li>Unter <strong>Einstellungen → Geräte &amp; Dienste</strong> zeigt Sigenergy ESS <strong>„geladen“</strong>.</li>
 <li>Unter <strong>Entwicklerwerkzeuge → Zustände</strong> zeigt <code>sensor.sigen_plant_battery_state_of_charge</code> den Ladestand (0–100 %).</li>
 <li><code>switch.sigen_plant_remote_ems_controlled_by_home_assistant</code> existiert und steht auf <strong>aus</strong>.</li>
-<li>Kehre hierher zurück. Der Wechselrichter wird automatisch erkannt.</li>
+<li>Kehre in den Assistenten zurück. Der Wechselrichter wird automatisch erkannt.</li>
 </ol>
 <h3>Was der Optimizer am Gerät tut</h3>
 <table>
@@ -176,11 +176,11 @@
 </tr>
 <tr>
 <td><strong>Entladen ins Netz</strong></td>
-<td>Remote EMS an → „Command Discharging (PV First)" mit Entladelimit, das Ladelimit steht auf der Nennleistung. Bietet die Integration diesen Modus nicht an, „Command Discharging (ESS First)" — der regelt die PV während der Entladung ab</td>
+<td>Remote EMS an → „Command Discharging (PV First)“ mit Entladelimit, das Ladelimit steht auf der Nennleistung. Bietet die Integration diesen Modus nicht an, „Command Discharging (ESS First)“ — der regelt die PV während der Entladung ab</td>
 </tr>
 <tr>
 <td><strong>Freigabe</strong> (Normalbetrieb)</td>
-<td>„Maximum Self Consumption" → beide Limits auf die Nennleistung → Remote EMS <strong>aus</strong></td>
+<td>„Maximum Self Consumption“ → beide Limits auf die Nennleistung → Remote EMS <strong>aus</strong></td>
 </tr>
 <tr>
 <td><strong>Batterie hält die Spitzenreserve</strong> (Beta)</td>
@@ -194,9 +194,9 @@
 </table>
 <div class="guide-alert note"><p>Lade- und Entladelimit gelten am Gerät <strong>in jedem Modus</strong>, auch nachdem Remote EMS aus ist. Deshalb stellt der Optimizer beide bei der Freigabe auf die Nennleistung zurück — sonst bliebe zum Beispiel ein „Laden gesperrt“ stehen. Findet er „Remote EMS“ schon ausgeschaltet vor, setzt er nur zurück, was nachweislich von ihm stammt — einen Wert, den er selbst geschrieben hat, oder ein Limit von höchstens 0,01 kW. Ein Limit, das du selbst gesetzt hast, bleibt stehen.</p></div>
 
-<div class="guide-alert warning"><p><strong>Kein Sicherheitsnetz im Gerät.</strong> Anders als Fronius, Kostal oder SMA hat Sigenergy keine Rückfallzeit: Ein Befehl läuft weiter, bis er zurückgenommen wird. Der Optimizer gibt bei „Aus", bei fehlendem Plan und beim Neustart selbst frei. Stürzt Home Assistant <strong>hart</strong> ab (Stromausfall, eingefroren), bleibt der letzte Befehl stehen. Dann schalte „Remote EMS" in Home Assistant oder in der Sigen-App von Hand aus <strong>und stelle „ESS Max Charging Limit“ und „ESS Max Discharging Limit“ auf die Nennleistung</strong> — die Limits wirken auch bei ausgeschaltetem Remote EMS weiter. Läuft Home Assistant wieder, holt der Optimizer das bei der nächsten Freigabe selbst nach.</p></div>
+<div class="guide-alert warning"><p><strong>Kein Sicherheitsnetz im Gerät.</strong> Anders als Fronius, Kostal oder SMA hat Sigenergy keine Rückfallzeit: Ein Befehl läuft weiter, bis er zurückgenommen wird. Der Optimizer gibt bei „Aus“, bei fehlendem Plan und beim Neustart selbst frei. Stürzt Home Assistant <strong>hart</strong> ab (Stromausfall, eingefroren), bleibt der letzte Befehl stehen. Dann schalte „Remote EMS“ in Home Assistant oder in der Sigen-App von Hand aus <strong>und stelle „ESS Max Charging Limit“ und „ESS Max Discharging Limit“ auf die Nennleistung</strong> — die Limits wirken auch bei ausgeschaltetem Remote EMS weiter. Läuft Home Assistant wieder, holt der Optimizer das bei der nächsten Freigabe selbst nach.</p></div>
 
-<div class="guide-alert caution"><p><strong>Aus dem Netz laden ist Beta und am Sigenergy noch nicht erprobt.</strong> Das Gerät hört am Ziel-Ladestand nicht von selbst auf — das übernimmt Home Assistant. Stürzt Home Assistant während einer Netzladung ab, lädt die Anlage weiter, <strong>bis die Batterie voll ist</strong>, notfalls aus dem Netz. Dann „Remote EMS“ von Hand ausschalten und „ESS Max Charging Limit“ und „ESS Max Discharging Limit“ auf die Nennleistung stellen.</p></div>
+<div class="guide-alert caution"><p><strong>Aus dem Netz laden ist Beta und am Sigenergy erst kurz geprüft.</strong> Das Gerät hört am Ziel-Ladestand nicht von selbst auf — das übernimmt Home Assistant. Stürzt Home Assistant während einer Netzladung ab, lädt die Anlage weiter, <strong>bis die Batterie voll ist</strong>, notfalls aus dem Netz. Dann „Remote EMS“ von Hand ausschalten und „ESS Max Charging Limit“ und „ESS Max Discharging Limit“ auf die Nennleistung stellen.</p></div>
 
 <h3>Zu beachten</h3>
 <ul>
@@ -218,24 +218,24 @@
 <td>Local Modbus TCP nicht freigeschaltet (→ Abschnitt 2) oder IP falsch</td>
 </tr>
 <tr>
-<td><strong>Assistent meldet „Steuerentitäten deaktiviert"</strong></td>
-<td>Abschnitt 5 — die vier Pflicht-Entitäten aktivieren, dann Wechselrichter noch einmal anklicken</td>
+<td><strong>Assistent meldet „Diese Steuerentitäten sind noch deaktiviert oder fehlen“</strong></td>
+<td>Abschnitt 5 — die vier Pflicht-Entitäten aktivieren, dann den Wechselrichter im Assistenten noch einmal anklicken</td>
 </tr>
 <tr>
-<td><strong>„Remote EMS Control Mode" ist nicht verfügbar</strong></td>
-<td>Normal, solange „Remote EMS" aus ist</td>
+<td><strong>„Remote EMS Control Mode“ ist nicht verfügbar</strong></td>
+<td>Normal, solange „Remote EMS“ aus ist</td>
 </tr>
 <tr>
 <td><strong>Befehle ohne Wirkung</strong></td>
-<td>Sigen-App: EMS-Modus „Maximum Self Consumption", TOU/Peak Shaving aus; kein zweites Programm (evcc, App) gleichzeitig</td>
+<td>Sigen-App: EMS-Modus „Maximum Self Consumption“, TOU/Peak Shaving aus; kein zweites Programm (evcc, App) gleichzeitig</td>
 </tr>
 <tr>
 <td><strong>Netzleistung mit falschem Vorzeichen</strong></td>
-<td>Der Optimizer dreht das Vorzeichen selbst (positiv = Bezug). Bei Einspeisung muss <code>binary_sensor.sigen_plant_exporting_to_grid</code> „an" zeigen</td>
+<td>Der Optimizer dreht das Vorzeichen selbst (positiv = Bezug). Bei Einspeisung muss <code>binary_sensor.sigen_plant_exporting_to_grid</code> „an“ zeigen</td>
 </tr>
 <tr>
 <td><strong>Nach HA-Absturz läuft ein Befehl weiter</strong></td>
-<td>Schalter „Remote EMS (Controlled by Home Assistant)" von Hand ausschalten und „ESS Max Charging Limit“ / „ESS Max Discharging Limit“ auf die Nennleistung stellen</td>
+<td>Schalter „Remote EMS (Controlled by Home Assistant)“ von Hand ausschalten und „ESS Max Charging Limit“ / „ESS Max Discharging Limit“ auf die Nennleistung stellen</td>
 </tr>
 <tr>
 <td><strong>Batterie lädt oder entlädt nicht, obwohl Remote EMS aus ist</strong></td>

@@ -14,7 +14,7 @@ _**Modbus TCP** ist die Sprache, mit der Home Assistant im Heimnetz direkt mit d
 Die eingebaute Fronius-Integration liest die Sensoren (PV, Batterie, SOC, Netz).
 
 1. Home Assistant findet den Wechselrichter normalerweise **von selbst (Auto-Discovery)**.<br>
-   _Falls nicht: Einstellungen → Geräte & Dienste → Integration hinzufügen → „Fronius"_
+   _Falls nicht: Einstellungen → Geräte & Dienste → Integration hinzufügen → „Fronius“_
 2. Gib die IP-Adresse des Wechselrichters an.
 3. Im Fronius Web-Interface muss die **Solar API** aktiviert sein. Ab FW 1.14.1 ist sie das standardmäßig.
 
@@ -26,7 +26,7 @@ Der EEG Energy Optimizer steuert die Batterie über Modbus TCP (SunSpec Model 12
 2. **Communication → Modbus → Aktivieren**
 3. Mode: **TCP Server**
 4. SunSpec Model Type: **int + SF**<br>
-   _Wichtig: Nicht „float" wählen — die Register-Adressen sind dann andere!_
+   _Wichtig: Nicht „float“ wählen — die Register-Adressen sind dann andere!_
 5. Port: **502** (Standard)
 6. **Allow Control via Modbus: EIN**<br>
    _Ohne diese Einstellung lehnt der Wechselrichter alle Steuerbefehle ab!_
@@ -48,7 +48,7 @@ Der EEG Energy Optimizer steuert die Batterie über Modbus TCP (SunSpec Model 12
 
 ## 4. Prüfen
 
-1. Unter **Einstellungen → Integrationen** zeigt Fronius **„geladen"**.
+1. Unter **Einstellungen → Geräte & Dienste** zeigt Fronius **„geladen“**.
 2. Unter **Entwicklerwerkzeuge → Zustände** suchst du nach `power_photovoltaics` / `pv_leistung` und `state_of_charge` / `ladezustand`.
 3. Kehre in den Assistenten zurück. Die Sensoren werden automatisch erkannt.
 
@@ -73,7 +73,7 @@ Hier bleiben die meisten hängen. **„Weiter“** geht erst, wenn alle folgende
 | Problem | Lösung |
 |---|---|
 | **Modbus Connection refused** | Modbus TCP nicht aktiviert, falscher Port oder falsche IP → Schritt 2 wiederholen |
-| **Verbindung klappt, Steuerbefehle werden abgelehnt** | „Allow Control via Modbus" ist nicht EIN → Schritt 2, Punkt 6 |
-| **Alle Werte 0 oder unsinnig** | Falscher SunSpec-Modus → „int + SF" statt „float" einstellen |
+| **Verbindung klappt, Steuerbefehle werden abgelehnt** | „Allow Control via Modbus“ ist nicht EIN → Schritt 2, Punkt 6 |
+| **Alle Werte 0 oder unsinnig** | Falscher SunSpec-Modus → „int + SF“ statt „float“ einstellen |
 | **Keine Fronius-Sensoren in HA** | Fronius-Integration prüfen: Ist die Solar API im Web-Interface aktiviert? |
 | **Steuerung funktioniert manchmal nicht** | Scheduled Charging/Discharging im Web-Interface ausschalten (arbeitet gegen Modbus) |

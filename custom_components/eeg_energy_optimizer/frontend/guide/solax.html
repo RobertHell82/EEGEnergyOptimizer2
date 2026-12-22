@@ -31,7 +31,7 @@
 </tr>
 </tbody>
 </table>
-<div class="guide-alert note"><p>Bei Gen6 erscheint der Reiter <strong>Netzladen</strong> in den Einstellungen trotzdem — die Funktion wirkt dort aber nicht, der Optimizer plant keine Netzladung. Eine Zwangsentladung gibt es bei Gen6 nicht: Der Fahrplan rechnet zwar weiter mit Einspeisung aus der Batterie, in diesen Viertelstunden gibt der Optimizer den Wechselrichter aber frei — die Batterie bleibt im Automatikbetrieb und versorgt das Haus.</p></div>
+<div class="guide-alert note"><p>Bei Gen6 erscheint der Tab <strong>Netzladen</strong> in den Einstellungen trotzdem — die Funktion wirkt dort aber nicht, der Optimizer plant keine Netzladung. Eine Zwangsentladung gibt es bei Gen6 nicht: Der Fahrplan rechnet zwar weiter mit Einspeisung aus der Batterie, in diesen Viertelstunden gibt der Optimizer den Wechselrichter aber frei — die Batterie bleibt im Automatikbetrieb und versorgt das Haus.</p></div>
 
 <h3>2. Wechselrichter-Einstellungen</h3>
 <p>Stelle am Wechselrichter oder in der SolaX-App ein:</p>
@@ -57,7 +57,7 @@
 </tr>
 </tbody>
 </table>
-<div class="guide-alert warning"><p><strong>Wichtig:</strong> Der Work Mode darf <strong>NICHT</strong> auf „Feedin Priority" oder „Force Time Use" stehen! Der Optimizer steuert über Remote Control (Mode 1) und braucht dafür den Self Use Modus.</p></div>
+<div class="guide-alert warning"><p><strong>Wichtig:</strong> Der Work Mode darf <strong>NICHT</strong> auf „Feedin Priority“ oder „Force Time Use“ stehen! Der Optimizer steuert über Remote Control (Mode 1) und braucht dafür den Modus „Self Use“.</p></div>
 
 <h3>3. Verbindung zum Wechselrichter — was du brauchst</h3>
 <p>Home Assistant redet mit dem Wechselrichter über <strong>Modbus TCP</strong> im Heimnetz, nicht über die SolaX-Cloud. <em>Modbus TCP ist eine Sprache für Geräte im Netzwerk.</em> <strong>Nicht jeder Stick kann das</strong> — das ist der häufigste Grund, wenn die Einrichtung scheitert:</p>
@@ -87,24 +87,24 @@
 </tr>
 </tbody>
 </table>
-<p>Du brauchst außerdem die <strong>IP-Adresse</strong> (Adresse im Heimnetz) des Sticks bzw. Adapters. Sie steht in der Geräteliste deines Routers (z. B. FRITZ!Box: <em>Heimnetz → Netzwerk</em>). Stelle dort „immer dieselbe IP-Adresse zuweisen" ein, damit sie sich nicht ändert.</p>
+<p>Du brauchst außerdem die <strong>IP-Adresse</strong> (Adresse im Heimnetz) des Sticks bzw. Adapters. Sie steht in der Geräteliste deines Routers (z. B. FRITZ!Box: <em>Heimnetz → Netzwerk</em>). Stelle dort „immer dieselbe IP-Adresse zuweisen“ ein, damit sie sich nicht ändert.</p>
 <div class="guide-alert note"><p><strong>Welchen Stick hast du?</strong> Er steckt unten am Wechselrichter, das Modell steht auf dem Aufkleber. Im Zweifel schick uns ein Foto davon.</p></div>
 
 <h3>4. Integration installieren</h3>
-<p><strong>Erst prüfen, ob sie schon da ist:</strong> <strong>Einstellungen → Geräte &amp; Dienste</strong> → rechts unten <strong>„+ Integration hinzufügen"</strong> → <strong>„SolaX"</strong> eintippen. Erscheint <strong>„SolaX Inverter Modbus"</strong>, ist sie installiert — weiter mit Abschnitt 5.</p>
+<p><strong>Erst prüfen, ob sie schon da ist:</strong> <strong>Einstellungen → Geräte &amp; Dienste</strong> → rechts unten <strong>„+ Integration hinzufügen“</strong> → <strong>„SolaX“</strong> eintippen. Erscheint <strong>„SolaX Inverter Modbus“</strong>, ist sie installiert — weiter mit Abschnitt 5.</p>
 <p>Sonst installiere sie über HACS (Zusatz-Store für Home Assistant):</p>
 <p><em><strong>Voraussetzung:</strong> <a href="https://hacs.xyz/">HACS</a> muss installiert sein.</em></p>
 <ol>
-<li>Gehe zu <strong>HACS</strong> und suche nach <strong>„SolaX Inverter Modbus"</strong>.<br>
+<li>Gehe zu <strong>HACS</strong> und suche nach <strong>„SolaX Inverter Modbus“</strong>.<br>
    <em>Repository: <code>wills106/homeassistant-solax-modbus</code></em></li>
 <li>Installiere die Integration und <strong>starte Home Assistant neu</strong> (Einstellungen → oben rechts die drei Punkte → <strong>Neu starten</strong>).</li>
 </ol>
-<div class="guide-alert warning"><p>Ohne Neustart meldet Home Assistant beim Hinzufügen <strong>„Konfigurationsablauf konnte nicht geladen werden"</strong>. Dann neu starten und noch einmal versuchen.</p></div>
+<div class="guide-alert warning"><p>Ohne Neustart meldet Home Assistant beim Hinzufügen <strong>„Konfigurationsablauf konnte nicht geladen werden“</strong>. Dann neu starten und noch einmal versuchen.</p></div>
 
 <h3>5. Integration konfigurieren</h3>
 <ol>
-<li><strong>Einstellungen → Geräte &amp; Dienste → „+ Integration hinzufügen"</strong></li>
-<li>Suche nach <strong>„SolaX Inverter Modbus"</strong>.</li>
+<li><strong>Einstellungen → Geräte &amp; Dienste → „+ Integration hinzufügen“</strong></li>
+<li>Suche nach <strong>„SolaX Inverter Modbus“</strong>.</li>
 <li>Verbindungsart: <strong>TCP / Ethernet</strong></li>
 <li>Gib die <strong>IP-Adresse</strong> des Sticks bzw. Adapters ein (→ Abschnitt 3).</li>
 <li>Port: <strong>502</strong> (Standard für Modbus TCP), Modbus-Adresse: <strong>1</strong></li>
@@ -112,32 +112,32 @@
 </ol>
 <p>Bei einer Fehlermeldung: siehe <strong>Häufige Probleme</strong> unten.</p>
 <h3>6. Batterie-Kapazität</h3>
-<p>SolaX hat <strong>keinen Sensor für die Batteriekapazität</strong>. Du gibst sie später im Wizard von Hand ein (z. B. 5.8 kWh für eine T-BAT 5.8).</p>
+<p>SolaX hat <strong>keinen Sensor für die Batteriekapazität</strong>. Du gibst sie später im Assistenten von Hand ein (z. B. 5,8 kWh für eine T-BAT 5.8).</p>
 <h3>7. Zweiter Wechselrichter am Generator-Eingang</h3>
 <p>Hängt am SolaX-Hybrid ein <strong>zweiter Wechselrichter als Generator</strong> (z. B. eine bestehende PV-Anlage am Generator-/Meter-2-Eingang)? Dann zählt dessen Erzeugung <strong>nicht</strong> im normalen PV-Sensor (<code>sensor.solax_*solar_power</code>), sondern nur über <strong>Meter 2</strong>.</p>
 <p>Den Sensor dafür musst du erst aktivieren — er ist ab Werk <strong>deaktiviert</strong>:</p>
 <ol>
 <li><strong>Einstellungen → Geräte &amp; Dienste → SolaX Inverter Modbus</strong></li>
 <li>Klicke auf dein <strong>Wechselrichter-Gerät</strong>.</li>
-<li>Klicke in der Liste der Entitäten (einzelne Werte und Schalter) auf <strong>„+ x Entitäten sind deaktiviert"</strong>.</li>
-<li>Suche <strong>„Meter 2 Measured Power"</strong>.</li>
+<li>Klicke in der Liste der Entitäten (einzelne Werte und Schalter) auf <strong>„+ x Entitäten sind deaktiviert“</strong>.</li>
+<li>Suche <strong>„Meter 2 Measured Power“</strong>.</li>
 <li>Entität anklicken → Zahnrad → <strong>Aktiviert</strong> → <strong>Aktualisieren</strong></li>
 <li>Warte ca. 30 Sekunden, bis der Sensor Werte liefert.</li>
 </ol>
 <p><em>Der Sensor heißt meist <code>sensor.solax_inverter_meter_2_measured_power</code> (Prefix je Installation anders) und zeigt die Leistung in W.</em></p>
 <div class="guide-alert note"><p><strong>Voraussetzung:</strong> Meter 2 muss auch am Wechselrichter bzw. in der SolaX-App als Generator-/zweiter Zähler eingerichtet sein. Sonst zeigt der Sensor immer 0.</p></div>
 
-<p>Im Assistenten trägst du ihn im Feld <strong>„Zweiter PV-Sensor (optional)"</strong> ein. Das Feld gibt es nur im <strong>Expertenmodus</strong> (Schalter oben rechts im Assistenten). Es ist schon ausgefüllt, wenn der Sensor <strong>vor</strong> der Sensorerkennung aktiv war. Hast du ihn erst danach aktiviert, klicke auf <strong>„Erneut prüfen"</strong> oder trag ihn von Hand ein. Der Optimizer zählt diesen Wert zur PV-Leistung des Hybrid-Wechselrichters dazu.</p>
+<p>Im Assistenten trägst du ihn im Feld <strong>„Zweiter PV-Sensor (optional)“</strong> ein. Das Feld gibt es nur im <strong>Expertenmodus</strong> (Schalter oben rechts im Assistenten). Es ist schon ausgefüllt, wenn der Sensor <strong>vor</strong> der Sensorerkennung aktiv war. Hast du ihn erst danach aktiviert, klicke auf <strong>„Erneut prüfen“</strong> oder trag ihn von Hand ein. Der Optimizer zählt diesen Wert zur PV-Leistung des Hybrid-Wechselrichters dazu.</p>
 <div class="guide-alert warning"><p>Fehlt der Sensor, rechnet der Optimizer mit <strong>zu wenig PV-Leistung</strong>. Hausverbrauch und Fahrplan stimmen dann nicht.</p></div>
 
 <h3>8. Prüfen</h3>
 <ol>
-<li>Unter <strong>Einstellungen → Integrationen</strong> zeigt SolaX Inverter Modbus <strong>„geladen"</strong>.</li>
-<li>Unter <strong>Entwicklerwerkzeuge → Zustände</strong> zeigt <code>sensor.solax_*battery_capacity</code> den Ladestand (0–100%).</li>
+<li>Unter <strong>Einstellungen → Geräte &amp; Dienste</strong> zeigt SolaX Inverter Modbus <strong>„geladen“</strong>.</li>
+<li>Unter <strong>Entwicklerwerkzeuge → Zustände</strong> zeigt <code>sensor.solax_*battery_capacity</code> den Ladestand (0–100 %).</li>
 <li>Es gibt einen Button <code>button.solax_*remotecontrol_trigger*</code> (neuere Versionen hängen den Modus an, z. B. <code>…_remotecontrol_trigger_mode_1_7</code>). Dann ist Remote Control verfügbar.</li>
-<li>Kehre hierher zurück. Der Wechselrichter wird automatisch erkannt.</li>
+<li>Kehre in den Assistenten zurück. Der Wechselrichter wird automatisch erkannt.</li>
 </ol>
-<p><em><strong>Hinweis:</strong> Der Anfang der Entity-Namen ist je Installation anders (z. B. <code>solax_inverter_</code> statt <code>solax_</code>). Der Optimizer erkennt das automatisch.</em></p>
+<p><em><strong>Hinweis:</strong> Der Anfang der Entitätsnamen ist je Installation anders (z. B. <code>solax_inverter_</code> statt <code>solax_</code>). Der Optimizer erkennt das automatisch.</em></p>
 <h3>Häufige Probleme</h3>
 <table>
 <thead>
@@ -148,35 +148,35 @@
 </thead>
 <tbody>
 <tr>
-<td><strong>„Konfigurationsablauf konnte nicht geladen werden"</strong></td>
+<td><strong>„Konfigurationsablauf konnte nicht geladen werden“</strong></td>
 <td>Integration frisch installiert, aber Home Assistant nicht neu gestartet → neu starten (→ Abschnitt 4)</td>
 </tr>
 <tr>
-<td><strong>„Verbindung fehlgeschlagen" / Connection refused / Zeitüberschreitung</strong></td>
+<td><strong>„Verbindung fehlgeschlagen“ / Connection refused / Zeitüberschreitung</strong></td>
 <td>IP-Adresse falsch oder geändert → im Router nachsehen. Stimmt sie, kann der Stick vermutlich kein Modbus TCP (Pocket WiFi 2.0, alte 3.0-Firmware) → Abschnitt 3</td>
 </tr>
 <tr>
-<td><strong>SolaX taucht bei „Integration hinzufügen" nicht auf</strong></td>
+<td><strong>SolaX taucht bei „Integration hinzufügen“ nicht auf</strong></td>
 <td>Integration nicht installiert → Abschnitt 4</td>
 </tr>
 <tr>
-<td><strong>EEG-Assistent: „SolaX Modbus Integration muss zuerst installiert werden"</strong></td>
-<td>Erst die SolaX-Integration einrichten (Abschnitte 4–5), dann im Assistenten <strong>„Erneut prüfen"</strong></td>
+<td><strong>EEG-Assistent: „SolaX Inverter Modbus ist in Home Assistant noch nicht eingerichtet oder nicht verbunden“</strong></td>
+<td>Erst die SolaX-Integration einrichten (Abschnitte 4–5), dann im Assistenten <strong>„Erneut prüfen“</strong></td>
 </tr>
 <tr>
 <td><strong>Kein remotecontrol_trigger</strong></td>
-<td>Gen2/Gen3 oder X1 Fit (AC-coupled) → nicht unterstützt</td>
+<td>Gen2/Gen3 oder X1 Fit (AC-gekoppelt) → nicht unterstützt. Gen6 → nur das Ladelimit wirkt (Abschnitt 1)</td>
 </tr>
 <tr>
 <td><strong>Befehle ohne Wirkung</strong></td>
-<td>Work Mode „Self Use"? Night Charge und Smart Schedule aus?</td>
+<td>Work Mode „Self Use“? Night Charge und Smart Schedule aus?</td>
 </tr>
 <tr>
 <td><strong>Batterie lädt trotz Sperre</strong></td>
 <td>Lock State prüfen — Passwort <code>2014</code> zum Entsperren</td>
 </tr>
 <tr>
-<td><strong>Sensoren nachts „unavailable"</strong></td>
+<td><strong>Sensoren nachts „unavailable“</strong></td>
 <td>Normal — der Wechselrichter schläft (kein PV, keine Last)</td>
 </tr>
 <tr>

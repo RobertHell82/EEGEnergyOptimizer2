@@ -2,7 +2,7 @@
      Quelle: docs/guides/einspeisegrenze.md
      Neu generieren mit: python scripts/build_guides.py -->
 <h2 class="guide-title">Einspeisegrenze</h2>
-<p>Viele Netzbetreiber begrenzen, wie viel Leistung deine PV-Anlage ins Netz einspeisen darf (z. B. 4 kW). Normalerweise lädt die Batterie zuerst mit voller Leistung. Ist sie voll, <strong>regelt der Wechselrichter alles über der Grenze ab. Diese Energie geht verloren.</strong></p>
+<p>Viele Netzbetreiber begrenzen, wie viel Leistung deine PV-Anlage ins Netz einspeisen darf (z. B. 4 kW). Ohne Fahrplan lädt die Batterie zuerst mit voller Leistung. Ist sie voll, <strong>regelt der Wechselrichter alles über der Grenze ab. Diese Energie geht verloren.</strong></p>
 <p>Kennt der Fahrplan die Grenze, plant er so:</p>
 <ul>
 <li>Der PV-Überschuss geht bis zur Grenze ins Netz.</li>
@@ -20,7 +20,7 @@
 <p><strong>1. In der Planung.</strong> Der Fahrplan weiß, dass nie mehr als die Grenze ins Netz geht. Liegt die PV-Erzeugung laut Prognose darüber, legt er das Laden der Batterie in genau diese Stunden. Statt abzuregeln, nimmt die Batterie den Anteil über der Grenze auf.</p>
 <p><strong>2. In der Steuerung (Ladelimit-Nachführung).</strong> Das Ladelimit ist die Leistung, mit der die Batterie höchstens laden darf. Prognosen stimmen nie genau, deshalb prüft die Steuerung alle 30 Sekunden die gemessene Einspeisung:</p>
 <ul>
-<li><strong>Einspeisung klebt an der Grenze (±100 W):</strong> Der Wechselrichter regelt vermutlich ab. Die Steuerung hebt das Ladelimit um 0,5 kW an, bis der Überschuss in die Batterie fließt.</li>
+<li><strong>Einspeisung klebt an der Grenze (höchstens 100 W darunter):</strong> Der Wechselrichter regelt vermutlich ab. Die Steuerung hebt das Ladelimit je Lauf um 0,5 kW an, bis der Überschuss in die Batterie fließt.</li>
 <li><strong>Einspeisung mehr als 0,3 kW unter der Grenze:</strong> Das Ladelimit geht zurück Richtung Planwert, je Lauf um den halben Abstand, mindestens 0,5 kW, nie unter den Planwert.</li>
 <li><strong>Dazwischen</strong> passiert nichts. Dieser Bereich verhindert ein Hin- und Herpendeln.</li>
 </ul>

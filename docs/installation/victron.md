@@ -1,7 +1,7 @@
 # Victron vorbereiten
 
 > [!IMPORTANT]
-> **Victron läuft als Feldtest.** Der Treiber steuert eine Victron-ESS-Anlage über die in Home Assistant eingebaute Integration **Victron GX**. Er ist an der ersten Anlage in Erprobung. Was nachgewiesen und was noch offen ist, steht im [Stand der Unterstützung](../wechselrichter-status.md#victron-ess).
+> **Victron läuft als Feldtest.** Der EEG Energy Optimizer steuert eine Victron-ESS-Anlage über die in Home Assistant eingebaute Integration **Victron GX**. Die Anbindung ist an der ersten Anlage in Erprobung. Was nachgewiesen und was noch offen ist, steht im [Stand der Unterstützung](../wechselrichter-status.md#victron-ess).
 
 Mit dieser Anleitung bereitest du Anlage und Home Assistant vor, bevor du den EEG Energy Optimizer einrichtest. Die ausführliche Anleitung mit allen Einstellungen und Fehlerbildern ist [Victron einrichten](../guides/victron.md). Sie steht auch im Einrichtungsassistenten hinter dem Victron-Eintrag.
 
@@ -19,7 +19,7 @@ Geprüft mit einer Anlage aus drei **Multiplus-II** (dreiphasig) und einem **Cer
 
 Sieh außerdem unter *Einstellungen → Allgemein → Sicherheitsprofil lokales Netzwerk* nach, welches Profil eingestellt ist und welches Passwort dazu gehört. Davon hängt ab, was du in Abschnitt 3 einträgst.
 
-Dazu die ESS-Einstellungen, die der Einrichtungsassistent später prüft: **ESS-Modus „Optimiert“**, **Dynamic ESS aus**, **Geplantes Laden aus** (empfohlen, sonst nur eine Warnung), **DVCC an**, Einspeisegrenze **nicht begrenzt oder mindestens 100 W**, empfohlen **„DC-gekoppelte PV – Überschuss einspeisen“ an**. Wo du sie findest und warum sie nötig sind, steht in [Victron einrichten, Abschnitt 4](../guides/victron.md#4-einstellungen-am-gx-gerät).
+Dazu kommen die ESS-Einstellungen, die der Einrichtungsassistent später prüft: **ESS-Modus „Optimiert“**, **Dynamic ESS aus**, **Geplantes Laden aus** (empfohlen, sonst nur eine Warnung), **DVCC an**, Einspeisegrenze **nicht begrenzt oder mindestens 100 W**, empfohlen **„DC-gekoppelte PV – Überschuss einspeisen“ an**. Wo du sie findest und warum sie nötig sind, steht in [Victron einrichten, Abschnitt 4](../guides/victron.md#4-einstellungen-am-gx-gerät).
 
 > [!NOTE]
 > MQTT einzuschalten ändert nichts am Betrieb der Anlage. Es ist nur ein Zugang im Heimnetz.
@@ -51,7 +51,7 @@ Die Integration **Victron GX** ist in Home Assistant eingebaut. Sie bekommt die 
 > **„Ungültige Authentifizierung“ heißt: Das GX-Gerät lehnt das Passwort ab.** Der Benutzername wird nicht geprüft, ihn zu ändern hilft nicht. Setze das Passwort am GX-Gerät neu (*Einstellungen → Allgemein → Sicherheitsprofil lokales Netzwerk → Passwort ändern*), zum Testen ohne Sonderzeichen, und trage genau dieses ein. Das VRM-Passwort gilt hier nicht. Alternativ über die Kopplung (Schritt 4) einrichten, die kein Passwort braucht.
 
 > [!WARNING]
-> **Bitte keine Einstellungen über Home Assistant verändern.** Die Integration legt neben den Messwerten auch Entitäten an, mit denen man die Anlage verstellen kann (etwa Netzsollwert, Ladestrom oder ESS-Modus). Netzsollwert und Ladestrom schreibt später der EEG Energy Optimizer selbst.
+> **Bitte keine Einstellungen über Home Assistant verändern.** Die Integration legt neben den Messwerten auch Entitäten an, mit denen man die Anlage verstellen kann (etwa Netzsollwert, Ladestrom oder ESS-Modus). Netzsollwert und Ladestrom schreibt später der EEG Energy Optimizer selbst, mit der Spitzenkappung auch die Max. Wechselrichterleistung.
 
 ### Prüfen
 

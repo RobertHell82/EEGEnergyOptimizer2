@@ -3,14 +3,14 @@
 ## 1. Integration hinzufügen
 
 1. Gehe zu **Einstellungen → Geräte & Dienste → Integration hinzufügen**
-2. Suche nach **„Forecast.Solar"**
+2. Suche nach **„Forecast.Solar“**
 3. Klicke auf **Forecast.Solar**
 
 ## 2. Anlagendaten eingeben
 
 | Feld | Wert |
 |---|---|
-| **Name** | Frei wählbar, z.B. „PV Süd" |
+| **Name** | Frei wählbar, z. B. „PV Süd“ |
 | **Latitude / Longitude** | Kommt aus der HA-Konfiguration — prüfen, nicht ändern |
 | **Dachneigung (Declination)** | Neigung in Grad. Typisch: **30–35°**, Flachdach: 0–10° |
 | **Azimuth** | Himmelsrichtung der Module:<br>**0° = Nord**, 90° = Ost, **180° = Süd**, 270° = West<br>_Achtung: HA zählt wie ein Kompass (0 = Nord), nicht wie die Forecast.Solar-Website (0 = Süd)!_ |
@@ -22,9 +22,9 @@ _Einen **API-Key** (Zugangsschlüssel) brauchst du nicht. Hast du einen bezahlte
 
 ## 3. Mehrere Ausrichtungen (Ost/West)
 
-Füge die Integration **einmal pro Ausrichtung** hinzu, z.B. „PV Ost" mit 90° und „PV West" mit 270°.
+Füge die Integration **einmal pro Ausrichtung** hinzu, z. B. „PV Ost“ mit 90° und „PV West“ mit 270°.
 
-_Die zweite bekommt Sensoren mit `_2` am Ende (z.B. `sensor.energy_production_tomorrow_2`). Der Fahrplan zählt alle zusammen. Die Anzeigen „PV-Prognose heute / morgen“ zeigen aber nur den Sensor, den du im Assistenten gewählt hast — also nur diese Fläche._
+_Die zweite bekommt Sensoren mit `_2` am Ende (z. B. `sensor.energy_production_tomorrow_2`). Der Fahrplan zählt alle zusammen. Die Anzeigen „PV-Prognose heute / morgen“ zeigen aber nur den Sensor, den du im Assistenten gewählt hast — also nur diese Fläche._
 
 ## 4. Prüfen
 

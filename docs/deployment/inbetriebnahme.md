@@ -51,7 +51,7 @@ Geräts, der Benutzername und das Passwort.
 
 | Einstellung | Wo | Was |
 |---|---|---|
-| **Standort** (wichtigster Schritt!) | Einstellungen → System → Allgemein | Ab Werk auf **„Linz Hauptplatz"** voreingestellt — **unbedingt auf deine eigene Adresse ändern** (auf der Karte oder per Koordinaten), Höhe & Zeitzone prüfen. Ohne korrekten Standort berechnet der Optimizer Sonnenauf-/-untergang und PV-Prognose für den falschen Ort. |
+| **Standort** (wichtigster Schritt!) | Einstellungen → System → Allgemein | Ab Werk auf **„Linz Hauptplatz“** voreingestellt — **unbedingt auf deine eigene Adresse ändern** (auf der Karte oder per Koordinaten), Höhe & Zeitzone prüfen. Ohne korrekten Standort berechnet der Optimizer Sonnenauf-/-untergang und PV-Prognose für den falschen Ort. |
 | **Passwort ändern** (Benutzer `ewa-mitglied`) | Profil (Name unten links) → Reiter *Sicherheit* → *Passwort ändern* | Das Passwort vom Begleitschreiben durch ein eigenes ersetzen — die Adresse ist aus dem Internet erreichbar, ein gutes Passwort ist deshalb wichtig |
 
 ---
@@ -83,8 +83,8 @@ Energy Optimizer ein, sondern direkt in Home Assistant:
    geht, steht Schritt für Schritt in [Solcast Solar einrichten](../guides/solcast.md),
    Abschnitt 1.
 2. In Home Assistant links unten auf **Einstellungen** → **Geräte & Dienste**.
-3. Rechts unten auf den blauen Knopf **„+ Integration hinzufügen"**.
-4. **„Solcast"** eintippen und **Solcast PV Forecast** wählen.
+3. Rechts unten auf den blauen Knopf **„+ Integration hinzufügen“**.
+4. **„Solcast“** eintippen und **Solcast PV Forecast** wählen.
 5. Den kopierten Key in das Feld **API-Key** einfügen, den Rest so lassen und
    mit **OK** bestätigen.
 
@@ -115,7 +115,7 @@ Wie weit jedes Gerät erprobt ist, steht im
 
 Das Prinzip ist bei allen gleich: Zuerst wird der Wechselrichter in Home
 Assistant selbst verbunden (**Einstellungen → Geräte & Dienste → „+ Integration
-hinzufügen"**), erst danach erkennt ihn der Assistent des Optimizers. Dafür
+hinzufügen“**), erst danach erkennt ihn der Assistent des Optimizers. Dafür
 brauchst du meist die **IP-Adresse** des Wechselrichters bzw. seines
 Netzwerk-Sticks — du findest sie in der Geräteliste deines Routers.
 
@@ -139,7 +139,7 @@ Zum Schluss verbindest du den Optimizer mit deiner Anlage:
 
 1. Öffne **Home Assistant im Browser** — gleiche Adresse wie in Schritt 2, also
    die vom Begleitschreiben.
-2. Klicke in der **Seitenleiste links** auf den Eintrag **„EEG Energy Optimizer"** —
+2. Klicke in der **Seitenleiste links** auf den Eintrag **„EEG Energy Optimizer“** —
    das öffnet den Einrichtungsassistenten.
 
 Der Assistent führt dich in sieben Schritten durch: Willkommen · Wechselrichter ·
@@ -156,8 +156,8 @@ Zusammenfassung. Was in jedem Schritt abgefragt wird, steht in der
 
 > [!TIP]
 > Bei den Schritten Wechselrichter, PV-Prognose, Anlage & Batterie und Tarife &
-> Gemeinschaft (bei Huawei auch Batterie) gibt es einen **„Anleitung"-Button**, der die passende Hilfe direkt im Panel
-> anzeigt.
+> Gemeinschaft (bei Huawei auch Batterie) gibt es einen
+> **„Anleitung“-Button**, der die passende Hilfe direkt im Panel anzeigt.
 
 ---
 
@@ -165,8 +165,7 @@ Zusammenfassung. Was in jedem Schritt abgefragt wird, steht in der
 
 Wenn alle Schritte erledigt sind und der Schalter oben im Dashboard auf **Ein**
 steht, läuft der EEG Energy Optimizer und steuert deinen Speicher nach den
-**Einspeisepreisen**: Er speist ein, wenn eine
-Kilowattstunde gerade mehr wert ist — etwa weil deine Energiegemeinschaft dann
+**Einspeisepreisen**: Er speist ein, wenn eine Kilowattstunde gerade mehr wert ist — etwa weil deine Energiegemeinschaft dann
 Bedarf hat — und lädt oder hält, wenn sie weniger wert ist. Den Fahrplan und
 den Status siehst du jederzeit im Panel **EEG Energy Optimizer** — was dort
 steht und wie du die Steuerung pausierst, erklärt
@@ -217,8 +216,10 @@ davon aus der Batterie, davon an die Gemeinschaft — keine Geldbeträge) und di
 Tagesbilanz (PV, Verbrauch und Einspeisung des Vortags gegen die Prognose des
 Fahrplans), mit Prognosevergleich oder eigener Prognose auch den Prognosetag
 (gemessene PV gegen die Morgenprognosen), dazu Störungsmeldungen und die
-Eckdaten deiner Anlage (Wechselrichter-Typ, Batteriegröße, PV-Leistung). Keine Namen, keine
-Adresse, keine Standortdaten. Damit sehen wir, ob die Steuerung wirkt, und finden
+Eckdaten deiner Anlage (Wechselrichter-Typ, Batteriegröße, PV-Leistung,
+Einstellungen wie Tarife und Grenzen, der Name deiner Energiegemeinschaft).
+Startest du von Hand die Diagnose der Ansteuerung, geht auch deren Protokoll
+mit. Keine Personennamen, keine Adresse, keine Standortdaten. Damit sehen wir, ob die Steuerung wirkt, und finden
 Fehler schneller.
 
 Abschalten kannst du das jederzeit im Panel **EEG Energy Optimizer** unter

@@ -7,7 +7,7 @@
 <h3>1. Kostal Plenticore Integration in Home Assistant</h3>
 <p>Die eingebaute Kostal-Integration liest die Sensoren (PV, Batterie, SOC = Ladestand, Netz, Hausverbrauch).</p>
 <ol>
-<li><strong>Einstellungen → Geräte &amp; Dienste → Integration hinzufügen → „Kostal Plenticore Solar Inverter"</strong></li>
+<li><strong>Einstellungen → Geräte &amp; Dienste → Integration hinzufügen → „Kostal Plenticore Solar Inverter“</strong></li>
 <li>Gib die IP-Adresse des Wechselrichters an.</li>
 <li>Passwort: das <strong>Anlagenbetreiber-Passwort</strong> des Kostal-Webservers (dasselbe wie beim Login auf <code>http://&lt;IP des Wechselrichters&gt;</code>).</li>
 <li>Service Code: <strong>leer lassen</strong>.<br>
@@ -22,11 +22,11 @@
 <li>Port: <strong>1502</strong> (Standard)</li>
 <li>Byte-Reihenfolge: <strong>Little-endian (CDAB)</strong> — Werkseinstellung, nicht ändern!</li>
 </ol>
-<h3>3. Batteriesteuerung auf „Extern über Protokoll" umstellen</h3>
+<h3>3. Batteriesteuerung auf „Extern über Protokoll“ umstellen</h3>
 <p>Damit der Optimizer die Batterie steuern darf:</p>
 <ol>
 <li><strong>Servicemenü → Batterieeinstellungen</strong></li>
-<li>Batteriesteuerung: <strong>„Extern über Protokoll (Modbus TCP)"</strong></li>
+<li>Batteriesteuerung: <strong>„Extern über Protokoll (Modbus TCP)“</strong></li>
 <li>Watchdog-Timeout: <strong>60 Sekunden</strong> (falls einstellbar)</li>
 </ol>
 <div class="guide-alert caution"><p><strong>Nur mit Installateur-Zugang:</strong> Ins Servicemenü kommt nur der Installateur (Master Key vom Typenschild + PARAKO-Servicecode, nur für Fachbetriebe). Frag deinen Installateur / Solarteur — oft geht das per Fernwartung in wenigen Minuten.</p></div>
@@ -54,10 +54,10 @@
 </tr>
 </tbody>
 </table>
-<p><em>Die Version steht im Kostal-Webserver unter „Info". Updates macht der Wechselrichter über das Webinterface.</em></p>
+<p><em>Die Version steht im Kostal-Webserver unter „Info“. Updates macht der Wechselrichter über das Webinterface.</em></p>
 <h3>5. Prüfen</h3>
 <ol>
-<li>Unter <strong>Einstellungen → Geräte &amp; Dienste</strong> zeigt Kostal Plenticore <strong>„geladen"</strong> und listet Sensoren.</li>
+<li>Unter <strong>Einstellungen → Geräte &amp; Dienste</strong> zeigt Kostal Plenticore <strong>„geladen“</strong> und listet Sensoren.</li>
 <li>Unter <strong>Entwicklerwerkzeuge → Zustände</strong> suchst du <code>battery_soc</code> / <code>ladezustand</code> und <code>home_power</code>. Die Werte müssen plausibel sein.</li>
 <li>Kehre in den Assistenten zurück. Die Sensoren werden automatisch erkannt.</li>
 </ol>
@@ -66,11 +66,12 @@
 <ol>
 <li>Wähle <strong>Kostal Plenticore</strong>. Ohne die Kostal-Integration aus Schritt 1 geht es nicht weiter — Modbus allein genügt nicht.</li>
 <li><strong>Leistungssensoren</strong> für PV, Batterie und Netz: werden automatisch erkannt, alle drei sind Pflicht.</li>
-<li><strong>Modbus IP-Adresse</strong> (Pflicht): die IP des Wechselrichters <strong>mit Batterie</strong>. Sie ist <strong>nicht</strong> vorausgefüllt — bitte eintragen. Port <strong>1502</strong> (nicht 502).</li>
+<li><strong>Modbus IP-Adresse</strong> (Pflicht): die IP des Wechselrichters <strong>mit Batterie</strong>. Das Feld ist meist schon mit der IP aus der Kostal-Integration ausgefüllt — prüfe, ob sie stimmt. Port <strong>1502</strong> (nicht 502).</li>
 <li>Bei <strong>„Weiter“</strong> prüft der Assistent die Modbus-Verbindung (nur lesend). Klappt das nicht: Ist Modbus aktiviert (Schritt 2)? Port 1502? Stimmt die IP?</li>
 </ol>
+<p>Steht die Batteriesteuerung noch auf „Intern“, zeigt der Assistent nach dieser Prüfung einen Hinweis. Du kannst die Einrichtung trotzdem abschließen. Gesteuert wird die Batterie aber erst nach der Umstellung (Schritt 3).</p>
 <h3>Was der Optimizer am Gerät tut</h3>
-<p>Der Optimizer stellt bis zu drei Register. Alle liegen im flüchtigen Speicher (RAM) — häufiges Schreiben nutzt also nichts ab.</p>
+<p>Der Optimizer schreibt bis zu drei Einstellwerte (Register) des Wechselrichters. Alle liegen im flüchtigen Speicher — häufiges Schreiben nutzt also nichts ab.</p>
 <table>
 <thead>
 <tr>
@@ -93,13 +94,12 @@
 </tr>
 </tbody>
 </table>
-<p><em>Netzladen und Entladedeckel sind beim Kostal noch nicht am Gerät geprüft. Wenn du sie ausprobierst, melde dich bitte.</em></p>
-<p><strong>Sicherheitsnetz (Watchdog):</strong> Der Sollwert muss regelmäßig erneuert werden (empfohlen: 60 Sekunden, Einstellung im Servicemenü). Der Optimizer schreibt alle 25 Sekunden nach. Stürzt Home Assistant während einer Entladung ab, fällt der Wechselrichter nach Ablauf der Zeit in sein eigenes Batteriemanagement zurück.</p>
-<p>Einen Ziel-Ladestand kennt Kostal nicht. Bei einer Entladung prüft der Optimizer den Ladestand alle 30 Sekunden selbst und beendet sie. Beim Laden aus dem Netz liest der Treiber den Ladestand des Wechselrichters (Register 210) bei jedem Nachschreiben, also alle 25 Sekunden, und hält am Ziel an. Neu gestartet wird diese Ladung erst, wenn der Ladestand 2 Prozentpunkte unter das Ziel gefallen ist.</p>
+<p><em>Netzladen und Entladedeckel sind Beta. Am Gerät sind sie bisher nur kurz geprüft (Diagnose der Ansteuerung, eine Anlage). Den Stand zeigt die Doku auf GitHub unter „Wechselrichter — Stand der Unterstützung“. Wenn du sie nutzt und dir etwas auffällt, melde dich bitte.</em></p>
+<p><strong>Sicherheitsnetz (Watchdog):</strong> Der Wechselrichter erwartet, dass ein Steuerbefehl regelmäßig erneuert wird (Watchdog-Timeout im Servicemenü, empfohlen: 60 Sekunden). Der Optimizer schreibt alle 25 Sekunden nach. Stürzt Home Assistant während einer Entladung ab, fällt der Wechselrichter nach Ablauf der Zeit in sein eigenes Batteriemanagement zurück.</p>
+<p>Einen Ziel-Ladestand kennt Kostal nicht. Bei einer Entladung prüft der Optimizer den Ladestand alle 30 Sekunden selbst und beendet sie. Beim Laden aus dem Netz liest der Optimizer den Ladestand des Wechselrichters (Register 210) bei jedem Nachschreiben, also alle 25 Sekunden, und hält am Ziel an. Neu gestartet wird diese Ladung erst, wenn der Ladestand 2 Prozentpunkte unter das Ziel gefallen ist.</p>
 <p><strong>Nach einer Entladung oder einer Ladung aus dem Netz kann die Batterie bis zu 15 Minuten stillstehen.</strong> Der Optimizer schreibt dann nichts, bis der Wechselrichter von selbst in sein eigenes Batteriemanagement zurückgefallen ist (nach Ablauf seines Watchdog-Timeouts, beobachtet: bis 15 Minuten). Zeigt die Statuskarte in dieser Zeit „Normalbetrieb“ und die Batterie steht still, ist das kein Fehler.</p>
-<blockquote>
-<p><strong>Teil-Ladelimits</strong> (der Normalfall) prüft der Optimizer beim ersten Mal nach. Weicht der zurückgelesene Wert stark ab, steht eine Warnung im Protokoll — dann melde dich bitte mit der Firmware-Version.</p>
-</blockquote>
+<div class="guide-alert note"><p><strong>Teil-Ladelimits</strong> (Laden mit begrenzter Leistung, der Normalfall) prüft der Optimizer beim ersten Mal nach: Er liest den geschriebenen Wert zurück. Weicht er stark ab, steht eine Warnung im Protokoll von Home Assistant — dann melde dich bitte mit der Firmware-Version.</p></div>
+
 <h3>Häufige Probleme</h3>
 <table>
 <thead>
@@ -115,7 +115,7 @@
 </tr>
 <tr>
 <td><strong>Steuerbefehle ohne Wirkung</strong></td>
-<td>Batteriesteuerung steht noch auf „Intern" → Schritt 3 (Installateur)</td>
+<td>Batteriesteuerung steht noch auf „Intern“ → Schritt 3 (Installateur)</td>
 </tr>
 <tr>
 <td><strong>Keine Kostal-Sensoren in HA</strong></td>

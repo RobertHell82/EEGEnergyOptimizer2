@@ -14,19 +14,19 @@
 <li>Melde dich als <strong>Installer</strong> an, mit dem Passwort <code>00000a</code>.<br>
    <em>Das ist das Standard-Passwort (6 Zeichen). Wurde es geändert, nimm das aktuelle Installer-Passwort.</em></li>
 <li>Gehe zu <strong>Einstellungen → Kommunikationskonfiguration → Dongle-Parameter</strong>.</li>
-<li>Stelle Modbus-TCP auf <strong>„Aktivieren (uneingeschränkt)"</strong>.</li>
+<li>Stelle Modbus-TCP auf <strong>„Aktivieren (uneingeschränkt)“</strong>.</li>
 </ol>
 <h3>2. HACS Integration installieren</h3>
 <p><em><strong>Voraussetzung:</strong> <a href="https://hacs.xyz/">HACS</a> muss installiert sein. HACS ist ein Zusatz-Store für Home Assistant, über den du Integrationen aus der Community installierst.</em></p>
 <ol>
-<li>Gehe zu <strong>HACS</strong> und suche dort nach <strong>„Huawei Solar"</strong>.<br>
+<li>Gehe zu <strong>HACS</strong> und suche dort nach <strong>„Huawei Solar“</strong>.<br>
    <em>Repository: <code>wlcrs/huawei_solar</code></em></li>
 <li>Installiere die Integration und <strong>starte Home Assistant neu</strong>.</li>
 </ol>
 <h3>3. Integration konfigurieren</h3>
 <ol>
 <li>Gehe zu <strong>Einstellungen → Geräte &amp; Dienste → Integration hinzufügen</strong>.</li>
-<li>Suche nach <strong>„Huawei Solar"</strong>.</li>
+<li>Suche nach <strong>„Huawei Solar“</strong>.</li>
 <li>Wähle <strong>Netzwerk</strong> als Verbindungstyp.</li>
 <li>Gib die <strong>IP-Adresse</strong> des Wechselrichters bzw. Dongles ein.</li>
 <li>Port: <strong>6607</strong> (neuere Firmware) oder <strong>502</strong> (ältere Firmware).</li>
@@ -35,13 +35,13 @@
    <em>Ohne diese Option fehlen die Steuer-Dienste der Integration. Der EEG Energy Optimizer kann dann nicht steuern, und der Assistent meldet „Die Steuer-Dienste der huawei_solar-Integration fehlen“.</em></li>
 <li>Gib das Installer-Passwort <code>00000a</code> ein.</li>
 </ol>
-<p><em><strong>Option vergessen?</strong> Du kannst sie nachträglich einschalten: Einstellungen → Integrationen → Huawei Solar → Drei-Punkte-Menü → „Neu konfigurieren". Danach im Assistenten auf „Erneut prüfen“ klicken.</em></p>
+<p><em><strong>Option vergessen?</strong> Du kannst sie nachträglich einschalten: Einstellungen → Geräte &amp; Dienste → Huawei Solar → Drei-Punkte-Menü → „Neu konfigurieren“. Danach im Assistenten auf „Erneut prüfen“ klicken.</em></p>
 <h3>4. Prüfen</h3>
 <ol>
-<li>Unter <strong>Einstellungen → Integrationen</strong> zeigt Huawei Solar <strong>„geladen"</strong>.</li>
-<li>Unter <strong>Entwicklerwerkzeuge → Zustände</strong> zeigt <code>sensor.batterien_batterieladung</code> (englisch benannt: <code>sensor.batteries_batterieladung</code>) den Ladestand (0–100 %).</li>
-<li>Es gibt die Entität <code>number.batteries_maximale_ladeleistung</code>. Das heißt: „Enable battery control“ ist aktiv.</li>
-<li>Kehre hierher zurück. Der Wechselrichter wird automatisch erkannt.</li>
+<li>Unter <strong>Einstellungen → Geräte &amp; Dienste</strong> zeigt Huawei Solar <strong>„geladen“</strong>.</li>
+<li>Unter <strong>Entwicklerwerkzeuge → Zustände</strong> zeigt <code>sensor.batteries_batterieladung</code> (je nach Gerätename auch <code>sensor.batterien_batterieladung</code>) den Ladestand (0–100 %).</li>
+<li>Es gibt die Entität <code>number.batteries_maximale_ladeleistung</code> (oder <code>number.batterien_maximale_ladeleistung</code>). Das heißt: „Enable battery control“ ist aktiv.</li>
+<li>Kehre in den Assistenten zurück. Der Wechselrichter wird automatisch erkannt.</li>
 </ol>
 <h3>Häufige Probleme</h3>
 <table>
@@ -61,7 +61,7 @@
 <td>Port 6607 statt 502 versuchen (oder umgekehrt)</td>
 </tr>
 <tr>
-<td><strong>Keine Batterie-Entities</strong></td>
+<td><strong>Keine Batterie-Entitäten</strong></td>
 <td>„Enable battery control“ fehlt → neu konfigurieren</td>
 </tr>
 <tr>

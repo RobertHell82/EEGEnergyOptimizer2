@@ -9,11 +9,11 @@
 <ul>
 <li>Ein <strong>Fronius Ohmpilot</strong> mit Netzwerkanschluss (LAN oder WLAN) und angeschlossenem Heizstab</li>
 <li>Der Ohmpilot ist <strong>vom Wechselrichter entkoppelt</strong>: Kopplung im Gen24-Webinterface unter <em>Geräte- und Systemeinstellungen → Komponenten</em> lösen, oder den Ohmpilot in ein anderes Subnetz stellen</li>
-<li>Eine eingestellte <strong>Einspeisegrenze</strong> (siehe Anleitung „Einspeisegrenze"). Ohne sie gilt die AC-Grenzleistung des Wechselrichters minus 0,5 kW — dann startet der Heizstab praktisch nie</li>
+<li>Eine eingestellte <strong>Einspeisegrenze</strong> (siehe Anleitung „Einspeisegrenze“). Ohne sie gilt die AC-Grenzleistung des Wechselrichters minus 0,5 kW — dann startet der Heizstab praktisch nie</li>
 <li>Ein <strong>Netzleistungs-Sensor</strong>, der Einspeisung und Bezug misst</li>
 </ul>
 <div class="guide-alert caution"><p><strong>Zwei Steuerungen auf einem Gerät gehen nicht.</strong> Beim Ohmpilot gewinnt, wer zuletzt schreibt. Bleibt er mit dem Gen24 gekoppelt, heizt der Gen24 jede Einspeisung weg und der Optimizer setzt sie zurück. Dasselbe gilt für <strong>jede andere Steuerung</strong>: alte Automatisierung, Node-RED-Flow, zweite Integration. Schalte erst alles andere ab, dann diese Funktion ein.</p>
-<p>Prüfe, dass wirklich nichts mehr <strong>schreibt</strong> — auch eine auf „Aus" gestellte Integration kann im Hintergrund weiter Sollwerte senden. Die Statuskarte meldet diesen Fall (siehe unten).</p></div>
+<p>Prüfe, dass wirklich nichts mehr <strong>schreibt</strong> — auch eine auf „Aus“ gestellte Integration kann im Hintergrund weiter Sollwerte senden. Die Statuskarte meldet diesen Fall (siehe unten).</p></div>
 
 <h3>So funktioniert es</h3>
 <p>Der Heizstab ist neben der Batterie ein <strong>zweiter Abnehmer</strong> für PV-Strom. Alle 30 Sekunden entscheidet sich, welche von zwei Betriebsarten gilt.</p>
@@ -44,21 +44,22 @@
 <p><em>Fehlt der Netz-Messwert einen Lauf lang, hält der Heizstab seinen Sollwert. Erst beim zweiten fehlenden Wert in Folge geht er auf 0.</em></p>
 <p>Was der Heizstab <strong>nie</strong> tut:</p>
 <ul>
-<li><strong>Aus der Batterie heizen.</strong> Entlädt die Optimierung gerade ins Netz, steht er auf 0. Einspeisung aus der Batterie ist kein Überschuss.</li>
+<li><strong>Aus der Batterie heizen.</strong> Entlädt die Optimierung gerade ins Netz, steht er auf 0. Einspeisung aus der Batterie ist kein Überschuss. Auch während die Batterie aus dem Netz lädt, bleibt er aus.</li>
 <li><strong>Aus dem Netz heizen</strong> — außer du erlaubst es unter der Mindesttemperatur (siehe Konfiguration).</li>
 <li><strong>Weiterlaufen, wenn niemand steuert.</strong> Der Ohmpilot schaltet nach 50 Sekunden ohne neuen Sollwert selbst ab. Ist die Verbindung weg oder die Optimierung aus, ist auch der Heizstab aus. Ist die letzte Vorgabe älter als 90 Sekunden oder schlägt ein Regelschritt fehl, geht der Sollwert auf 0.</li>
 </ul>
 <p>Die geplante Heizstab-Leistung steht im <strong>Optimierungsplan</strong> (rote gestrichelte Linie). Sie ist die Obergrenze für die laufende Viertelstunde — was wirklich fließt, entscheidet die Messung.</p>
-<p>Was der Heizstab <strong>gerade</strong> zieht, zeigt die Statuskarte: als Kachel „Heizstab" mit Leistung und Wassertemperatur und als eigener Kreis im Energieflussdiagramm (gelbe Linie aus der PV, rote aus dem Netz beim Komfortheizen). Ein Gedankenstrich statt einer Zahl heißt: Der Ohmpilot antwortet nicht.</p>
+<p>Was der Heizstab <strong>gerade</strong> zieht, zeigt die Statuskarte: als Kachel „Heizstab“ mit Leistung und Wassertemperatur und als eigener Kreis im Energieflussdiagramm (gelbe Linie aus der PV, rote aus dem Netz beim Komfortheizen). Ein Gedankenstrich statt einer Zahl heißt: Der Ohmpilot antwortet nicht.</p>
 <h3>Heizstab oder Batterie zuerst?</h3>
 <p>Geplante Wärme teilt das Modell schon im Plan mit der Batterie auf.</p>
 <p><strong>Ungeplanten</strong> Überschuss (mehr Sonne als vorhergesagt) teilen sich beide nach dem Ladestand der Batterie:</p>
 <ul>
 <li><strong>Unter 20 %:</strong> alles in die Batterie</li>
-<li><strong>Ab 50 %:</strong> halb und halb</li>
+<li><strong>Bei 50 %:</strong> Der Heizstab darf bis zur Hälfte seiner Leistung nehmen</li>
 <li><strong>Dazwischen:</strong> gleitend</li>
+<li><strong>Über 50 %:</strong> Der Anteil des Heizstabs steigt weiter, bis zur vollen Leistung bei 100 %</li>
 </ul>
-<p>Unter der Mindesttemperatur hat der Heizstab Vorrang. Am Plan für die Batterie ändert das nichts. Nur eine <strong>volle</strong> Batterie hebt die Aufteilung auf.</p>
+<p>Unter der Mindesttemperatur hat der Heizstab Vorrang. Am Plan für die Batterie ändert das nichts. Ist die Batterie <strong>voll</strong> oder ihr Ladestand nicht lesbar, entfällt die Aufteilung.</p>
 <h3>Was die Wärme wert ist</h3>
 <p>Jede Kilowattstunde aus PV in den Speicher zählt mit dem <strong>Wärmewert</strong>, egal wie warm er gerade ist. Liegt der Wärmewert über der Einspeisevergütung, heizt der Optimizer, statt einzuspeisen.</p>
 <p><em>Die Grenze ist die <strong>Maximaltemperatur</strong>: Ist sie erreicht, geht die Energie wieder ins Netz.</em></p>
@@ -102,7 +103,7 @@
 </tr>
 <tr>
 <td><strong>Wärmewert (ct/kWh)</strong></td>
-<td>Was eine Kilowattstunde Wärme ersetzt — der Preis der Energie, mit der du sonst heizt. Damit wägt der Fahrplan gegen die Einspeisung ab; der Wert fließt in „Ersparnis durch PV" und den Optimierungsgewinn ein. 0 = Wärme wird gezählt, aber nicht bewertet</td>
+<td>Was eine Kilowattstunde Wärme ersetzt — der Preis der Energie, mit der du sonst heizt. Damit wägt der Fahrplan gegen die Einspeisung ab; der Wert fließt in „Ersparnis durch PV“ und den Optimierungsgewinn ein. 0 = Wärme wird gezählt, aber nicht bewertet</td>
 </tr>
 <tr>
 <td><strong>Puffervolumen (Liter)</strong></td>
@@ -110,13 +111,13 @@
 </tr>
 <tr>
 <td><strong>Heizstab sperren, solange diese Entität eingeschaltet ist</strong></td>
-<td>Für eine zweite Wärmequelle (Holzvergaser, Kessel, Wärmepumpe): Ist die Entität „ein", bleibt der Heizstab aus und der Plan rechnet nicht mit ihm. Nicht erreichbar = nicht gesperrt</td>
+<td>Für eine zweite Wärmequelle (Holzvergaser, Kessel, Wärmepumpe): Ist die Entität „ein“, bleibt der Heizstab aus und der Plan rechnet nicht mit ihm. Nicht erreichbar = nicht gesperrt</td>
 </tr>
 </tbody>
 </table>
 <div class="guide-alert note"><p><strong>Optimierung aus heißt Heizstab aus.</strong> Einen Notbetrieb gibt es nicht. Willst du den Ohmpilot ohne Optimizer betreiben, koppel ihn wieder an den Gen24.</p></div>
 
-<div class="guide-alert note"><p><strong>Die Batterie speist den Heizstab nicht.</strong> Er bekommt nur, was die PV über den Hausverbrauch hinaus liefert. Ausnahme: Unter der Mindesttemperatur mit „auch aus dem Netz heizen" kann die Batterie Haus und Heizstab versorgen. Sonst bleibt der Heizstab ohne PV (nachts) aus, auch bei voller Batterie — fehlt die Energie abends, müsste sie zum vollen Bezugspreis gekauft werden.</p></div>
+<div class="guide-alert note"><p><strong>Die Batterie speist den Heizstab nicht.</strong> Er bekommt nur, was die PV über den Hausverbrauch hinaus liefert. Ausnahme: Unter der Mindesttemperatur mit „auch aus dem Netz heizen“ kann die Batterie Haus und Heizstab versorgen. Sonst bleibt der Heizstab ohne PV (nachts) aus, auch bei voller Batterie — fehlt die Energie abends, müsste sie zum vollen Bezugspreis gekauft werden.</p></div>
 
 <div class="guide-alert note"><p><strong>Folgt das Gerät der Vorgabe nicht, meldet es die Statuskarte</strong> — in beide Richtungen.</p>
 <p>Zieht der Heizstab länger als drei Minuten deutlich <strong>mehr</strong> als vorgegeben, schreibt jemand anderes auf den Ohmpilot. Dann greifen weder die Maximaltemperatur noch der Schutz vor dem Verheizen von Batteriestrom — der Optimizer schreibt zwar weiter alle 20 Sekunden, wird aber überschrieben.</p>
@@ -124,7 +125,7 @@
 
 <div class="guide-alert note"><p><strong>Das Fahrplan-Diagramm zeigt die voraussichtliche Puffertemperatur</strong> als violette Linie im Ladestandsfeld: gemessene Temperatur plus geplante Wärme, gedeckelt an der Maximaltemperatur. Sie rechnet vorsichtig — mit 10 % Verlustaufschlag und rund 0,12 kW Wärmeverlust an die Umgebung (bei 600 Litern gut 4 K am Tag). Entnommenes Warmwasser und Heizkreise kennt sie nicht; die echte Temperatur fällt dadurch schneller. Mit eingeblendetem Verlauf liegt der Messwert dünn daneben. Die Linie dient nur der Anzeige.</p></div>
 
-<div class="guide-alert note"><p><strong>Der Hausverbrauch ist ohne den Heizstab.</strong> Sensor „Hausverbrauch", Verbrauchsprofil und Entlade-Nachführung rechnen ihn heraus. Seine Werte stehen in den Sensoren „Heizstab Leistung", „Heizstab Sollwert", „Heizstab Temperatur" und „Heizstab Energie heute".</p></div>
+<div class="guide-alert note"><p><strong>Der Hausverbrauch ist ohne den Heizstab.</strong> Sensor „Hausverbrauch“, Verbrauchsprofil und die Steuerung der Entladung rechnen ihn heraus. Seine Werte stehen in den Sensoren „Heizstab Leistung“, „Heizstab Sollwert“, „Heizstab Temperatur“ und „Heizstab Energie heute“.</p></div>
 
 <h3>Was der Optimizer am Gerät tut</h3>
 <table>

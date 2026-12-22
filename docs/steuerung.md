@@ -28,23 +28,23 @@ den **gemessenen** Werten.
 
 ### Ladeziel und Vormittags netzdienlich
 
-**Ladeziel** (`schedule_ladeziel_pct`, Vorgabe 100 % seit 2.1.36, 0 = aus):
-Am Ende der PV-Zeit jedes Tages — im letzten Slot mit PV-Überschuss — soll die
-Batterie mindestens so voll sein, auch wenn es sich nach den Preisen nicht
-lohnt. Vor diesem Termin rechnet der Optimierer auf dem *vorsichtigen* Pfad
-(Solcast-p10, sonst 60 % der Erwartung): Eingespeist wird vorher nur, was auch
-ein schwacher Tag wieder nachlädt. Gedeckelt ist das Ziel auf das, was die PV
-**ohne Netzbezug** erreicht — an einem trüben Tag wird aus 100 % eben, was die
-Sonne hergibt. Diese Erreichbarkeit rechnet mit denselben gestuften
-Batterieverlusten wie das Modell (`chamo/README.md` § 2c); mit einem
-pauschalen Verlust lag sie darunter, und der Plan speiste die Differenz ein.
+**Ladeziel** (Vorgabe 100 %, leeres Feld = aus):
+Am Ende der PV-Zeit jedes Tages — in der letzten Viertelstunde mit
+PV-Überschuss — soll die Batterie mindestens so voll sein, auch wenn es sich
+nach den Preisen nicht lohnt. Vor diesem Termin rechnet der Optimierer mit
+einer *vorsichtigen* PV-Prognose (bei Solcast die pessimistische Schätzung,
+sonst 60 % der Erwartung): Eingespeist wird vorher nur, was auch ein schwacher
+Tag wieder nachlädt. Gedeckelt ist das Ziel auf das, was die PV **ohne
+Netzbezug** erreicht — an einem trüben Tag wird aus 100 % eben, was die Sonne
+hergibt. Nur mit eingeschaltetem „Batterie aus dem Netz laden“ (Beta) darf
+günstiger Netzstrom mithelfen.
 
-**Vormittags bevorzugt netzdienlich** (`schedule_netzdienlich`, Vorgabe aus):
-Bis zur eingestellten Stunde bekommt die Einspeisung aus PV-Überschuss einen
+**Vormittags bevorzugt netzdienlich** (Vorgabe aus):
+Bis zur eingestellten Stunde (Vorgabe 11 Uhr) bekommt die Einspeisung aus PV-Überschuss einen
 Bonus, und die Einspeisegrenze sinkt auf diesen Überschuss — die Batterie
 kann dort also nicht ins Netz entladen. Das gilt nur an Tagen mit echtem
-Überschuss: Auf dem vorsichtigen Pfad muss der Tag den freien Platz bis zum
-Ladeziel um mindestens 20 % übersteigen. Der Bonus steuert nur, in der
+Überschuss: Auch mit der vorsichtigen Prognose muss der Überschuss des Tages
+den freien Platz bis zum Ladeziel um mindestens 20 % übersteigen. Der Bonus steuert nur, in der
 Ertragsrechnung kommt er nicht vor.
 
 Beides für Anwender: [Anlage & Batterie](guides/anlage_batterie.md).
@@ -57,8 +57,8 @@ Jeder Lauf ist eine Prüfkette, an deren Ende **eine Absicht** steht: Laden
 begrenzen, Entladen, aus dem Netz laden (Beta, alle Treiber, SolaX nur Gen4/Gen5) oder Freigeben. Um
 sie umzusetzen, können mehrere Schreibvorgänge nötig sein — etwa beim Wechsel
 von einer Entladung auf ein Ladelimit erst das Stoppen der Entladung, dann das
-Limit; ebenso stoppt jede andere Absicht eine laufende Netzladung zuerst
-(`_netzladung_beenden`). Die Absicht wird auch
+Limit; ebenso stoppt jede andere Absicht eine laufende Netzladung zuerst.
+Die Absicht wird auch
 im Modus **Aus** bestimmt (fürs Dashboard) — geschrieben wird nur im Modus
 **Ein**.
 
@@ -98,20 +98,20 @@ flowchart TD
 
 ### Vom Slot zur Absicht
 
-Der laufende Fahrplan-Slot wird treiberneutral in genau eine Absicht übersetzt:
-
-Die Zeilen werden von oben nach unten geprüft, die erste passende gilt.
+Der laufende Fahrplan-Slot (eine Viertelstunde) wird in genau eine Absicht
+übersetzt — für alle Wechselrichter gleich. Die Zeilen werden von oben nach
+unten geprüft, die erste passende gilt.
 
 | Slot plant … | Absicht | Warum |
 |---|---|---|
-| **Laden aus dem Netz** (Spalte `netzladung` ≥ 0,1 kW; Beta, alle Treiber, SolaX nur Gen4/Gen5) | Netzladung „Netzladung x kW bis y %“ | Der Slot lädt mehr, als die PV liefert. Der Automatikmodus nähme nur den Überschuss, es braucht einen Ladebefehl mit der ganzen geplanten Ladeleistung bis zum Ladestand am Slotende; den Rest holt das Gerät aus dem Netz. Mit Netzgrenze wird die Leistung an gemessener Hauslast und PV nachgeführt. Ein Treiber ohne Netzladen bekommt stattdessen das Ladelimit. |
+| **Laden aus dem Netz** (mindestens 0,1 kW mehr, als der PV-Überschuss hergibt; Beta, alle Treiber, SolaX nur Gen4/Gen5) | Netzladung „Netzladung x kW bis y %“ | Der Slot lädt mehr, als die PV übrig lässt. Der Automatikmodus nähme nur den Überschuss, es braucht einen Ladebefehl mit der ganzen geplanten Ladeleistung bis zum Ladestand am Slotende; den Rest holt das Gerät aus dem Netz. Mit Netzgrenze wird die Leistung an gemessener Hauslast und PV nachgeführt. Ein Treiber ohne Netzladen bekommt stattdessen das Ladelimit. |
 | **Laden**, dazu Einspeisung (> 0,05 kW), Wärme oder Abregelung — oder Maximum-Ladestand unter 100 % | Ladelimit = Planleistung | Die Batterie darf höchstens so schnell laden, wie der Plan vorsieht — der Rest der PV geht ins Netz bzw. in den Heizstab. Unter einem Ladedeckel lüde der Automatikmodus sonst darüber hinaus. |
-| **Laden**, keine Einspeisung (≤ 0,05 kW), keine Wärme, keine Abregelung, Maximum-Ladestand 100 % | Freigabe „Normalbetrieb (Plan lädt den ganzen Überschuss)“ | Der Plan will allen Überschuss in der Batterie — genau das tut der Automatikmodus. Ein Ladelimit auf die Planleistung schickte dagegen jedes kW über der Prognose ins Netz, und die Ladelimit-Nachführung hebt es nur an der Einspeisegrenze an, die ein Herbsttag nie erreicht (Winterthur, 09.10.2026). Denselben Mechanismus zeigte Linz am 26.10.2026: Der Plan sah dort eine kleine Einspeisung vor (Ursache war die Erreichbarkeitsschranke, `chamo/README.md` § 2c), also blieb es beim Ladelimit, und bei wechselhafter Sonne gingen 1,9 statt 0,36 kWh ins Netz. |
-| **Einspeisen aus der Batterie** | Erzwungene Entladung | Energie soll aktiv in die Energiegemeinschaft. |
+| **Laden**, keine Einspeisung (≤ 0,05 kW), keine Wärme, keine Abregelung, Maximum-Ladestand 100 % | Freigabe „Normalbetrieb (Plan lädt den ganzen Überschuss)“ | Der Plan will allen Überschuss in der Batterie — genau das tut der Automatikmodus. Ein Ladelimit auf die Planleistung schickte dagegen jedes kW über der Prognose ins Netz, und die Ladelimit-Nachführung hebt es nur an der Einspeisegrenze an, die ein Herbsttag nie erreicht (Winterthur, 09.10.2026). |
+| **Einspeisen aus der Batterie** | Erzwungene Entladung „Einspeisung x kW bis y %“ | Energie soll aktiv in die Energiegemeinschaft. Ein Gerät, das nicht erzwungen entladen kann (SolaX ohne „Mode 1“), wird stattdessen freigegeben. |
 | **Entladen nur für den Hausverbrauch** | Freigabe | Das erledigt der Wechselrichter im Automatikmodus selbst — kein Eingriff nötig. |
-| **Nichts**, Batterie voll (im letzten Prozent vor dem Maximum-Ladestand) | Freigabe „Normalbetrieb (Batterie voll)“ | „Nicht laden" ist hier keine Absicht, sondern Platzmangel. Ein Ladelimit 0 bewirkt nichts und stünde nur im Weg, sobald wieder Platz entsteht. Kein Eingriff, der Standardwert bleibt. |
+| **Nichts**, Batterie voll (im letzten Prozent vor dem Maximum-Ladestand) | Freigabe „Normalbetrieb (Batterie voll)“ | „Nicht laden“ ist hier keine Absicht, sondern Platzmangel. Ein Ladelimit 0 bewirkt nichts und stünde nur im Weg, sobald wieder Platz entsteht. Kein Eingriff, der Standardwert bleibt. |
 | **Nichts**, keine Einspeisung, Wärme oder Abregelung, und kein PV-Überschuss erwartet (PV ≤ Verbrauch) | Freigabe „Normalbetrieb (kein PV-Überschuss)“ | Ohne Überschuss hält ein Ladelimit 0 nichts für die Einspeisung frei, sperrt aber jedes Laden, das ein anderer Regler auslöst — etwa eine EMMA, die nachts aus dem Netz laden soll (Winterthur, Oktober 2026). |
-| **Nichts**, PV-Überschuss erwartet, Batterie hat Platz | Ladelimit = 0 | Freigeben wäre falsch: Der Automatikmodus würde PV-Überschuss in die Batterie laden, den der Plan einspeisen will. An einem Sonnenmorgen sieht das dann von außen wie eine „Morgen-Einspeisung" aus — es ist aber keine Regel, sondern nur das Ergebnis der Preise dieses Tages. |
+| **Nichts**, PV-Überschuss erwartet, Batterie hat Platz | Ladelimit = 0 | Freigeben wäre falsch: Der Automatikmodus würde PV-Überschuss in die Batterie laden, den der Plan einspeisen will. An einem Sonnenmorgen sieht das dann von außen wie eine „Morgen-Einspeisung“ aus — es ist aber keine Regel, sondern nur das Ergebnis der Preise dieses Tages. |
 
 ---
 
@@ -156,7 +156,7 @@ wirkt. **Abkürzung:** Liegt schon die gemessene PV-Leistung unter Grenze −
 Planwert sofort geschrieben, statt in Schritten zurückzunehmen (sonst lief das
 Limit nach Sonnenuntergang in fünf Schreibvorgängen vom Maximum auf 0).
 Ohne Einspeisegrenze (oder wenn der Netz-Messwert fehlt) wird
-schlicht der Fahrplanwert geschrieben — fail-open.
+schlicht der Fahrplanwert geschrieben.
 
 ### Entlade-Nachführung
 
@@ -174,18 +174,20 @@ Ziel-SOC        = geplanter Ladestand am ENDE des laufenden Slots
 
 Liefert die PV gerade genug, um den Plan zu decken (Rest < 0,05 kW), wird gar
 nicht erzwungen entladen — Freigabe. Ist die Hauslast nicht messbar, greift die
-Prognose des Slots (fail-open, geloggt).
+Prognose des Slots. Liegt der gemessene Ladestand schon 2 Prozentpunkte unter
+dem Ziel-Ladestand des Slots, wird ebenfalls freigegeben statt entladen — nicht
+jedes Gerät überwacht das Ziel selbst.
 
-**Ausnahme SMA:** Dort ist die Entladung ein Sollwert am *Netzanschluss* — der
-Wechselrichter legt die Hauslast selbst obendrauf. Die Steuerung gibt deshalb
+**Ausnahme SMA und Victron:** Dort ist die Entladung ein Sollwert am
+*Netzanschluss* — das Gerät legt die Hauslast selbst obendrauf. Die Steuerung gibt deshalb
 direkt die geplante Einspeisung vor, ohne Hauslast und PV aufzurechnen.
 
 ### Wirkungskontrolle
 
 Dass der Wechselrichter einen Befehl bestätigt, heißt noch nicht, dass er ihn
 auch ausführt. Deshalb prüft die Steuerung während jeder Entladung, ob die
-Batterie tatsächlich liefert — bei SMA, dessen Vorgabe ein Netz-Sollwert ist,
-am Netzzähler statt an der Batterie: Bleibt die gemessene Leistung **sechs Läufe lang
+Batterie tatsächlich liefert — bei SMA und Victron, deren Vorgabe ein
+Netz-Sollwert ist, am Netzzähler statt an der Batterie: Bleibt die gemessene Leistung **sechs Läufe lang
 (3 Minuten) unter der Hälfte der Vorgabe und mehr als 0,3 kW darunter**, wird
 die Entladung gestoppt und im nächsten Lauf neu gesetzt. Beide Bedingungen
 müssen zusammen erfüllt sein — sonst löste bei kleinen Vorgaben schon das
@@ -206,7 +208,7 @@ wird nicht geprüft.
 | ⏳ **Startphase** | Erste 90 Sekunden nach dem Start | Noch keine Steuerbefehle — erst Messwerte sammeln. Danach im Modus **Ein** zuerst eine Freigabe, die Steuerwerte aus der Zeit vor dem Neustart zurücknimmt, erst dann der Plan; scheitert die Freigabe, gibt es bis zu drei Versuche („Startphase: Freigabe fehlgeschlagen — wird wiederholt“). |
 | ♻️ **Nachgeholte Freigabe** | Erster Lauf nach einem Neustart, während wir *nicht* steuern | Ein Limit aus der Vorsession käme im Anzeige-Modus sonst nie zurück — es würde dort nie geschrieben. Wird bis zum Erfolg wiederholt. |
 | 📏 **Totbänder** | Änderung ≤ 0,2 kW (Ladelimit, Entladeleistung) bzw. < 1 %-Punkt (Ziel-SOC) | Nicht schreiben — der Wert im Gerät ist noch gut genug. Minimiert die Schreibzugriffe drastisch. |
-| 🔁 **Wirkungskontrolle** | Batterie (bei SMA: Netzeinspeisung) liefert während einer Entladung 3 Minuten lang weniger als die Hälfte der Vorgabe | Entladung stoppen und neu setzen, höchstens zweimal je Slot (siehe oben). |
+| 🔁 **Wirkungskontrolle** | Batterie (bei SMA und Victron: Netzeinspeisung) liefert während einer Entladung 3 Minuten lang weniger als die Hälfte der Vorgabe | Entladung stoppen und neu setzen, höchstens zweimal je Slot (siehe oben). |
 | 🐢 **Schreibbremse** | Der Wechselrichter lehnt einen Befehl ab | Nicht in jedem Lauf wiederholen, sondern mit doppeltem Abstand (1, 2, 4 … bis 10 Läufe = 5 Minuten). Der Grund steht im Aktivitätsprotokoll. |
 | ⏸️ **Pause** | Im Dashboard gestartet, oder Dienst `eeg_energy_optimizer.pause` | Verhält sich wie Modus **Aus** und endet von selbst — nach der gewählten Dauer (¼ bis 48 h) oder sobald der gewählte Ladestand erreicht ist. Übersteht einen Neustart. |
 
@@ -214,7 +216,7 @@ wird nicht geprüft.
 
 ## Freigabe heißt: Standardwert
 
-„Freigabe" ist kein eigener Zustand im Wechselrichter, sondern die Rückkehr zu
+„Freigabe“ ist kein eigener Zustand im Wechselrichter, sondern die Rückkehr zu
 seinen Standardwerten: Ein gesetztes Ladelimit wird aufgehoben, ein
 Entladedeckel der Spitzenkappung ebenfalls, und eine laufende Zwangsentladung
 oder Netzladung gestoppt. Wie das am Gerät aussieht,
@@ -255,6 +257,24 @@ verlässt; wie das am jeweiligen Gerät aussieht, übernimmt der Treiber des
 Wechselrichters — die Steuerung selbst kennt keine Modbus-Register und keine
 Entitäten.
 
+## Spitzenkappung und gehaltene Ladung
+
+Neben dem Ladelimit gibt es einen zweiten, leiseren Eingriff: den
+**Entladedeckel**. Die Batterie bleibt dabei im Automatikmodus, darf aber nur
+begrenzt entladen (0 = halten). Die Steuerung setzt ihn in zwei Fällen:
+
+* **Spitzenkappung:** Liegt der Ladestand in der Spitzenreserve, deckt die
+  Batterie nur noch, was über die eingestellte Bezugsgrenze hinausgeht. Die
+  Grundlast kommt dann aus dem Netz. Details in der Anleitung
+  [Spitzenkappung](guides/spitzenkappung.md).
+* **Ladung halten:** Verlangt der Plan am Ende einer Viertelstunde einen
+  bestimmten Ladestand (Mindestladung am Abend, Spitzenreserve aus dem Netz)
+  und ist er erreicht, hält die Batterie ihn, statt den Hausverbrauch zu
+  decken. Sonst gäbe sie die eben geladene Energie gleich wieder ab.
+
+Vor jeder erzwungenen Entladung oder Netzladung und bei jeder Freigabe wird
+der Deckel aufgehoben.
+
 ## Heizstab
 
 Ist ein Heizstab (Fronius Ohmpilot) eingerichtet, führt die Steuerung ihn nach
@@ -275,6 +295,16 @@ Er nimmt allen PV-Überschuss, aber weder Netz- noch Batteriestrom. Nur wenn
 er dann mit voller Leistung von überall, und die Steuerung gibt eine geplante
 Entladung derweil frei, statt ins Netz zu entladen. Details in der Anleitung
 [Heizstab](guides/heizstab.md).
+
+## Wallbox
+
+Mit „Auto als Batterie“ (Beta, Ambibox) kommt nach Wechselrichter und Heizstab
+ein dritter Schritt: Unter dem Mindestladezustand lädt das Auto sofort, auch
+aus dem Netz. Darüber lädt es nur mit dem PV-Überschuss, der sonst ins Netz
+ginge. Mit „Entladen erlauben“ deckt es oberhalb der eingestellten Schwelle den
+Hausverbrauch. Ins Netz speist das Auto nie, und die Hausbatterie lädt es nie.
+Im Modus Aus und in einer Pause bekommt die Wallbox 0 W. Details in der
+Anleitung [Wallbox](guides/wallbox.md).
 
 ---
 

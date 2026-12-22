@@ -26,7 +26,7 @@
 <p>Die eingebaute Fronius-Integration liest die Sensoren (PV, Batterie, SOC, Netz).</p>
 <ol>
 <li>Home Assistant findet den Wechselrichter normalerweise <strong>von selbst (Auto-Discovery)</strong>.<br>
-   <em>Falls nicht: Einstellungen → Geräte &amp; Dienste → Integration hinzufügen → „Fronius"</em></li>
+   <em>Falls nicht: Einstellungen → Geräte &amp; Dienste → Integration hinzufügen → „Fronius“</em></li>
 <li>Gib die IP-Adresse des Wechselrichters an.</li>
 <li>Im Fronius Web-Interface muss die <strong>Solar API</strong> aktiviert sein. Ab FW 1.14.1 ist sie das standardmäßig.</li>
 </ol>
@@ -37,7 +37,7 @@
 <li><strong>Communication → Modbus → Aktivieren</strong></li>
 <li>Mode: <strong>TCP Server</strong></li>
 <li>SunSpec Model Type: <strong>int + SF</strong><br>
-   <em>Wichtig: Nicht „float" wählen — die Register-Adressen sind dann andere!</em></li>
+   <em>Wichtig: Nicht „float“ wählen — die Register-Adressen sind dann andere!</em></li>
 <li>Port: <strong>502</strong> (Standard)</li>
 <li><strong>Allow Control via Modbus: EIN</strong><br>
    <em>Ohne diese Einstellung lehnt der Wechselrichter alle Steuerbefehle ab!</em></li>
@@ -68,7 +68,7 @@
 </table>
 <h3>4. Prüfen</h3>
 <ol>
-<li>Unter <strong>Einstellungen → Integrationen</strong> zeigt Fronius <strong>„geladen"</strong>.</li>
+<li>Unter <strong>Einstellungen → Geräte &amp; Dienste</strong> zeigt Fronius <strong>„geladen“</strong>.</li>
 <li>Unter <strong>Entwicklerwerkzeuge → Zustände</strong> suchst du nach <code>power_photovoltaics</code> / <code>pv_leistung</code> und <code>state_of_charge</code> / <code>ladezustand</code>.</li>
 <li>Kehre in den Assistenten zurück. Die Sensoren werden automatisch erkannt.</li>
 </ol>
@@ -105,11 +105,11 @@
 </tr>
 <tr>
 <td><strong>Verbindung klappt, Steuerbefehle werden abgelehnt</strong></td>
-<td>„Allow Control via Modbus" ist nicht EIN → Schritt 2, Punkt 6</td>
+<td>„Allow Control via Modbus“ ist nicht EIN → Schritt 2, Punkt 6</td>
 </tr>
 <tr>
 <td><strong>Alle Werte 0 oder unsinnig</strong></td>
-<td>Falscher SunSpec-Modus → „int + SF" statt „float" einstellen</td>
+<td>Falscher SunSpec-Modus → „int + SF“ statt „float“ einstellen</td>
 </tr>
 <tr>
 <td><strong>Keine Fronius-Sensoren in HA</strong></td>

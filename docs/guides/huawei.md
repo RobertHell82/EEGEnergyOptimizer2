@@ -15,20 +15,20 @@ Am Wechselrichter muss Modbus TCP eingeschaltet sein. Sonst kommt Home Assistant
 3. Melde dich als **Installer** an, mit dem Passwort `00000a`.<br>
    _Das ist das Standard-Passwort (6 Zeichen). Wurde es geändert, nimm das aktuelle Installer-Passwort._
 4. Gehe zu **Einstellungen → Kommunikationskonfiguration → Dongle-Parameter**.
-5. Stelle Modbus-TCP auf **„Aktivieren (uneingeschränkt)"**.
+5. Stelle Modbus-TCP auf **„Aktivieren (uneingeschränkt)“**.
 
 ## 2. HACS Integration installieren
 
 _**Voraussetzung:** [HACS](https://hacs.xyz/) muss installiert sein. HACS ist ein Zusatz-Store für Home Assistant, über den du Integrationen aus der Community installierst._
 
-1. Gehe zu **HACS** und suche dort nach **„Huawei Solar"**.<br>
+1. Gehe zu **HACS** und suche dort nach **„Huawei Solar“**.<br>
    _Repository: `wlcrs/huawei_solar`_
 2. Installiere die Integration und **starte Home Assistant neu**.
 
 ## 3. Integration konfigurieren
 
 1. Gehe zu **Einstellungen → Geräte & Dienste → Integration hinzufügen**.
-2. Suche nach **„Huawei Solar"**.
+2. Suche nach **„Huawei Solar“**.
 3. Wähle **Netzwerk** als Verbindungstyp.
 4. Gib die **IP-Adresse** des Wechselrichters bzw. Dongles ein.
 5. Port: **6607** (neuere Firmware) oder **502** (ältere Firmware).
@@ -37,14 +37,14 @@ _**Voraussetzung:** [HACS](https://hacs.xyz/) muss installiert sein. HACS ist ei
    _Ohne diese Option fehlen die Steuer-Dienste der Integration. Der EEG Energy Optimizer kann dann nicht steuern, und der Assistent meldet „Die Steuer-Dienste der huawei_solar-Integration fehlen“._
 8. Gib das Installer-Passwort `00000a` ein.
 
-_**Option vergessen?** Du kannst sie nachträglich einschalten: Einstellungen → Integrationen → Huawei Solar → Drei-Punkte-Menü → „Neu konfigurieren". Danach im Assistenten auf „Erneut prüfen“ klicken._
+_**Option vergessen?** Du kannst sie nachträglich einschalten: Einstellungen → Geräte & Dienste → Huawei Solar → Drei-Punkte-Menü → „Neu konfigurieren“. Danach im Assistenten auf „Erneut prüfen“ klicken._
 
 ## 4. Prüfen
 
-1. Unter **Einstellungen → Integrationen** zeigt Huawei Solar **„geladen"**.
-2. Unter **Entwicklerwerkzeuge → Zustände** zeigt `sensor.batterien_batterieladung` (englisch benannt: `sensor.batteries_batterieladung`) den Ladestand (0–100 %).
-3. Es gibt die Entität `number.batteries_maximale_ladeleistung`. Das heißt: „Enable battery control“ ist aktiv.
-4. Kehre hierher zurück. Der Wechselrichter wird automatisch erkannt.
+1. Unter **Einstellungen → Geräte & Dienste** zeigt Huawei Solar **„geladen“**.
+2. Unter **Entwicklerwerkzeuge → Zustände** zeigt `sensor.batteries_batterieladung` (je nach Gerätename auch `sensor.batterien_batterieladung`) den Ladestand (0–100 %).
+3. Es gibt die Entität `number.batteries_maximale_ladeleistung` (oder `number.batterien_maximale_ladeleistung`). Das heißt: „Enable battery control“ ist aktiv.
+4. Kehre in den Assistenten zurück. Der Wechselrichter wird automatisch erkannt.
 
 ## Häufige Probleme
 
@@ -52,6 +52,6 @@ _**Option vergessen?** Du kannst sie nachträglich einschalten: Einstellungen �
 |---|---|
 | **Connection refused** | Modbus TCP ist nicht eingeschaltet → Schritt 1 wiederholen |
 | **Connection timeout** | Port 6607 statt 502 versuchen (oder umgekehrt) |
-| **Keine Batterie-Entities** | „Enable battery control“ fehlt → neu konfigurieren |
+| **Keine Batterie-Entitäten** | „Enable battery control“ fehlt → neu konfigurieren |
 | **Permission denied** | Passwort `00000a` oder `0000000a` (8 Zeichen) versuchen |
 | **Verbindung bricht ab** | FusionSolar App ganz schließen, nicht nur minimieren |

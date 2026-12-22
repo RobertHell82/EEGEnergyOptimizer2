@@ -2,11 +2,11 @@
      Quelle: docs/guides/prognose_eigen.md
      Neu generieren mit: python scripts/build_guides.py -->
 <h2 class="guide-title">Eigene PV-Prognose einrichten</h2>
-<p>Die Integration rechnet die PV-Prognose selbst. Die Wetterdaten kommen von <strong>Open-Meteo</strong> (kostenlos, ohne Konto, ohne Schlüssel), deine Anlage trägst du hier ein. Eine weitere Home-Assistant-Integration brauchst du nicht.</p>
+<p>Die Integration rechnet die PV-Prognose selbst. Die Wetterdaten kommen von <strong>Open-Meteo</strong> (kostenlos, ohne Konto, ohne Schlüssel), deine Anlage trägst du hier ein. Eine weitere Home-Assistant-Integration brauchst du nicht. Im Assistenten ist die eigene Berechnung noch als <strong>Beta</strong> gekennzeichnet.</p>
 <h3>1. Standort prüfen</h3>
-<p>Der Standort kommt aus <strong>Einstellungen → System → Allgemein → Standort</strong>. Steht dort noch der Platzhalter, gilt die Prognose für einen falschen Ort — bitte prüfen.</p>
+<p>Der Standort kommt aus Home Assistant: <strong>Einstellungen → System → Allgemein → Standort</strong>. Steht dort noch der Platzhalter, gilt die Prognose für einen falschen Ort — bitte prüfen.</p>
 <h3>2. Flächen eintragen</h3>
-<p>Eine Zeile je Modulfläche mit gleicher Ausrichtung. Ein Süddach ist eine Fläche, ein Ost-West-Dach sind zwei.</p>
+<p>Eine Zeile je Modulfläche mit gleicher Ausrichtung, höchstens acht. Ein Süddach ist eine Fläche, ein Ost-West-Dach sind zwei.</p>
 <table>
 <thead>
 <tr>
@@ -17,7 +17,7 @@
 <tbody>
 <tr>
 <td><strong>Name</strong></td>
-<td>Frei wählbar, z.B. „Dach Süd"</td>
+<td>Frei wählbar, z. B. „Dach Süd“</td>
 </tr>
 <tr>
 <td><strong>Leistung (kWp)</strong></td>
@@ -38,9 +38,9 @@
 <p>Hängt eine Fläche an einem eigenen Wechselrichter oder MPP-Tracker (Solareingang des Wechselrichters), trag dessen AC-Grenze in <strong>Grenze (kW)</strong> ein. Beispiel: Süddach 10 kWp an einem 8-kW-Gerät, Ostdach an einem zweiten — dann wird das Süddach allein bei 8 kW gedeckelt. Leer gelassen deckelt nur die AC-Grenzleistung der ganzen Anlage.</p>
 <h3>3. Systemverluste</h3>
 <p>Pauschale Verluste in Prozent (Schmutz, Leitungen, Wechselrichter, Alterung). Richtwert: <strong>14 %</strong>. Neue, saubere Anlage eher 10 %, ältere oder schmutzige eher 18 %.</p>
-<p>Mehr als die <strong>AC-Grenzleistung</strong> aus dem Schritt „Anlage &amp; Batterie" wird nie prognostiziert.</p>
+<p>Mehr als die <strong>AC-Grenzleistung</strong> aus dem Schritt „Anlage &amp; Batterie“ wird nie prognostiziert.</p>
 <h3>4. Prognose berechnen</h3>
-<p>„Prognose berechnen" zeigt die Tagessummen der nächsten sieben Tage. So siehst du gleich, ob die Eingaben passen: Ein Süddach mit 10 kWp liefert an einem klaren Septembertag um die 50 kWh, ein Ostdach deutlich weniger.</p>
+<p>„Prognose berechnen“ zeigt die Tagessummen der nächsten sieben Tage. So siehst du gleich, ob die Eingaben passen: Ein Süddach mit 10 kWp liefert an einem klaren Septembertag um die 50 kWh, ein Ostdach deutlich weniger.</p>
 <div class="guide-alert note"><p>Die Prognose wird alle 30 Minuten aufgefrischt und bleibt bei einem Neustart erhalten. Ist Open-Meteo nicht erreichbar, rechnet der Fahrplan mit den letzten Werten weiter. Erst nach 48 Stunden ohne neue Daten gibt es keinen Fahrplan mehr.</p></div>
 
 <h3>Was das Modell kann und was nicht</h3>
@@ -48,11 +48,11 @@
 <p>Verschattung (Bäume, Nachbarhaus, Gauben), Horizont und örtliche Eigenheiten kennt das Modell nicht. Das lernt die <strong>Kalibrierung</strong>: Sie vergleicht jeden Tag Prognose und Messung und merkt sich je Sonnenstand einen Korrekturfaktor.</p>
 <ul>
 <li>Sie beginnt mit dem ersten gemessenen Tag und wird mit jedem Tag sicherer. Einzelne Ausreißer ziehen sie nur ein Stück.</li>
-<li>Einen Sonnenstand, den sie noch nie gesehen hat (z.B. die tiefe Wintersonne im Herbst), lässt sie unverändert. Ganz fertig ist sie nach einem Jahr.</li>
+<li>Einen Sonnenstand, den sie noch nie gesehen hat (z. B. die tiefe Wintersonne im Herbst), lässt sie unverändert. Ganz fertig ist sie nach einem Jahr.</li>
 <li>Tage mit ganz anderem Wetter als vorhergesagt und Zeiten mit Abregelung (Einspeisegrenze erreicht, Wechselrichter am Anschlag) zählen nicht.</li>
 <li>Änderst du Flächen, Verluste oder AC-Grenze, beginnt sie von vorn — ebenso bei anderen Wettermodellen.</li>
 </ul>
-<p>Sie lernt immer, wenn die eigene Berechnung steuert. Ihren Stand siehst du in der Karte <strong>Prognosevergleich</strong> im Dashboard — die erscheint nur, wenn du den Prognosevergleich einschaltest.</p>
+<p>Sie lernt, sobald die eigene Berechnung steuert oder im Prognosevergleich mitläuft. Ihren Stand siehst du in der Karte <strong>Prognosevergleich</strong> im Dashboard — die erscheint nur, wenn du den Prognosevergleich einschaltest.</p>
 <p>Schnee auf den Modulen und ein Ost-West-Dach an einem einzigen MPP-Tracker kann auch die Kalibrierung nicht abbilden.</p>
 <p><strong>Hochnebel</strong> rechnen die Wettermodelle zu hell: Sie sehen die Wolkendecke, nehmen darunter aber deutlich mehr Licht an, als im November tatsächlich durchkommt. An solchen Tagen lag die Prognose um das Zwei- bis Fünffache zu hoch. Dagegen hilft die <strong>Messkorrektur</strong>: Liegt die gemessene PV-Leistung über die letzte Stunde deutlich neben der Prognose, rechnet der Fahrplan die nächsten drei Stunden mit diesem Verhältnis, gleich nach jetzt voll, danach abnehmend. Morgens, abends und während einer Abregelung korrigiert sie nicht nach unten. Sie gilt für jede Prognosequelle, und der Fahrplan zeigt den Faktor bei der Quelle an, etwa „Messkorrektur ×0,37“.</p>
 <p>Solcast hat zusätzlich Satellitendaten für die nächsten Stunden und ist bei wechselnder Bewölkung dort im Vorteil. Für den Fahrplan zählt aber vor allem, wie viel heute noch und morgen kommt — da sind beide gleichauf.</p>
@@ -74,5 +74,5 @@
 <li><strong>Aus der eigenen Messung</strong>: ohne Solcast, ab 14 vollständigen Vergleichstagen, aus dem Verhältnis Messung zu Prognose.</li>
 <li>Sonst rechnet die Reserve mit 60 % der Erwartung, wie bei Forecast.Solar.</li>
 </ol>
-<p>Welcher Weg gilt, steht im Plan-Archiv bei der Quelle der PV-Prognose.</p>
+<p>Welcher Weg gilt, steht im Fahrplan-Archiv bei der Quelle der PV-Prognose.</p>
 <p><em>Open-Meteo ist für nichtkommerzielle Nutzung frei (Richtwert 10 000 Abrufe am Tag). Bei halbstündlichem Abruf sind das 48 je Fläche und Tag.</em></p>

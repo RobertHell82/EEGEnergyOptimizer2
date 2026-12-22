@@ -88,11 +88,11 @@ Zeiten sind von der Verordnung fest vorgegeben (Systemnutzungsentgelte-Grundsatz
 
 ### Alterungskosten der Batterie (Expertenmodus)
 
-Nur sichtbar, wenn im Tab **System** der Expertenmodus eingeschaltet ist. **Alterungskosten der Batterie (ct/kWh)** ist, was eine durchgesetzte Kilowattstunde die Batterie an Lebensdauer kostet. Höhere Werte machen die Optimierung zurückhaltender: Sie speichert nur, wenn sich der Umweg lohnt. Leer gilt 1 ct. Bei der Entladung in die Gemeinschaft ist der Wert die Schwelle — sie kommt erst zustande, wenn der Nachtsatz über der Einspeisevergütung plus Alterungskosten liegt.
+Nur sichtbar, wenn im Tab **System** der Expertenmodus eingeschaltet ist. **Alterungskosten der Batterie (ct/kWh)** ist, was eine durchgesetzte Kilowattstunde die Batterie an Lebensdauer kostet. Höhere Werte machen die Optimierung zurückhaltender: Sie speichert nur, wenn sich der Umweg lohnt. Leer gilt 1 ct. Für die Entladung in die Gemeinschaft ist der Wert die Schwelle: Die Batterie entlädt nachts erst dann ins Netz, wenn der Nachtsatz über der Einspeisevergütung am Tag plus Alterungskosten liegt.
 
 ### Beim Laden aus dem Netz
 
-Am Ende der Karte **Bezug** steht ein eigener Abschnitt. Er zählt nur, wenn die Batterie tatsächlich aus dem Netz lädt: mit **Batterie aus dem Netz laden** (Reiter **Netzladen**) oder mit **Reserve notfalls aus dem Netz nachladen** (Reiter **Spitzenkappung**). Sonst rechnet der Fahrplan mit dem Bezugspreis oben.
+Am Ende der Karte **Bezug** steht ein eigener Abschnitt. Er zählt nur, wenn die Batterie tatsächlich aus dem Netz lädt: mit **Batterie aus dem Netz laden** (Tab **Netzladen**) oder mit **Reserve notfalls aus dem Netz nachladen** (Tab **Spitzenkappung**). Sonst rechnet der Fahrplan mit dem Bezugspreis oben.
 
 | Feld | Bedeutung |
 |---|---|
@@ -116,16 +116,17 @@ Beide dürfen über Mitternacht gehen; vorbelegt ist 20:00 bis 06:00. _Es zähle
 Bist du Mitglied einer Energiegemeinschaft, schalte die Karte **Energiegemeinschaft** ein. Unter **Bedarfsdaten der Gemeinschaft** wählst du, woher der Fahrplan weiß, wie viel die Gemeinschaft aufnimmt:
 
 - **PeakShare-Prognose (EW Ansfelden)** — die Integration holt alle 30 Minuten die Bedarfsprognose der Gemeinschaft. Stunden mit hohem Bedarf werden wertvoller, dorthin verschiebt der Fahrplan die Einspeisung; in Stunden mit Überschuss lädt er eher die Batterie. Zur Bedarfsspitze erreicht der Aufschlag genau deinen Anteil an der Differenz zur Standardvergütung. Fehlen die Daten, gibt es keinen Aufschlag. Nur für Gemeinschaften, die über PeakShare der EW Ansfelden laufen.
+- **energy agent** — für Gemeinschaften, die über energy agent laufen. Du trägst deinen persönlichen **API-Schlüssel energy agent** ein; du legst ihn auf deiner energy-agent-Startseite an (er beginnt mit „ea_“). Er gilt für dich, nicht für die Gemeinschaft. Die Integration prüft ihn sofort und übernimmt die Gemeinschaften, in denen du Mitglied bist; gerechnet wird mit höchstens zwei. Aus Erzeugung und Verbrauch der Gemeinschaft rechnet sie, wann die Gemeinschaft Strom braucht und wann sie Überschuss hat — wie bei PeakShare. Tarife liefert energy agent nicht, die kommen weiter aus den Feldern unten.
 - **OpenADR (Beta)** — für Gemeinschaften mit einer OpenADR-3.1-Schnittstelle nach dem EEG-Profil von Harald Geyer. Je Gemeinschaft trägst du die **OpenADR-Adresse** ein, die deine Gemeinschaft bekanntgibt, und prüfst sie mit **Verbindung prüfen**. Die Gemeinschaft sagt dann je Viertelstunde selbst, welchen Teil deiner Einspeisung sie aufnimmt und welchen Teil deines Bezugs sie liefert. Der Fahrplan rechnet wie bei der festen Abnahmequote, nur mit dieser Quote je Viertelstunde statt eines festen Werts. Liefert die Gemeinschaft einen festen Preis mit, ersetzt er die eingetragene Vergütung bzw. den Bezugspreis; zeitvariable Preise übernimmt die Integration noch nicht, dann gelten deine Felder — **Verbindung prüfen** zeigt das an. Abgefragt werden nur öffentliche Daten, höchstens stündlich, und es wird nichts an die Gemeinschaft geschickt.
-- **Feste Abnahmequote (Gemeinschaft ohne PeakShare)** — für alle anderen. Der Fahrplan rechnet mit einem Mischpreis: Anteil × Abnahmequote zum Gemeinschaftssatz, der Rest zur Standardvergütung, getrennt für Tag und Nacht. Der Name der Gemeinschaft ist dann frei wählbar.
+- **Feste Abnahmequote (Gemeinschaft ohne PeakShare)** — für alle anderen. Eine Bedarfsprognose gibt es dann nicht. Der Fahrplan rechnet mit einem Mischpreis: Anteil × Abnahmequote zum Gemeinschaftssatz, der Rest zur Standardvergütung, getrennt für Tag und Nacht. Der Name der Gemeinschaft ist dann frei wählbar.
 
 Je Gemeinschaft:
 
 | Feld | Bedeutung |
 |---|---|
-| **Gemeinschaft** | Aus der PeakShare-Liste gewählt, im Quotenmodus und bei OpenADR frei eingetragen |
+| **Gemeinschaft** | Aus der Liste gewählt (PeakShare, oder bei energy agent die Gemeinschaften deines Schlüssels), im Quotenmodus und bei OpenADR frei eingetragen |
 | **OpenADR-Adresse** | Nur bei OpenADR, Pflicht: die Adresse des OpenADR-Servers deiner Gemeinschaft, z. B. `https://meine-eeg.at/OpenADR/3.1.1` |
-| **Anteil (%)** | Dein Aufteilungsschlüssel: welcher Teil der Einspeisung dieser Gemeinschaft zugeordnet ist. 0 % = nur Anzeige, ohne Wirkung auf den Fahrplan |
+| **Anteil (%)** | Dein Aufteilungsschlüssel: welcher Teil der Einspeisung dieser Gemeinschaft zugeordnet ist. Er gilt für Einspeisung und Bezug. 0 % = nur Anzeige, ohne Wirkung auf den Fahrplan |
 | **Vergütung Tag (ct/kWh)** | Was die Gemeinschaft je kWh zahlt |
 | **Vergütung Nacht (ct/kWh)** | Satz im Nachtfenster der Gemeinschaften. Leer = wie am Tag |
 | **Gewichtung (ct/kWh)** | Ein Zuschlag ohne Geldfluss, siehe unten |
@@ -138,11 +139,11 @@ Gemeinschaft und **Anteil** stehen oben im Block, darunter zwei getrennte Abschn
 | **Bezugspreis (ct/kWh)** | Der Energiepreis, den die Gemeinschaft für bezogenen Strom verrechnet, inklusive Mehrwertsteuer. Leer = kein Bezug aus dieser Gemeinschaft |
 | **Gemeinschaft ist** | **lokal** oder **regional** (EEG) oder **Bürgerenergiegemeinschaft** |
 
-Auch der Bezug zählt nur, wenn die Batterie aus dem Netz lädt. Die Netzgebühr rechnet der Fahrplan selbst dazu: bei einer EEG das um 57 % (lokal) bzw. 28 % (regional) verringerte Netznutzungsentgelt plus das volle Netzverlustentgelt; Elektrizitätsabgabe und Erneuerbaren-Förderbeitrag entfallen (§ 75 Abs. 5 EAG, § 2 Abs. 1 Z 4 ElAbgG). Bei einer Bürgerenergiegemeinschaft gilt die volle Netzgebühr, billiger kann dort nur der Energiepreis sein. SNAP und WiNAP gelten für Gemeinschaftsstrom nicht. Zugeteilt wird wie bei der Einspeisung: Aus einer Gemeinschaft kommt höchstens dein **Anteil**, und nur so viel, wie sie laut PeakShare in der Viertelstunde übrig hat; der Rest kostet den Preis deines Lieferanten. Mit OpenADR kommt aus einer Gemeinschaft dein Anteil mal der Quote, die sie für deinen Bezug in dieser Viertelstunde meldet. Im Quotenmodus gibt es keinen Gemeinschaftsbezug, weil kein Überschuss bekannt ist. Gemeinschaftsbezug braucht einen **Netzbereich** (Karte **Bezug**).
+Auch der Bezug zählt nur, wenn die Batterie aus dem Netz lädt. Die Netzgebühr rechnet der Fahrplan selbst dazu: bei einer EEG das um 57 % (lokal) bzw. 28 % (regional) verringerte Netznutzungsentgelt plus das volle Netzverlustentgelt; Elektrizitätsabgabe und Erneuerbaren-Förderbeitrag entfallen (§ 75 Abs. 5 EAG, § 2 Abs. 1 Z 4 ElAbgG). Bei einer Bürgerenergiegemeinschaft gilt die volle Netzgebühr, billiger kann dort nur der Energiepreis sein. SNAP und WiNAP gelten für Gemeinschaftsstrom nicht. Zugeteilt wird wie bei der Einspeisung: Aus einer Gemeinschaft kommt höchstens dein **Anteil**, und nur so viel, wie sie laut Prognose (PeakShare oder energy agent) in der Viertelstunde übrig hat; der Rest kostet den Preis deines Lieferanten. Mit OpenADR kommt aus einer Gemeinschaft dein Anteil mal der Quote, die sie für deinen Bezug in dieser Viertelstunde meldet. Im Quotenmodus gibt es keinen Gemeinschaftsbezug, weil kein Überschuss bekannt ist. Gemeinschaftsbezug braucht einen **Netzbereich** (Karte **Bezug**).
 
 **Tarif automatisch vom Verein.** Hinterlegt der Verein deiner Gemeinschaft seine Sätze zentral (derzeit die Energiewende Ansfelden mit allen ihren Gemeinschaften in PeakShare), steht im Block der Gemeinschaft ein Kasten **Tarif von …** mit Gültigkeit und Link zum Tarifblatt. Die Felder **Vergütung Tag**, **Vergütung Nacht**, das **Nachtfenster der Gemeinschaften** und der **Bezugspreis** folgen dann dem Tarifblatt und sind gesperrt. Ein neues Quartal übernimmt die Integration am Stichtag von selbst. Gilt die Nachtvergütung „nach Sonnenuntergang“, rechnet der Fahrplan das Fenster jeden Tag aus dem Sonnenstand, auf volle Stunden nach innen gerundet. Anteil, Gewichtung und Abnahmequote bleiben deine Sache. Mit **Eigene Werte verwenden** gelten wieder die eingetippten Zahlen.
 
-Unter jeder Gemeinschaft steht, was sie bewirkt: der höchste Aufschlag zur Bedarfsspitze oder, im Quotenmodus, der Mischpreis für Tag und Nacht. Liegt die Vergütung nicht über der Standardvergütung, gibt es mit PeakShare keinen Anreiz, Strom dorthin zu verschieben.
+Unter jeder Gemeinschaft steht, was sie bewirkt: der höchste Aufschlag zur Bedarfsspitze oder, im Quotenmodus, der Mischpreis für Tag und Nacht. Liegt die Vergütung nicht über der Standardvergütung, gibt es keinen Anreiz, Strom dorthin zu verschieben.
 
 **Gewichtung.** Dieser Betrag wird im Fahrplan zur Vergütung addiert, bevor die Differenz zur Standardvergütung gebildet wird. Die Gemeinschaft zählt dadurch mehr, als sie zahlt. Gedacht für eine EEG: Wer dort deinen Strom bezieht, spart Netzgebühren — das soll im Fahrplan zählen, auch wenn du es nicht bekommst. Bei einer BEG (Bürgerenergiegemeinschaft) gibt es diesen Vorteil nicht, dort trägst du 0 ein. In die Geldrechnung (Gewinn- und Bilanzkarten) geht die Gewichtung nicht ein.
 
@@ -156,4 +157,4 @@ Unter jeder Gemeinschaft steht, was sie bewirkt: der höchste Aufschlag zur Beda
 
 ## Wo du die Felder später findest
 
-Alle Felder stehen in den **Einstellungen**, Tab **Tarife**: Karten **Einspeisung**, **Bezug** und **Energiegemeinschaft**. Die Alterungskosten erscheinen dort nur im Expertenmodus (Tab **System**). Der Abschnitt **Beim Laden aus dem Netz** und der **Bezug aus der Gemeinschaft** fehlen im Einrichtungsassistenten; du findest sie danach in den Einstellungen.
+Alle Felder stehen in den **Einstellungen**, Tab **Tarife**: Karten **Einspeisung**, **Bezug** und **Energiegemeinschaft**. Die Alterungskosten erscheinen dort nur im Expertenmodus (Tab **System**). Wechselst du die Bedarfsdaten zu oder von energy agent oder OpenADR, lädt die Integration nach dem Speichern kurz neu. Der Abschnitt **Beim Laden aus dem Netz** und der **Bezug aus der Gemeinschaft** fehlen im Einrichtungsassistenten; du findest sie danach in den Einstellungen.

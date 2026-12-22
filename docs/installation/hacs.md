@@ -11,12 +11,12 @@
 - Ein **GitHub-Konto** (kostenlos) — HACS braucht es beim Aktivieren. GitHub ist die Plattform, auf der die Erweiterungen liegen.
 - Zugriff auf die Home Assistant Oberfläche als Administrator
 
-## 1. HACS herunterladen (per „Get HACS" Add-on — kein Terminal nötig)
+## 1. HACS herunterladen (per „Get HACS“ Add-on — kein Terminal nötig)
 
 1. Klicke auf diesen Link, um das HACS Add-on-Repository hinzuzufügen:<br>
    **[➕ Add-on-Repository in Home Assistant öffnen](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fhacs%2Faddons)**<br>
    _Alternativ manuell: **Einstellungen → Add-ons → Add-on Store** (in neueren Home-Assistant-Versionen heißt der Bereich **Apps**) → Drei-Punkte-Menü oben rechts → **Repositories** → `https://github.com/hacs/addons` eintragen → **Hinzufügen**_
-2. Suche im **Add-on Store** nach **„Get HACS"** (falls nötig, lade die Seite neu) und **installiere** das Add-on.
+2. Suche im **Add-on Store** nach **„Get HACS“** (falls nötig, lade die Seite neu) und **installiere** das Add-on.
 3. **Starte** das Add-on. Es lädt HACS automatisch herunter. Den Fortschritt siehst du im Log (Protokoll) des Add-ons.
 4. Danach kannst du das Add-on **wieder deinstallieren**. Es wird nur einmal gebraucht.
 
@@ -28,7 +28,7 @@
 ## 3. HACS-Integration hinzufügen
 
 1. Gehe zu **Einstellungen → Geräte & Dienste → Integration hinzufügen**
-2. Suche nach **„HACS"** und wähle es aus
+2. Suche nach **„HACS“** und wähle es aus
 3. Bestätige die Hinweise (Checkboxen) und klicke auf **Senden**
 4. Es erscheint ein **Gerätecode** — öffne [github.com/login/device](https://github.com/login/device)
 5. Melde dich bei GitHub an und gib den Code ein
@@ -43,7 +43,7 @@
 
 Du kannst oder willst das Add-on nicht nutzen? Dann geht es auch über ein Terminal (Befehlszeile) mit einem Download-Script:
 
-1. **Einstellungen → Add-ons → Add-on Store** → **„Advanced SSH & Web Terminal"** (oder „Terminal & SSH") installieren und starten
+1. **Einstellungen → Add-ons → Add-on Store** → **„Advanced SSH & Web Terminal“** (oder „Terminal & SSH“) installieren und starten
 2. Im Terminal ausführen:
 
    ```bash
@@ -60,6 +60,6 @@ Du kannst oder willst das Add-on nicht nutzen? Dann geht es auch über ein Termi
 
 | Problem | Lösung |
 |---|---|
-| „Get HACS" taucht im Add-on Store nicht auf | Seite neu laden (Strg+F5); prüfen, ob das Repository `hacs/addons` unter Repositories eingetragen ist |
+| „Get HACS“ taucht im Add-on Store nicht auf | Seite neu laden (Strg+F5); prüfen, ob das Repository `hacs/addons` unter Repositories eingetragen ist |
 | HACS taucht nach Neustart nicht unter Integrationen auf | Browser-Cache leeren (Strg+F5); wurde der Neustart wirklich durchgeführt? |
 | GitHub-Code abgelaufen | Integration erneut hinzufügen, neuen Code anfordern |

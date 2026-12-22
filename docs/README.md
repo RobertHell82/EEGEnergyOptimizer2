@@ -51,13 +51,13 @@ Was die Felder im Einrichtungsassistenten und in den Einstellungen bedeuten:
 - **[Anlage & Batterie](guides/anlage_batterie.md)** — Gerätedaten, Batterie-Leistungsgrenze, Mindest- und Maximum-Ladestand, Sicherheitspuffer auf die Prognose, Ladeziel am Abend, vormittags bevorzugt netzdienlich
 - **[Einspeisegrenze](guides/einspeisegrenze.md)** — wenn der Netzbetreiber die Einspeiseleistung begrenzt
 - **[Tarife & Gemeinschaft](guides/tarife.md)** — Standardvergütung, Arbeitspreis und Netzgebühr, Energiegemeinschaften mit PeakShare, energy agent, OpenADR oder fester Abnahmequote
-- **[Einstellungen & Expertenmodus](guides/einstellungen.md)** — die Tabs, was nur im Expertenmodus erscheint, EEG-Statistik, Verlauf vergangener Tage und Plan-Archiv
+- **[Einstellungen & Expertenmodus](guides/einstellungen.md)** — die Tabs, was nur im Expertenmodus erscheint, EEG-Statistik, Verlauf vergangener Tage und Fahrplan-Archiv
 
 ## 📊 Im Betrieb
 
-- **[Dashboard & Bedienung](guides/dashboard.md)** — Statuskarte, Modus und Pause, „Was deine PV bringt“, Einspeisung, Bezug, Bezugsspitze, Karten ausblenden, was bei Störungen zu tun ist
+- **[Dashboard & Bedienung](guides/dashboard.md)** — Statuskarte, Modus und Pause, „Was deine PV bringt“, Einspeisung, Bezug, Bezugsspitze, Karten ausblenden, Ansteuerung prüfen, was bei Störungen zu tun ist
 
-## ⚡ Spitzenkappung (optional)
+## ⚡ Netzladen und Spitzenkappung (optional)
 
 - **[Batterie aus dem Netz laden](guides/netzladen.md)** (Beta, alle Wechselrichter, bei SolaX nur Gen4/Gen5) — erreicht das Ladeziel mit günstigem Netzstrom, mit Bezug aus der Gemeinschaft dann, wenn sie Strom übrig hat.
 - **[Spitzenkappung](guides/spitzenkappung.md)** — hält die Bezugsspitze des Monats niedrig. Die Batterie hält eine Reserve für Spitzen zurück, berechnet aus deinem Verbrauch (alle Wechselrichter, bei Victron nur mit aktueller Integration). Reicht sie nicht, werden Verbraucher abgeschaltet.
@@ -70,10 +70,10 @@ Hast du einen Warmwasserpuffer? Dann kannst du PV-Strom als Wärme speichern. De
 
 ## 🚗 Wallbox (optional)
 
-- **[Wallbox Ambibox](guides/wallbox.md)** — zeigt das Fahrzeug in der Statuskarte, dazu ein manueller Lade- und Entladetest. Der Fahrplan steuert die Wallbox noch nicht.
+- **[Wallbox Ambibox](guides/wallbox.md)** — zeigt das Fahrzeug in der Statuskarte, dazu ein manueller Lade- und Entladetest in den Einstellungen. Mit „Auto als Batterie“ (Beta) lädt der Optimizer das Auto selbst mit PV-Überschuss und kann, wenn du das Entladen erlaubst, den Hausverbrauch aus dem Auto decken.
 
 > [!TIP]
-> Die Einrichtungs-Anleitungen findest du auch direkt im Panel. Klicke einfach auf die „Anleitung"-Buttons: im Einrichtungsassistenten bei Wechselrichter, PV-Prognose, Anlage & Batterie und Tarife & Gemeinschaft, in den Einstellungen in jedem Tab. Die Anleitung zum Dashboard steht ganz unten im Dashboard.
+> Die Einrichtungs-Anleitungen findest du auch direkt im Panel. Klicke einfach auf die „Anleitung“-Buttons: im Einrichtungsassistenten bei Wechselrichter, PV-Prognose, Anlage & Batterie und Tarife & Gemeinschaft, in den Einstellungen in jedem Tab. Die Anleitung zum Dashboard steht ganz unten im Dashboard.
 
 ## 🌐 Fernzugang (von außen erreichbar)
 
@@ -94,6 +94,7 @@ Die Anlage folgt einem **Fahrplan**. Der Fahrplan richtet sich nur nach **Preise
 - Gesucht ist der Lade- und Entladeplan, der am meisten Erlös bringt.
 - Die Einspeisevergütung ist dabei kein fester Wert, sondern ändert sich über den Tag: ein Basistarif plus Auf- oder Abschlag, je nach Bedarf deiner Energiegemeinschaften.
 - Ist eine Kilowattstunde gerade mehr wert, wird eingespeist. Ist sie weniger wert, wird geladen oder gehalten.
+- Dazu kommen wenige feste Vorgaben, die du selbst einstellst, etwa der Mindest-Ladestand und das Ladeziel am Abend.
 
 > [!IMPORTANT]
 > Mit aktiver Energiegemeinschaft fließt deren Bedarfsprognose in den Preis ein.
@@ -102,7 +103,7 @@ Die Anlage folgt einem **Fahrplan**. Der Fahrplan richtet sich nur nach **Preise
 > Vergütet wird nur, was die Gemeinschaft wirklich abnimmt. Der Rest geht zum
 > Basistarif an den Reststromlieferanten.
 
-> **Erkennt die Optimierung keinen Mehrwert, passiert nichts.** Ist der Einspeisepreis nachts nicht besser als tagsüber, wird nachts nicht eingespeist. Es gibt keine feste Nachtentladung und kein festes Zeitfenster. Ohne Preisunterschied bleibt die Batterie, wo sie ist.
+> **Erkennt die Optimierung keinen Mehrwert, passiert nichts.** Ist der Einspeisepreis nachts nicht besser als tagsüber, wird nachts nicht eingespeist. Es gibt keine feste Nachtentladung und kein festes Zeitfenster. Ohne Preisunterschied greift der Optimizer nicht ein, und der Wechselrichter läuft in seinem normalen Eigenverbrauchsbetrieb.
 
 Wie das im Detail funktioniert, steht in der **[Projekt-Übersicht](../README.md)**. Den Ablauf der Steuerung mit Diagrammen zeigt **[steuerung.md](steuerung.md)**.
 

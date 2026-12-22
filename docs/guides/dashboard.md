@@ -1,6 +1,6 @@
 # Dashboard und Bedienung
 
-Der Seitenleisten-Eintrag **EEG Energy Optimizer** öffnet das Dashboard. Von oben nach unten: Statuskarte mit dem Modus-Schalter, Optimierungsplan, „Was deine PV bringt“, „Einspeisung“, „Bezug“, Optimierungsgewinn, (mit eingeschaltetem Vergleich) Prognosevergleich, Energieprognose, Verbrauchsprofil und Aktivitätsprotokoll. Die meisten Karten lassen sich auf- und zuklappen. Ein Tipp auf einen Messwert öffnet meist den Verlauf des Sensors.
+Der Seitenleisten-Eintrag **EEG Energy Optimizer** öffnet das Dashboard. Von oben nach unten: Statuskarte mit dem Modus-Schalter, Optimierungsplan, „Was deine PV bringt“, „Einspeisung“, „Bezug“, „Bezugsspitze & Spitzenkappung“, Optimierungsgewinn, (mit eingeschaltetem Vergleich) Prognosevergleich, Energieprognose, Verbrauchsprofil und Aktivitätsprotokoll. Die meisten Karten lassen sich auf- und zuklappen. Ein Tipp auf einen Messwert öffnet meist den Verlauf des Sensors.
 
 Karten, die du nicht brauchst, blendest du unter Einstellungen → System → **Dashboard** aus. Das gilt nur für dieses Gerät und diesen Browser, wirkt sofort und braucht kein Speichern; gerechnet und gesteuert wird weiter. Die Statuskarte lässt sich nicht ausblenden.
 
@@ -10,14 +10,16 @@ Der Schalter oben rechts in der Statuskarte legt fest, ob der Optimizer steuert.
 
 | Modus | Was passiert |
 |---|---|
-| **Ein** | Der Fahrplan wird jede Minute neu gerechnet und alle 30 Sekunden am Wechselrichter umgesetzt: Ladeleistung begrenzen, gezielt ins Netz entladen oder den Wechselrichter selbst regeln lassen |
+| **Ein** | Der Fahrplan wird jede Minute neu gerechnet und alle 30 Sekunden am Wechselrichter umgesetzt: Ladeleistung begrenzen, gezielt ins Netz entladen, (mit „Batterie aus dem Netz laden“) aus dem Netz laden oder den Wechselrichter selbst regeln lassen |
 | **Aus** | Der Fahrplan wird gerechnet und angezeigt, aber nichts an den Wechselrichter geschrieben |
 
-Beim Umschalten auf **Aus** nimmt der Optimizer sofort alle Steuerwerte zurück. Der Wechselrichter läuft dann in seiner eigenen Eigenverbrauchs-Automatik. Ein Heizstab geht mit aus.
+Beim Umschalten auf **Aus** nimmt der Optimizer sofort alle Steuerwerte zurück. Der Wechselrichter läuft dann in seiner eigenen Eigenverbrauchs-Automatik. Ein Heizstab geht mit aus, und „Auto als Batterie“ ruht.
 
 Der Modus bleibt nach einem Neustart erhalten. Eine neue Installation beginnt mit **Aus**; der (vorausgewählte) Haken „Steuerung nach dem Fertigstellen einschalten“ in der Zusammenfassung des Assistenten stellt auf **Ein**. Für Automationen: Entität `select.eeg_energy_optimizer_optimizer` mit den Optionen `Ein` und `Aus`.
 
-_Nach einem Neustart im Modus Ein wartet der Optimizer 90 Sekunden auf die Entitäten des Wechselrichters; die Statuskarte zeigt dann nur „Startphase — noch keine Steuerbefehle". Danach gibt er den Wechselrichter zuerst frei (alte Steuerwerte werden zurückgenommen) und setzt dann den Plan um. Scheitert die Freigabe, steht dort „Startphase: Freigabe fehlgeschlagen — wird wiederholt"._
+Wurde noch nicht jeder Steuerbefehl an deinem Wechselrichter erfolgreich geprüft, fragt das Dashboard beim Einschalten nach („Ansteuerung noch nicht geprüft“). Du kannst trotzdem einschalten oder zuerst die Diagnose laufen lassen (siehe „Ansteuerung prüfen“ weiter unten).
+
+_Nach einem Neustart im Modus Ein wartet der Optimizer 90 Sekunden auf die Entitäten des Wechselrichters; die Statuskarte zeigt dann nur „Startphase — noch keine Steuerbefehle“. Danach gibt er den Wechselrichter zuerst frei (alte Steuerwerte werden zurückgenommen) und setzt dann den Plan um. Scheitert die Freigabe, steht dort „Startphase: Freigabe fehlgeschlagen — wird wiederholt“._
 
 ## Pause
 
@@ -48,9 +50,9 @@ data:
 
 ## Die Statuskarte
 
-**Werte.** PV, Batterie („Ladung“ oder „Entladung“), Ladestand (SOC), Netz („Einspeisung“ oder „Bezug“) und Haus, mit Heizstab auch dessen Leistung und Wassertemperatur. Alle Leistungen stammen aus **einem** Zeitpunkt, damit die Bilanz aufgeht. Ein Stern hinter „Haus“ heißt: Die Bilanz ging gerade nicht auf, der Hausverbrauch wurde auf 0 kW begrenzt — diese Null ist kein Messwert. Mit den zwei Symbolen neben dem Titel wechselst du zwischen Werten und Energieflussdiagramm.
+**Werte.** PV, Batterie („Ladung“ oder „Entladung“), Ladestand (SOC), Netz („Einspeisung“ oder „Bezug“) und Haus, mit Heizstab auch dessen Leistung und Wassertemperatur, mit Wallbox auch die Leistung des Autos („lädt“, „speist zurück“ oder „steht“). Alle Leistungen stammen aus **einem** Zeitpunkt, damit die Bilanz aufgeht. Ein Stern hinter „Haus“ heißt: Die Bilanz ging gerade nicht auf, der Hausverbrauch wurde auf 0 kW begrenzt — diese Null ist kein Messwert. Mit den zwei Symbolen neben dem Titel wechselst du zwischen Werten und Energieflussdiagramm.
 
-**Energieflussdiagramm.** PV oben, Netz links, Haus rechts, Batterie unten. Wandernde Punkte zeigen, wohin Strom fließt (je mehr Leistung, desto schneller); die Werte je Leitung stehen unter dem Diagramm. Oben links: Produktion, Netzbezug und Einspeisung des Tages in kWh, gezählt ab 04:00. Der Ring ums Haus zeigt, woher der Verbrauch kommt (gelb PV, orange Batterie, rot Netz), der Ring um die Batterie ihren Ladestand. Mit „Bewegung reduzieren“ im System siehst du Linien statt Punkte.
+**Energieflussdiagramm.** PV oben, Netz links, Haus rechts, Batterie unten; Heizstab und Auto haben, wenn eingerichtet, je einen eigenen Kreis. Wandernde Punkte zeigen, wohin Strom fließt (je mehr Leistung, desto schneller); die Werte je Leitung stehen unter dem Diagramm. Oben links (mit Wallbox unten links): Produktion, Netzbezug und Einspeisung des Tages in kWh, gezählt ab 04:00. Der Ring ums Haus zeigt, woher der Verbrauch kommt (gelb PV, orange Batterie, rot Netz), der Ring um die Batterie ihren Ladestand. Ist im Betriebssystem „Bewegung reduzieren“ eingeschaltet, siehst du Linien statt Punkte.
 
 **Zustand.** Darunter steht, was die Steuerung gerade tut. Das Zeichen davor: ● = wird am Wechselrichter gesetzt, ○ = wird nur gerechnet, — = dieser Wechselrichter wird nicht gesteuert.
 
@@ -59,15 +61,18 @@ data:
 | **Laden begrenzt auf x kW** | Der Plan will den Überschuss im Netz statt in der Batterie und begrenzt die Ladeleistung. Klebt die gemessene Einspeisung an der Einspeisegrenze, wird das Limit schrittweise angehoben, damit nichts abgeregelt wird |
 | **Laden blockiert** | Das Ladelimit steht auf 0 kW |
 | **Einspeisung x kW bis y %** | Gezielte Entladung ins Netz. Die Zahl ist die geplante Einspeisung, der Ziel-Ladestand kommt aus dem Plan. Der Batterie-Sollwert in der Zeile darunter ist höher, weil er den Hausverbrauch mit abdeckt |
+| **Netzladung x kW bis y %** | Nur mit „Batterie aus dem Netz laden“ (Beta): Die Batterie lädt mit der geplanten Leistung aus PV und Netz bis zum genannten Ladestand |
 | **Normalbetrieb** | Kein Eingriff, der Wechselrichter regelt selbst. Der Grund steht in der Zeile darunter, etwa „Normalbetrieb (Plan lädt den ganzen Überschuss)“ — der Plan will alles in die Batterie, das macht die Automatik von selbst —, „Normalbetrieb (kein PV-Überschuss)“ — ohne Überschuss hielte ein Ladelimit nichts frei — oder „Normalbetrieb (Batterie voll)“ |
 | **Anzeige-Modus** | Modus Aus oder eine laufende Pause — es wird nur gerechnet |
 | **Nur Anzeige** | Der Wechselrichter wird nicht gesteuert, der Plan ist nur Anzeige |
 
-Darunter steht, was am Wechselrichter eingestellt ist (Batterie-Sollwert, Ziel-Ladestand oder Ladelimit, laufender Slot = Viertelstunde), und der Klartext des letzten Laufs, z. B. „Aus — es wird nicht gesteuert", „Pause bis 14:30 — der Wechselrichter läuft im Automatikmodus" oder „Treiber wird nicht gesteuert — Plan nur Anzeige".
+Darunter steht, was am Wechselrichter eingestellt ist (Batterie-Sollwert, Ziel-Ladestand oder Ladelimit, laufender Slot = Viertelstunde), und der Klartext des letzten Laufs, z. B. „Aus — es wird nicht gesteuert“, „Pause bis 14:30 — der Wechselrichter läuft im Automatikmodus“ oder „Treiber wird nicht gesteuert — Plan nur Anzeige“.
 
-Kommt eine befohlene Entladung nicht an — die Batterie (bei SMA: die Einspeisung am Netzzähler) liefert drei Minuten lang weniger als die Hälfte des Sollwerts und mehr als 0,3 kW zu wenig —, setzt der Optimizer den Befehl neu und meldet „Guard 3: Entladung wirkungslos (x statt y kW) — neu aufgesetzt". Höchstens zweimal je Viertelstunde und nie, wenn der Ziel-Ladestand erreicht ist.
+Kommt eine befohlene Entladung nicht an — die Batterie (bei SMA: die Einspeisung am Netzzähler) liefert drei Minuten lang weniger als die Hälfte des Sollwerts und mehr als 0,3 kW zu wenig —, setzt der Optimizer den Befehl neu und meldet „Guard 3: Entladung wirkungslos (x statt y kW) — neu aufgesetzt“. Höchstens zweimal je Viertelstunde und nie, wenn der Ziel-Ladestand erreicht ist.
 
-**Bezugsspitze.** Die Zeile „Bezugsspitze *Monat*" zeigt den höchsten Viertelstunden-Netzbezug des Monats. Orange heißt: Die Hochrechnung der laufenden Viertelstunde liegt darüber, gerade entsteht eine neue Spitze. Greift die Spitzenkappung, steht ein Hinweis daneben („Batterie hält Reserve", „Batterie deckt nur Spitzen", „Wallbox aus"). Ein Tipp springt zur Karte **Bezugsspitze & Spitzenkappung** (siehe unten).
+**Auto.** Mit eingerichteter Wallbox hat das angesteckte Auto eine eigene Box: Ladestand, Zustand der Ladesitzung und, mit „Auto als Batterie“, was die Automatik gerade tut (siehe Anleitung „Wallbox“).
+
+**Bezugsspitze.** Die Zeile „Bezugsspitze *Monat*“ zeigt den höchsten Viertelstunden-Netzbezug des Monats. Orange heißt: Die Hochrechnung der laufenden Viertelstunde liegt darüber, gerade entsteht eine neue Spitze. Greift die Spitzenkappung, steht ein Hinweis daneben („Batterie hält Reserve“, „Batterie deckt nur Spitzen“, „Wallbox aus“). Ein Tipp springt zur Karte **Bezugsspitze & Spitzenkappung** (siehe unten).
 
 **Zeitstempel.** Ganz unten: die letzten Läufe von Plan, Steuerung, Verbrauchsprofil und (mit PeakShare, energy agent oder OpenADR) Bedarfsprognose. Rot mit ⚠ heißt: Dieser Teil läuft nicht im Takt oder der Plan konnte nicht gerechnet werden. Ein Tipp darauf nennt den Grund.
 
@@ -89,18 +94,18 @@ Im Ladestand markiert ein blauer Kreis das **Ladeziel** und eine violette Raute 
 
 ## Was deine PV bringt
 
-Die Karte zeigt die **Ersparnis durch PV** für heute, Monat und Jahr: nicht gekaufter Strom plus Einspeiseerlös, mit Heizstab auch die Wärme. Das ist eine **Messung**: Jede kWh ist gemessen, die Preise werden je Viertelstunde so festgehalten, wie sie damals galten. „Woraus setzt sich das zusammen?" zeigt die Posten des Tages. Welcher Teil der Einspeisung zum Gemeinschaftssatz zählt, beruht auf der Bedarfsprognose (PeakShare, energy agent), bei OpenADR auf der Abnahmequote, die die Gemeinschaft je Viertelstunde meldet, bzw. im Quotenmodus auf der eingestellten Abnahmequote; endgültig steht es erst mit der EEG-Abrechnung fest.
+Die Karte zeigt die **Ersparnis durch PV** für heute, Monat und Jahr: nicht gekaufter Strom plus Einspeiseerlös, mit Heizstab auch die Wärme. Das ist eine **Messung**: Jede kWh ist gemessen, die Preise werden je Viertelstunde so festgehalten, wie sie damals galten. „Woraus setzt sich das zusammen?“ zeigt die Posten des Tages. Welcher Teil der Einspeisung zum Gemeinschaftssatz zählt, beruht auf der Bedarfsprognose (PeakShare, energy agent), bei OpenADR auf der Abnahmequote, die die Gemeinschaft je Viertelstunde meldet, bzw. im Quotenmodus auf der eingestellten Abnahmequote; endgültig steht es erst mit der EEG-Abrechnung fest.
 
 Die Sensoren **Ersparnis durch Optimierung** (heute, Monat, Jahr) sind dagegen eine **Modellrechnung**: der Unterschied zu einem simulierten Standardbetrieb mit den gemessenen PV- und Verbrauchswerten.
 
 > [!IMPORTANT]
-> **Die beiden Werte nie addieren.** Der Vorteil der Optimierung ist bereits in der Ersparnis durch PV enthalten — er ist der Teil davon, der aus der Steuerung stammt (Attribut `davon_optimierung` am Sensor „Ersparnis durch PV heute"). Wer beide zusammenzählt, zählt ihn doppelt.
+> **Die beiden Werte nie addieren.** Der Vorteil der Optimierung ist bereits in der Ersparnis durch PV enthalten — er ist der Teil davon, der aus der Steuerung stammt (Attribut `davon_optimierung` am Sensor „Ersparnis durch PV heute“). Wer beide zusammenzählt, zählt ihn doppelt.
 
 **Kein Eingriff.** Lief die Batterie praktisch wie im Standardbetrieb (Abweichung höchstens 1 kWh bzw. 10 % des Durchsatzes, je nachdem, was größer ist), zeigt die Ersparnis durch Optimierung 0, und das Attribut `kein_eingriff` ist wahr. Die Rest-Differenz ist Rauschen und steht in `vorteil_roh`. Im Modus Aus sollte der Wert gegen null gehen.
 
 **Negative Tage.** Ein Tag kann schlechter sein als der Standardbetrieb. Die Gründe stehen im Attribut `begruendung`, der größte zuerst — meist ungeplanter Verbrauch (z. B. Elektroauto), eine Gemeinschaft, die weniger brauchte als vorhergesagt, oder Energie, die am Tagesende nicht mehr in der Batterie war. Der Vergleich ist streng: Die Simulation kennt den echten Verbrauch, der Fahrplan nur die Prognose. Solange der Tag läuft, ist jeder Wert ein Zwischenstand.
 
-_Ein **Bilanztag** läuft von 04:00 bis 04:00, damit Abend und Nacht-Entladung im selben Tag liegen. „Heute" beginnt also um 04:00, und um 02:00 am Monatsersten zählt noch der Vormonat._
+_Ein **Bilanztag** läuft von 04:00 bis 04:00, damit Abend und Nacht-Entladung im selben Tag liegen. „Heute“ beginnt also um 04:00, und um 02:00 am Monatsersten zählt noch der Vormonat._
 
 ## Einspeisung
 
@@ -155,18 +160,27 @@ Gemessen wird wie beim Netzbetreiber: Bezug je fester Viertelstunde (:00, :15, :
 
 ## Die übrigen Karten
 
-- **Prognosevergleich** — nur mit eingeschaltetem Vergleich: Fremdprognose, eigene Berechnung und Messung nebeneinander (siehe Anleitung „Eigene PV-Prognose").
+- **Prognosevergleich** — nur mit eingeschaltetem Vergleich: Fremdprognose, eigene Berechnung und Messung nebeneinander, je Tag und als Zusammenfassung, welche Quelle näher lag (siehe Anleitung „Eigene PV-Prognose“).
 - **Energieprognose (7 Tage)** — erwarteter Verbrauch und PV-Ertrag je Tag; mit Prognosevergleich ein zusätzlicher Balken für die mitlaufende Quelle.
 - **Verbrauchsprofil (Werktag / Wochenende)** — der gelernte Verbrauch, als Stundenverlauf oder Tag / Nacht.
-- **Aktivitätsprotokoll** — jeder Zustandswechsel der Steuerung mit Zeit und Klartext, filterbar nach Laden, Entladung und Normalbetrieb, mit Wallbox auch nach deren Einträgen. „Alle Einträge" zeigt auch das stündliche Lebenszeichen, „Mehr laden" ältere Einträge.
+- **Aktivitätsprotokoll** — jeder Zustandswechsel der Steuerung mit Zeit und Klartext, filterbar nach Laden, Entladung und Normalbetrieb, mit Wallbox auch nach deren Einträgen. „Alle Einträge“ zeigt auch das stündliche Lebenszeichen, „Mehr laden“ ältere Einträge.
+
+## Ansteuerung prüfen
+
+Unter Einstellungen → System → **Ansteuerung prüfen** testest du, ob dein Wechselrichter die Steuerbefehle wirklich umsetzt. **Diagnose starten** schickt jeden Befehl einmal ans Gerät und misst die Wirkung: Laden sperren, ins Netz entladen, Entladung begrenzen, kurz aus dem Netz laden und wieder freigeben. Der Test arbeitet mit kleinen Leistungen (etwa 1 kW über dem, was das Haus gerade braucht), jeweils bis zu zwei Minuten.
+
+- Der Lauf dauert 5 bis 15 Minuten. Die Optimierung ist so lange **aus** und kehrt danach in den vorigen Modus zurück. **Abbrechen** beendet den Lauf; der Wechselrichter wird dabei freigegeben.
+- Was zur Tageszeit nicht prüfbar ist (etwa das Ladelimit ohne PV-Überschuss), behält sein letztes Ergebnis. Ein Lauf mittags und einer abends prüfen alles.
+- Das Ergebnis steht je Bereich in der Karte. Das Protokoll mit Befehlen, Antworten und Messreihen lässt sich herunterladen — schick es bei Problemen mit.
+- Starten kann nur ein Administrator von Home Assistant.
 
 ## Wenn etwas nicht stimmt
 
-**Failsafe.** Gibt es 15 Minuten lang keinen brauchbaren Plan, gibt der Optimizer den Wechselrichter frei. Die Statuskarte zeigt rot „Failsafe aktiv — kein brauchbarer Optimierungsplan, der Wechselrichter läuft im Automatikmodus." Fehlt der Plan nur kurz, bleibt der letzte Zustand („Plan fehlt kurzzeitig — letzter Zustand bleibt"). Den Grund nennen der Optimierungsplan („Noch kein Optimierungsplan: …") und der rote Zeitstempel „Plan" — meist ein Ladestand-Sensor, der nicht antwortet, oder eine Prognose ohne Daten. Ist das behoben, übernimmt der Plan von selbst; mit **Jetzt rechnen** sofort.
+**Failsafe.** Gibt es 15 Minuten lang keinen brauchbaren Plan, gibt der Optimizer den Wechselrichter frei. Die Statuskarte zeigt rot „Failsafe aktiv — kein brauchbarer Optimierungsplan, der Wechselrichter läuft im Automatikmodus.“ Fehlt der Plan nur kurz, bleibt der letzte Zustand („Plan fehlt kurzzeitig — letzter Zustand bleibt“). Den Grund nennen der Optimierungsplan („Noch kein Optimierungsplan: …“) und der rote Zeitstempel „Plan“ — meist ein Ladestand-Sensor, der nicht antwortet, oder eine Prognose ohne Daten. Ist das behoben, übernimmt der Plan von selbst; mit **Jetzt rechnen** sofort.
 
-**Not-Aus.** Bezieht das Haus während einer Entladung in drei Läufen hintereinander (rund eineinhalb Minuten) mehr als 1 kW aus dem Netz, stoppt der Optimizer die Entladung: „Not-Aus: anhaltender Netzbezug während der Entladung — gesperrt bis zum nächsten Slot." Mit der nächsten Viertelstunde ist die Sperre aufgehoben. Passiert das oft, prüf die Statuskarte: Zeigt sie beim Einspeisen einen negativen Netzwert und beim Bezug einen positiven, ist der Netzsensor falsch zugeordnet — dann den Assistenten erneut durchlaufen.
+**Not-Aus.** Bezieht das Haus während einer Entladung in drei Läufen hintereinander (rund eineinhalb Minuten) mehr als 1 kW aus dem Netz, stoppt der Optimizer die Entladung: „Not-Aus: anhaltender Netzbezug während der Entladung — gesperrt bis zum nächsten Slot.“ Mit der nächsten Viertelstunde ist die Sperre aufgehoben. Passiert das oft, prüf die Statuskarte: Zeigt sie beim Einspeisen einen negativen Netzwert und beim Bezug einen positiven, ist der Netzsensor falsch zugeordnet — dann den Assistenten erneut durchlaufen.
 
-**Treiber wird nicht gesteuert.** „Nur Anzeige“ und der blaue Hinweis „Dieser Wechselrichter wird nicht gesteuert" heißen: Für dein Gerät ist keine Steuerung freigegeben. Bei den sieben unterstützten Wechselrichtern kommt das nicht vor (siehe „Stand der Unterstützung“ in der Doku). Der Plan wird trotzdem gerechnet und angezeigt; am Wechselrichter ändert sich nichts, auch nicht im Modus Ein.
+**Treiber wird nicht gesteuert.** „Nur Anzeige“ und der blaue Hinweis „Dieser Wechselrichter wird nicht gesteuert“ heißen: Für dein Gerät ist keine Steuerung freigegeben. Bei den sieben unterstützten Wechselrichtern kommt das nicht vor (siehe „Stand der Unterstützung“ in der Doku). Der Plan wird trotzdem gerechnet und angezeigt; am Wechselrichter ändert sich nichts, auch nicht im Modus Ein.
 
 > [!NOTE]
-> **Ein fehlgeschlagener Steuerbefehl wird nicht in jedem Lauf wiederholt.** Die Statuskarte meldet ihn orange als „Letzter Steuerbefehl fehlgeschlagen", und der Optimizer wartet zwischen zwei Versuchen immer länger. Hält das an, hilft das Fahrplan-Archiv (Einstellungen → System) bei der Fehlersuche.
+> **Ein fehlgeschlagener Steuerbefehl wird nicht in jedem Lauf wiederholt.** Die Statuskarte meldet ihn orange als „Letzter Steuerbefehl fehlgeschlagen“, und der Optimizer wartet zwischen zwei Versuchen immer länger. Hält das an, hilft das Fahrplan-Archiv (Einstellungen → System) bei der Fehlersuche.

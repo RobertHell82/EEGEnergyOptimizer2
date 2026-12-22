@@ -31,6 +31,8 @@ Unter diesen Ladestand plant die Optimierung **nie**. Für sie ist die Batterie 
 
 Der Mindest-Ladestand **ist** deine Sicherheitsreserve. Eine eigene Notstromreserve in kWh gibt es nicht. Er schont die Zellen und hält einen Puffer für Lastspitzen. Wie viel sinnvoll ist, hängt von der Größe deines Speichers ab.
 
+Liegt der gemessene Ladestand schon unter dem Mindest-Ladestand, entlädt der Plan nicht weiter und rechnet vom gemessenen Wert aus. Mit eingeschalteter **Spitzenkappung** kommt deren Reserve oben auf den Mindest-Ladestand (siehe Anleitung „Spitzenkappung“).
+
 Der Mindest-Ladestand muss **mindestens 20 Prozentpunkte unter dem Maximum-Ladestand** liegen. Bei 100 % Maximum sind das höchstens 80 %, beim kleinsten Maximum von 70 % höchstens 50 %. Trägst du mehr ein, wird der Wert auf diese Grenze gesetzt. Das Feld zeigt immer den Wert, mit dem tatsächlich gerechnet wird.
 
 > [!NOTE]
@@ -73,7 +75,9 @@ Mit Ladeziel soll die Batterie jeden Tag **am Ende der PV-Zeit** (wenn die PV un
 
 Damit das Ziel nicht an einer zu guten Prognose scheitert, rechnet der Fahrplan vorsichtig: Nachts und am Vormittag gibt die Batterie nur so viel ins Netz ab, wie sie auch an einem schwächeren Tag als vorhergesagt wieder hereinbekommt. Dafür nimmt er das untere Band der Prognose (bei Solcast den p10-Wert, sonst 60 % der Erwartung). An klaren Tagen ändert das wenig. Ist der Tag unsicher, bleibt mehr in der Batterie.
 
-Das Ziel holt keinen Strom aus dem Netz, außer du hast „Batterie aus dem Netz laden“ eingeschaltet (Beta, alle Wechselrichter, bei SolaX nur Gen4/Gen5, siehe Anleitung „Batterie aus dem Netz laden“). An einem trüben Tag wird daraus sonst, was die PV schafft. Auch dann kauft es nur, wenn der Netzstrom billiger ist als die Nacht. Soll ein bestimmter Ladestand auf jeden Fall erreicht werden, gibt es dort die **Mindestladung am Abend**. Im Diagramm des Fahrplans steht das Ziel als kleiner Kreis, und bleibt die Kurve darunter, sagt der Kreis beim Darüberfahren, warum. Es kostet etwas Einspeisung oder Wärme im Heizstab, die sonst aus demselben Überschuss gekommen wäre.
+Das Ziel holt keinen Strom aus dem Netz: An einem trüben Tag wird daraus, was die PV schafft. Die Ausnahme ist „Batterie aus dem Netz laden“ (Beta, Tab **Netzladen**, alle Wechselrichter, bei SolaX nur Gen4/Gen5, siehe Anleitung „Batterie aus dem Netz laden“). Auch dann kauft der Fahrplan für das Ladeziel nur, wenn der Netzstrom billiger ist als der Strom in der Nacht. Soll ein bestimmter Ladestand auf jeden Fall erreicht werden, gibt es dort die **Mindestladung am Abend**.
+
+Im Diagramm des Fahrplans steht das Ziel als kleiner Kreis. Bleibt die Kurve darunter, sagt der Kreis beim Darüberfahren, warum. Das Ladeziel kostet etwas Einspeisung oder Wärme im Heizstab, die sonst aus demselben Überschuss gekommen wäre.
 
 ### Vormittags bevorzugt netzdienlich
 

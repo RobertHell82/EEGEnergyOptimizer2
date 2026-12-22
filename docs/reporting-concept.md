@@ -9,14 +9,16 @@ Reporting selbst ist umgesetzt, aber nicht in der hier beschriebenen Form.
 > nachgeführt. Was heute tatsächlich gesendet wird — Anlagenprofil
 > (`/v1/profile`), Störungen (`/v1/failure`), halbstündliche
 > Momentaufnahmen (`/v1/snapshot`), die Tagesbilanz (`/v1/outcome`), der
-> Bilanztag (`/v1/balance`) und der Prognosetag (`/v1/forecast`) —, steht
+> Bilanztag (`/v1/balance`), der Prognosetag (`/v1/forecast`) und das
+> Protokoll einer von Hand gestarteten Diagnose der Ansteuerung
+> (`/v1/diagnose`) —, steht
 > im Abschnitt „EEG-Statistik“ der [README](../README.md). Die Ereignistypen
 > unten (`morning_block`, `evening_discharge`) waren Zustände der 1.x-Reihe
 > und existieren nicht mehr.
 
 ## Ziel
 
-Zentrale Erfassung wann welche Installation (anonym per UUID) Ladung blockiert oder abends entladen hat — wie lange und wie viel Energie. Gruppierung per Nahbereich-ID (= Trafo-Zuordnung).
+Zentrale Erfassung, wann welche Installation (anonym per UUID) Ladung blockiert oder abends entladen hat — wie lange und wie viel Energie. Gruppierung per Nahbereich-ID (= Trafo-Zuordnung).
 
 ## Datenmodell
 

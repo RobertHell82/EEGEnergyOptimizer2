@@ -12,12 +12,12 @@
 <li>Wähle ein Passwort und klicke auf <strong>Submit</strong>.</li>
 <li>Öffne den Link in der Bestätigungs-E-Mail.</li>
 <li>Melde dich an.</li>
-<li>Klicke auf <strong>„Add your first Home PV System to get started"</strong>.<br>
+<li>Klicke auf <strong>„Add your first Home PV System to get started“</strong>.<br>
    <img alt="PV System hinzufügen" src="/eeg_optimizer_panel/guide/solcast/03_Add_PV_System.png" /></li>
 <li>
 <p>Gib deine Anlage ein:</p>
 <ul>
-<li><strong>Capacity (kW)</strong> — Anlagenleistung in kWp (z.B. 10)</li>
+<li><strong>Capacity (kW)</strong> — Anlagenleistung in kWp (z. B. 10)</li>
 <li><strong>Tilt</strong> — Dachneigung in Grad (typisch 30–35°)</li>
 <li><strong>Azimuth</strong> — Ausrichtung: 0° = Nord, -90° = Ost, ±180° = Süd, 90° = West</li>
 </ul>
@@ -25,7 +25,7 @@
 <img alt="PV System speichern" src="/eeg_optimizer_panel/guide/solcast/04_Save_PV_System.png" /></p>
 </li>
 <li>
-<p><strong>Mehrere Ausrichtungen (Ost/West)?</strong> Klicke auf <strong>„Add another PV System"</strong> und gib die zweite Dachfläche extra ein. Beide nutzen denselben API-Key.</p>
+<p><strong>Mehrere Ausrichtungen (Ost/West)?</strong> Klicke auf <strong>„Add another PV System“</strong> und gib die zweite Dachfläche extra ein. Beide nutzen denselben API-Key.</p>
 </li>
 <li>Öffne oben rechts das Menü neben deinem Namen und klicke auf <strong>Your API Key</strong>.</li>
 <li>Kopiere den Key (deinen Zugangsschlüssel) für später.<br>
@@ -36,7 +36,7 @@
 
 <p><em><strong>Voraussetzung:</strong> <a href="https://hacs.xyz/">HACS</a> ist installiert (Solcast ist nicht in Home Assistant enthalten).</em></p>
 <ol>
-<li>Suche in <strong>HACS</strong> nach <strong>„Solcast PV Forecast"</strong></li>
+<li>Suche in <strong>HACS</strong> nach <strong>„Solcast PV Forecast“</strong></li>
 <li>Installiere die Integration und starte Home Assistant neu.</li>
 </ol>
 <h3>3. API-Key in Home Assistant eintragen</h3>
@@ -44,13 +44,13 @@
 <p>Den Key trägst du in der Solcast-Integration ein, <strong>nicht</strong> im EEG Energy Optimizer:</p>
 <ol>
 <li>Klicke links unten auf <strong>Einstellungen</strong>, dann auf <strong>Geräte &amp; Dienste</strong>.</li>
-<li>Klicke rechts unten auf <strong>„+ Integration hinzufügen"</strong>.</li>
-<li>Tippe <strong>„Solcast"</strong> ein und wähle <strong>Solcast PV Forecast</strong>.</li>
+<li>Klicke rechts unten auf <strong>„+ Integration hinzufügen“</strong>.</li>
+<li>Tippe <strong>„Solcast“</strong> ein und wähle <strong>Solcast PV Forecast</strong>.</li>
 <li>Füge im Feld <strong>API-Key</strong> deinen Key ein (Rechtsklick → Einfügen bzw. lange auf das Feld tippen). Lass den Rest wie vorgegeben und klicke auf <strong>OK</strong> bzw. <strong>Absenden</strong>.</li>
 <li>Schalte die Prognose-Sensoren für die Tage 3 bis 7 ein: Sensor anklicken, Zahnrad, <strong>Aktiviert</strong>.<br>
    <img alt="Sensoren aktivieren" src="/eeg_optimizer_panel/guide/solcast/06_Prognosesensoren.png" /></li>
 </ol>
-<div class="guide-alert note"><p><strong>Solcast taucht in der Suche nicht auf?</strong> Dann ist die Integration nicht installiert — siehe Abschnitt 2. <strong>Meldung „Ungültiger API-Key"?</strong> Kopiere den Key noch einmal (oben rechts im Menü → <strong>Your API Key</strong>), ohne Leerzeichen am Anfang oder Ende.</p></div>
+<div class="guide-alert note"><p><strong>Solcast taucht in der Suche nicht auf?</strong> Dann ist die Integration nicht installiert — siehe Abschnitt 2. <strong>Meldung „Ungültiger API-Key“?</strong> Kopiere den Key noch einmal (oben rechts im Menü → <strong>Your API Key</strong>), ohne Leerzeichen am Anfang oder Ende.</p></div>
 
 <h3>4. Prüfen</h3>
 <ol>

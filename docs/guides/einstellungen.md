@@ -6,13 +6,14 @@ Die Einstellungen öffnest du über das Zahnrad oben rechts im Dashboard. Die Ta
 
 | Tab | Inhalt |
 |---|---|
-| **Tarife** | Karten **Einspeisung** (Standardvergütung, Nachtsatz), **Bezug** (Arbeitspreis, Netzbereich, zeitvariable Netzentgelte, dazu der Bezugstarif **beim Laden aus dem Netz**) und **Energiegemeinschaft** (je Gemeinschaft Einspeisung und Bezug). Wie der Assistentenschritt „Tarife & Gemeinschaft“, plus die Bezugsfelder fürs Laden aus dem Netz |
+| **Tarife** | Karten **Einspeisung** (Standardvergütung, Nachtsatz), **Bezug** (Arbeitspreis, Netzbereich, zeitvariable Netzentgelte, dazu der Bezugstarif **beim Laden aus dem Netz**) und **Energiegemeinschaft** (Bedarfsdaten: PeakShare, energy agent, OpenADR oder feste Abnahmequote; je Gemeinschaft Einspeisung und Bezug). Wie der Assistentenschritt „Tarife & Gemeinschaft“, plus die Bezugsfelder fürs Laden aus dem Netz |
 | **Anlage** | Karten **Anlage** (Einspeisegrenze) und **Batterie** (Mindest- und Maximum-Ladestand). Wie der Assistentenschritt „Anlage & Batterie“ |
 | **Prognose** | Steuernde Quelle der PV-Prognose mit Sensoren, Schalter **Prognosevergleich** und – wenn die eigene Berechnung steuert oder mitläuft – die Flächentabelle. Wie der Assistentenschritt „PV-Prognose“ |
+| **Verbraucher** | Karte **Heizstab** (Beta, Fronius Ohmpilot, siehe Anleitung „Heizstab“). **Nur im Expertenmodus**, nicht im Assistenten |
+| **Wallbox** (Beta) | Karte **Wallbox** (Ambibox: Verbindung, *Entladen erlauben*, *Auto als Batterie*) und Karte **Testbetrieb** (siehe Anleitung „Wallbox“). **Nur im Expertenmodus**, nicht im Assistenten |
 | **Spitzenkappung** (Beta) | Bezugsspitzen kappen: Grenzwert, Mindest- und Maximalreserve der Batterie, *Reserve notfalls aus dem Netz nachladen*, und Verbraucher, die abgeschaltet werden dürfen (siehe Anleitung „Spitzenkappung“) |
 | **Netzladen** (Beta) | *Batterie aus dem Netz laden*: Schalter, Grenze am Zähler, Mindestvorteil und Mindestladung am Abend (siehe Anleitung „Batterie aus dem Netz laden“). Die Bezugspreise dazu stehen im Tab **Tarife**; ohne einen günstigeren Bezugspreis lässt sich der Schalter nicht einschalten. **Nur im Expertenmodus.** Bei SolaX nur Gen4/Gen5 wirksam |
-| **Verbraucher** | Karten **Heizstab** (Fronius Ohmpilot, siehe Anleitung „Heizstab“) und **Wallbox** (siehe Anleitung „Wallbox“). **Nur im Expertenmodus**, nicht im Assistenten |
-| **System** | Karte **Dashboard** (Karten ausblenden), Übersicht über Anlage und Sensoren, EEG-Statistik, **Verlauf vergangener Tage**, Fahrplan-Archiv und ganz unten der Schalter **Expertenmodus** |
+| **System** | **Ansteuerung prüfen** (Diagnose), Karte **Dashboard** (Karten ausblenden), Übersicht über Anlage und Sensoren, EEG-Statistik, **Verlauf vergangener Tage**, Fahrplan-Archiv und ganz unten der Schalter **Expertenmodus** |
 
 ## Expertenmodus
 
@@ -24,9 +25,10 @@ Zusätzlich sichtbar werden:
 - **Tab Netzladen** als Ganzes (Beta, siehe Anleitung „Batterie aus dem Netz laden“)
 - **Tab Anlage:** die Gerätedaten *AC-Grenzleistung des Wechselrichters*, *PV-Spitzenleistung* und *Batterie-Leistungsgrenze*, dazu *Sicherheitspuffer auf die Prognose (%)*, *Ladeziel am Abend (%)* und *Vormittags bevorzugt netzdienlich* (siehe Anleitung „Anlage & Batterie“)
 - **Tab Prognose:** bei Solcast die *Weiteren Prognose-Sensoren* (PV-Prognose heute gesamt, Tag 3 bis Tag 7)
-- **Tab Verbraucher** als Ganzes, mit Heizstab und Wallbox
+- **Tab Verbraucher** als Ganzes (Heizstab)
+- **Tab Wallbox** als Ganzes, mit dem Testbetrieb (Laden und Entladen von Hand)
 - **Tab System:** Karten **Verbrauchsprofil** (Rückblick in Wochen) und **Tagesbilanz**
-- **Dashboard:** in der aufgeklappten Karte **Verbrauchsprofil** Datenpunkte, Fenster, letzte Berechnung und der Knopf **Verbrauchsprofil neu berechnen**; bei einer Wallbox der Handbetrieb (Laden/Entladen) in der Statuskarte
+- **Dashboard:** in der aufgeklappten Karte **Verbrauchsprofil** Datenpunkte, Fenster, letzte Berechnung und der Knopf **Verbrauchsprofil neu berechnen**
 - **Assistent:** eigener Haken *Expertenmodus* oben. Damit erscheinen bei Solcast die *Weiteren Prognose-Sensoren* und je nach Wechselrichter ein zweiter PV- bzw. Batterie-Sensor
 
 _Im Assistenten stehen die Gerätedaten immer da. Sie ändern sich nach dem ersten Eintragen kaum, darum sind sie in den Einstellungen im Expertenmodus versteckt._
@@ -45,10 +47,12 @@ Ausnahme: die Sensoren der PV-Prognose im Tab **Prognose**. Die Quelle wählst d
 Der Knopf **Speichern** unter den Tabs übernimmt die Änderungen aus **allen** Tabs auf einmal. Danach bist du wieder im Dashboard. Fehlt ein Pflichtwert oder passt etwas nicht zusammen, wird nichts gespeichert; über dem Knopf steht dann, was fehlt. Geprüft werden:
 
 - **Anlage:** AC-Grenzleistung, PV-Spitzenleistung, Batterie-Leistungsgrenze, Höhe der Einspeisegrenze (wenn eingeschaltet)
-- **Tarife:** Standardvergütung (bei „Fester Wert“), Arbeitspreis, Netzbereich (wenn Sommer-Nieder- oder Winter-Nieder-Arbeitspreis eingeschaltet ist), das Nachtfenster, sobald ein Nachtsatz eingetragen ist (Standardvergütung und je Gemeinschaft), die Anteile der Gemeinschaften (zusammen höchstens 100 %), im Quotenmodus die Tages-Abnahmequote, bei OpenADR die OpenADR-Adresse jeder Gemeinschaft
+- **Tarife:** Standardvergütung (bei „Fester Wert“), Arbeitspreis, Netzbereich (wenn Sommer-Nieder- oder Winter-Nieder-Arbeitspreis eingeschaltet ist), das Nachtfenster, sobald ein Nachtsatz eingetragen ist (Standardvergütung und je Gemeinschaft), die Anteile der Gemeinschaften (zusammen höchstens 100 %), im Quotenmodus die Tages-Abnahmequote, bei OpenADR die OpenADR-Adresse jeder Gemeinschaft, bei energy agent der API-Schlüssel
 - **Netzladen** (wenn eingeschaltet): ein Bezugspreis im Tab **Tarife**, der billiger sein kann als die Nacht (Spot-Tarif, Bezugspreis einer Gemeinschaft oder zeitvariable Netzentgelte), bei Spot- oder Gemeinschaftsbezug außerdem der Netzbereich
 - **Prognose:** die Sensoren einer fremden Prognosequelle, gültige PV-Flächen
-- **Verbraucher:** Adresse, Leistung und Maximaltemperatur des Heizstabs, Adresse der Ambibox
+- **Verbraucher** (wenn der Heizstab eingeschaltet ist): Adresse, Leistung und Maximaltemperatur des Heizstabs
+- **Wallbox:** Adresse der Ambibox
+- **System:** der Rückblick des Verbrauchsprofils (1 bis 52 Wochen)
 - **Spitzenkappung** (wenn eingeschaltet): Grenzwert zwischen 2 und 20 kW, Mindest- und Maximalreserve zwischen 0 und 80 % (die Mindestreserve nicht über der maximalen), je Verbraucher Leistungssensor und Schalter, und ohne Batterie-Stufe mindestens ein Verbraucher
 
 Die meisten Änderungen wirken **sofort**: Der Fahrplan wird neu gerechnet, die Steuerung läuft weiter. Ein geänderter Rückblick des Verbrauchsprofils wird im Hintergrund neu berechnet.
@@ -59,9 +63,21 @@ Bei diesen Änderungen **lädt die Integration neu** (dauert einige Sekunden):
 - PV-Flächen, Verluste und Schalter Prognosevergleich
 - Heizstab: Ein/Aus, Adresse, Port und Leistung (die übrigen Heizstab-Felder wirken sofort)
 - Wallbox: Typ, Adresse, Port, Unit-ID und Ladepunkt
+- Energiegemeinschaft: Wechsel der Bedarfsdaten zu oder von energy agent oder OpenADR, der API-Schlüssel von energy agent, die OpenADR-Adressen
 - alles, was du über **Einrichtung erneut durchlaufen** änderst
 
 ## Der Tab System im Einzelnen
+
+### Ansteuerung prüfen
+
+Die Diagnose schickt jeden Steuerbefehl einmal an den Wechselrichter und misst, ob er wirkt: Laden sperren, ins Netz entladen, Entladung begrenzen und kurz aus dem Netz laden. Sie schreibt nur kleine Leistungen (etwa 1 kW über dem, was das Haus gerade braucht), jeweils bis zu zwei Minuten, und dauert 5 bis 15 Minuten.
+
+- Während des Tests ist die Optimierung **aus**. Danach stellt die Integration den vorigen Modus wieder her; gelingt das nicht, steht im Ergebnis, dass du die Optimierung im Dashboard selbst wieder einschalten musst.
+- **Abbrechen** geht jederzeit, danach wird alles freigegeben.
+- Was zur Tageszeit nicht prüfbar ist, behält sein letztes Ergebnis. Ein Lauf mittags und einer abends prüfen alles.
+- **Protokoll herunterladen** liefert Befehle, Antworten und Messreihen. Schick es bei Problemen mit. Mit aktiver EEG-Statistik wird das Ergebnis mitgesendet.
+
+Schaltest du die Optimierung ein, bevor jeder Steuerbefehl einmal erfolgreich geprüft wurde, erinnert dich ein Hinweis an die Diagnose. Bei einem Wechselrichter, der nicht gesteuert wird, gibt es nichts zu prüfen.
 
 ### Dashboard
 
@@ -96,15 +112,18 @@ Vergleicht für den letzten abgeschlossenen Tag erwarteten und gemessenen PV-Ert
 
 ## Wer was darf
 
-Das Panel sehen **alle angemeldeten Benutzer**. Ohne Administratorrechte funktionieren Dashboard, Optimierungsplan und alle Anzeigen, Pause und Aufheben, Neurechnen des Plans, **Jetzt rechnen** in der Tagesbilanz und der Archiv-Download.
+Das Panel sehen **alle angemeldeten Benutzer**. Ohne Administratorrechte funktionieren Dashboard, Optimierungsplan und alle Anzeigen, Pause und Aufheben, Neurechnen des Plans, **Jetzt rechnen** in der Tagesbilanz und das Abbrechen einer laufenden Diagnose. Adressen und Zugangsdaten (etwa die Adresse des Heizstabs oder der API-Schlüssel von energy agent) bekommen Benutzer ohne Administratorrechte nicht angezeigt.
 
 Nur **Administratoren** dürfen:
 
 - Einstellungen **speichern** und den Assistenten nutzen (Sensorerkennung, Verbindungstests)
 - **Prognose berechnen** bei der eigenen PV-Prognose
+- den API-Schlüssel von energy agent und eine OpenADR-Adresse prüfen
+- die Diagnose **Ansteuerung prüfen** starten
+- das **Fahrplan-Archiv herunterladen** (es enthält Einstellungen und Messverlauf)
 - EEG-Statistik ein- und ausschalten und **Daten löschen**
 - **Verbrauchsprofil neu berechnen**
-- bei der Wallbox **Verbindung testen** und den Handbetrieb starten
+- bei der Wallbox **Verbindung testen** und den Testbetrieb starten
 
 > [!TIP]
 > Meldet jemand „Fehler beim Speichern“, fehlen meist die Administratorrechte.
